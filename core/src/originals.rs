@@ -280,6 +280,7 @@ fn by_hash(names: Vec<String>) -> HashMap<String, String> {
 
 #[derive(Default)]
 pub(crate) struct Job {
+    moving: tokio::sync::Mutex<()>,
     listing: Mutex<Option<(Instant, Arc<Listing>)>>,
     /// One fetch per file at a time: opening a file while the worker downloads it waits.
     fetching: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
@@ -500,6 +501,19 @@ async fn recall_set_aside(db: &Database, listing: &Listing) -> Result<()> {
 // ---- Worker ------------------------------------------------------------------------------
 
 async fn pass(db: &Database) -> Result<()> {
+    let result = transfer(db).await;
+    db.originals.set_status(match &result {
+        Ok(()) if transferring(db) => json!({"state": "downloading", "error": null}),
+        Ok(()) => json!({"state": "idle", "error": null}),
+        Err(error) => {
+            eprintln!("Moving originals failed: {error}");
+            json!({"state": "error", "error": error.to_string()})
+        }
+    });
+    result
+}
+
+async fn transfer(db: &Database) -> Result<()> {
     let folder = sync::connected_folder(db).await?;
     purge(db, folder.as_ref()).await?;
     let settings = db.call(|c| settings(c)).await?;
@@ -533,6 +547,17 @@ async fn pass(db: &Database) -> Result<()> {
     moved
 }
 
+/// Resume queued work after a cold wake without racing the foreground worker.
+pub(crate) async fn resume(db: &Database) -> Result<()> {
+    let Ok(_moving) = db.originals.moving.try_lock() else {
+        return Ok(());
+    };
+    tokio::select! {
+        result = pass(db) => result,
+        () = db.originals.folder_changed.notified() => Ok(()),
+    }
+}
+
 /// Whether the system is downloading originals for this device.
 fn transferring(db: &Database) -> bool {
     !db.originals
@@ -546,19 +571,13 @@ fn transferring(db: &Database) -> bool {
 /// dropped.
 async fn move_originals(db: Database) {
     loop {
-        let result = tokio::select! {
-            result = pass(&db) => result,
+        let moving = db.originals.moving.lock().await;
+        tokio::select! {
+            _ = pass(&db) => {},
             // The rest of the pass would still go to the folder it started with.
             () = db.originals.folder_changed.notified() => continue,
         };
-        db.originals.set_status(match &result {
-            Ok(()) if transferring(&db) => json!({"state": "downloading", "error": null}),
-            Ok(()) => json!({"state": "idle", "error": null}),
-            Err(error) => {
-                eprintln!("Moving originals failed: {error}");
-                json!({"state": "error", "error": error.to_string()})
-            }
-        });
+        drop(moving);
         tokio::select! {
             _ = db.originals.wake.notified() => {}
             _ = tokio::time::sleep(PERIOD) => {}

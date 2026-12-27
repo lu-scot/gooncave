@@ -79,6 +79,25 @@ fn source_candidates_read_each_engine_s_post_address() {
 
 #[tokio::test]
 async fn refresh_preserves_manual_tags_suppressions_and_richer_categories() {
+    // The device vault is process-wide. Other tests must keep their normal storage.
+    if std::env::var_os("GOONCAVE_TEST_VAULT").is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                std::thread::current().name().unwrap(),
+                "--exact",
+                "--nocapture",
+            ])
+            .env("GOONCAVE_TEST_VAULT", "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success() && String::from_utf8_lossy(&output.stdout).contains("1 passed"),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    crate::credentials::register(|_, value| Ok(value.chars().rev().collect()));
     let directory = tempfile::tempdir().unwrap();
     let db = crate::db::Database::open(
         &directory.path().join("data"),
@@ -94,7 +113,15 @@ async fn refresh_preserves_manual_tags_suppressions_and_richer_categories() {
             c.execute(&format!("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,preset_key,enabled,sort_order,created_at,updated_at) VALUES ('test',?1,'Test','e621','https://e621.net',1,'E621',1,0,{NOW},{NOW})"),[OWNER_ID])?;
             let snapshot=file(c,"file")?.unwrap();
             let post=json!({"tags":[{"tag":"test_artist","category":"artist"},{"tag":"blue_eyes","category":"general"}]});
-            assert!(apply_tags(c,&snapshot,&site(),"https://e621.net/posts/12",&post)?);
+            let mut logged_in = site();
+            logged_in.key = Some("fixture-key".into());
+            logged_in.cookie = Some("fixture-cookie".into());
+            c.execute("UPDATE user_booru_sites SET api_key=?1, session_cookie=?2 WHERE id='test'",
+                params![crate::credentials::seal(logged_in.key.clone())?, crate::credentials::seal(logged_in.cookie.clone())?])?;
+            assert!(apply_tags(c,&snapshot,&logged_in,"https://e621.net/posts/12",&post)?);
+            logged_in.cookie = None;
+            assert!(!apply_tags(c,&snapshot,&logged_in,"https://e621.net/posts/12",&post)?);
+            c.execute("UPDATE user_booru_sites SET api_key=NULL, session_cookie=NULL WHERE id='test'",[])?;
             assert!(!apply_tags(c,&snapshot,&site(),"https://e621.net/posts/12",&json!({"tags":[{"tag":"blue_eyes","category":"general"}]}))?);
             let e6ai=json!({"tags":[{"tag":"sysns","category":"director"},{"tag":"pokemon","category":"franchise"}]});
             assert!(apply_tags(c,&snapshot,&site(),"https://e621.net/posts/12",&e6ai)?);

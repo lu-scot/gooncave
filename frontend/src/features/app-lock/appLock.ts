@@ -2,15 +2,15 @@ import { invoke, isTauri } from '@tauri-apps/api/core';
 import { z } from 'zod';
 import { create } from 'zustand';
 
-import { isIos } from '@/lib/platform';
+import { isAndroidApp, isIos } from '@/lib/platform';
 import { logDeveloper } from '@/lib/windowErrorLog';
 
-export type Biometry = 'faceID' | 'touchID' | 'none';
+export type Biometry = 'faceID' | 'touchID' | 'biometric' | 'none';
 
 const stateSchema = z.object({
   code: z.boolean(),
   face: z.boolean(),
-  biometry: z.enum(['faceID', 'touchID', 'none']),
+  biometry: z.enum(['faceID', 'touchID', 'biometric', 'none']),
   wait: z.number().int().min(0)
 });
 const checkSchema = z.object({ ok: z.boolean(), wait: z.number().int().min(0) });
@@ -23,8 +23,7 @@ const HINT_KEY = 'gooncave.appLock';
 export const CODE_MIN = 4;
 export const CODE_MAX = 12;
 
-/** Only the iPhone app keeps a code and has Face ID. */
-export const lockAvailable = (): boolean => isTauri() && isIos();
+export const lockAvailable = (): boolean => isTauri() && (isIos() || isAndroidApp());
 
 const call = (action: string, code?: string) => invoke<unknown>('app_lock', { action, code });
 
@@ -46,7 +45,8 @@ export const lockApi = {
   away: async () => awaySchema.parse(await call('away')).away
 };
 
-const hinted = (): boolean => lockAvailable() && localStorage.getItem(HINT_KEY) === '1';
+// Android can reopen the same protected library on a new loopback origin.
+const hinted = (): boolean => lockAvailable() && (isAndroidApp() || localStorage.getItem(HINT_KEY) === '1');
 
 type Locks = { code: boolean; face: boolean };
 
@@ -84,10 +84,31 @@ export const useAppLockStore = create<
 }));
 
 export const biometryName = (biometry: Biometry): string | null =>
-  biometry === 'faceID' ? 'Face ID' : biometry === 'touchID' ? 'Touch ID' : null;
+  biometry === 'faceID' ? 'Face ID' : biometry === 'touchID' ? 'Touch ID' : biometry === 'biometric' ? 'Biometrics' : null;
 
 /** Away this long, the app asks again; a short switch to another app does not. */
 export const LOCK_AFTER_MS = 5 * 60_000;
+
+const beginCheck = () => useAppLockStore.setState(s => ({ pendingChecks: s.pendingChecks + 1 }));
+const endCheck = () => useAppLockStore.setState(s => ({ pendingChecks: s.pendingChecks - 1 }));
+export const readLocks = () => {
+  const store = useAppLockStore.getState();
+  beginCheck();
+  lockApi
+    .state()
+    .then((state) => {
+      // With the hint the app started locked; the person may have unlocked it since.
+      const startedLocked = useAppLockStore.getState().enabled;
+      store.setBiometry(state.biometry);
+      store.setLocks({ code: state.code, face: state.face });
+      if (!startedLocked && (state.code || state.face)) store.setLocked(true);
+    })
+    .catch((error: unknown) => {
+      // Locked stays as the hint left it: an unreadable lock must not open the app.
+      logDeveloper(`The app lock did not answer: ${error instanceof Error ? error.message : String(error)}`);
+    })
+    .finally(endCheck);
+};
 
 /**
  * Locks at launch, which includes iOS having closed the app, and on a return after
@@ -98,26 +119,6 @@ export const LOCK_AFTER_MS = 5 * 60_000;
  */
 export const installAppLock = (): (() => void) => {
   if (!lockAvailable()) return () => {};
-  const store = useAppLockStore.getState();
-  const beginCheck = () => useAppLockStore.setState(s => ({ pendingChecks: s.pendingChecks + 1 }));
-  const endCheck = () => useAppLockStore.setState(s => ({ pendingChecks: s.pendingChecks - 1 }));
-  const readLocks = () => {
-    beginCheck();
-    lockApi
-      .state()
-      .then((state) => {
-        // With the hint the app started locked; the person may have unlocked it since.
-        const startedLocked = useAppLockStore.getState().enabled;
-        store.setBiometry(state.biometry);
-        store.setLocks({ code: state.code, face: state.face });
-        if (!startedLocked && (state.code || state.face)) store.setLocked(true);
-      })
-      .catch((error: unknown) => {
-        // Locked stays as the hint left it: an unreadable lock must not open the app.
-        logDeveloper(`The app lock did not answer: ${error instanceof Error ? error.message : String(error)}`);
-      })
-      .finally(endCheck);
-  };
   readLocks();
   let hiddenAt: number | null = null;
   const returned = () => {

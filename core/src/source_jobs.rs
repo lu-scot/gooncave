@@ -140,13 +140,15 @@ impl Job {
 
 pub(crate) async fn key(db: &Database) -> Result<Option<String>> {
     db.call(|c| {
-        Ok(c.query_row(
-            "SELECT api_key FROM provider_credentials WHERE user_id=?1 AND provider='SAUCENAO'",
-            [OWNER_ID],
-            |r| r.get(0),
-        )
-        .optional()?
-        .flatten())
+        Ok(crate::credentials::open(
+            c.query_row(
+                "SELECT api_key FROM provider_credentials WHERE user_id=?1 AND provider='SAUCENAO'",
+                [OWNER_ID],
+                |r| r.get(0),
+            )
+            .optional()?
+            .flatten(),
+        )?)
     })
     .await
 }
@@ -174,6 +176,7 @@ pub(crate) async fn refresh(db: &Database, file: &File, matches: &[Source]) -> R
                     )?;
                     let size = file.width.zip(file.height);
                     match gallery_matches::post_contradicts_file(
+                        &db.library().temp,
                         &Transport::default(),
                         site,
                         &post,

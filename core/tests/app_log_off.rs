@@ -18,8 +18,8 @@ fn with_logs_off_nothing_is_written_or_printed() {
     }
     for on in [true, false] {
         let directory = tempfile::tempdir().unwrap();
-        if !on {
-            fs::write(directory.path().join("log-off"), b"").unwrap();
+        if on {
+            fs::write(directory.path().join("log-on"), b"").unwrap();
         }
         let output = Command::new(env::current_exe().unwrap())
             .args([

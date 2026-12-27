@@ -164,12 +164,17 @@ pub(crate) async fn encode_motion(path: &Path, target: &Path, crop: bool) -> Res
                 .parent()
                 .ok_or_else(|| Error::Storage("Missing preview directory".into()))?,
         )?;
-        let work = crate::decoder::call(decoder, move |decoder| {
-            decoder.motion(&source, &work.path().join("preview.mp4"), crop)?;
+        let name = format!("preview.{}", motion_extension());
+        let output = work.path().join(&name);
+        let work = crate::decoder::call(decoder, move |_decoder| {
+            #[cfg(target_os = "android")]
+            super::android_gif::encode(&source, &output, crop).map_err(|e| e.to_string())?;
+            #[cfg(not(target_os = "android"))]
+            _decoder.motion(&source, &output, crop)?;
             Ok(work)
         })
         .await?;
-        tokio::fs::rename(work.path().join("preview.mp4"), target).await?;
+        tokio::fs::rename(work.path().join(name), target).await?;
     } else {
         let input = Input::open(path).await?;
         let filter = format!(

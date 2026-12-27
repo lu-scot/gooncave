@@ -225,6 +225,22 @@ test.describe('on a phone', () => {
     return () => send('touchEnd');
   }
 
+  test('a slow short drag includes the time before the menu claims it', async ({ page }) => {
+    await openGallery(page);
+    const drawer = page.locator('.app-menu-drawer');
+    await page.evaluate(() => {
+      const target = document.querySelector('.page-shell')!;
+      for (const [type, x, time] of [['touchstart', 100, 0], ['touchmove', 120, 50], ['touchmove', 150, 110], ['touchend', 150, 130]] as const) {
+        const touch = new Touch({ target, identifier: 1, clientX: x, clientY: 500 });
+        const event = new TouchEvent(type, { bubbles: true, cancelable: true, touches: type === 'touchend' ? [] : [touch], changedTouches: [touch] });
+        Object.defineProperty(event, 'timeStamp', { value: time });
+        target.dispatchEvent(event);
+        if (type === 'touchmove' && !document.querySelector('.app-menu-drawer')) throw new Error('Drag was not claimed');
+      }
+    });
+    await expect(drawer).toHaveCount(0);
+  });
+
   test('the menu follows the finger from anywhere on the page, both ways', async ({ page }) => {
     await openGallery(page);
     const shell = page.locator('.page-shell');
@@ -232,7 +248,7 @@ test.describe('on a phone', () => {
 
     // part of the way, still held: the page sits under the finger
     let release = await dragTo(page, [100, 500], [180, 500]);
-    await expect.poll(async () => (await shell.boundingBox())!.x).toBeGreaterThan(50);
+    await expect.poll(async () => (await shell.boundingBox())!.x).toBeCloseTo(80, 0);
     expect((await shell.boundingBox())!.x).toBeLessThan(90);
     const held = (await drawer.boundingBox())!;
     expect(held.x).toBeCloseTo((await shell.boundingBox())!.x - held.width, 0);

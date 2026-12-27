@@ -207,6 +207,7 @@ async fn a_sites_preview_becomes_a_thumbnail() {
         .unwrap();
     let site = boorus::site(&db, "fixture".into()).await.unwrap().unwrap();
     let made = preview_thumbnail(
+        &db.library().temp,
         &Transport {
             allow_loopback: true,
         },
@@ -445,6 +446,25 @@ async fn a_provider_only_gif_animates_from_an_existing_still_poster() {
         .unwrap();
     let gallery: Value = serde_json::from_slice(&body).unwrap();
     assert_eq!(gallery["files"][0]["providerGif"], true);
+    let file = &gallery["files"][0];
+    let source = provider_motion_source(
+        &db,
+        &Transport {
+            allow_loopback: true,
+        },
+        file["path"].as_str().unwrap().to_owned(),
+        file["sha256"].as_str().unwrap(),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let staged = source.path().to_owned();
+    assert!(
+        staged.starts_with(&db.library().temp),
+        "Android cannot write to the system temporary directory"
+    );
+    drop(source);
+    assert!(!staged.exists());
     let made = make_remote_motion(
         &db,
         &poster,
@@ -2072,4 +2092,26 @@ async fn a_replaced_file_in_the_trash_leaves_the_favorites_on_the_sites() {
         "the favorite moves to the better copy, not off the site"
     );
     assert!(!picture.exists(), "the replaced file is deleted for good");
+}
+
+#[tokio::test]
+async fn an_android_wake_leaves_a_running_transfer_in_charge_of_folder_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let moving = db.originals.moving.lock().await;
+    db.originals.folder_changed.notify_one();
+    tokio::time::timeout(Duration::from_secs(1), resume(&db))
+        .await
+        .unwrap()
+        .unwrap();
+    drop(moving);
+    tokio::time::timeout(
+        Duration::from_secs(1),
+        db.originals.folder_changed.notified(),
+    )
+    .await
+    .unwrap();
+    db.originals.set_status(json!({"state": "downloading"}));
+    resume(&db).await.unwrap();
+    assert_eq!(db.originals.status.lock().unwrap()["state"], "idle");
 }

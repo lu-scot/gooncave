@@ -10,6 +10,8 @@ use tokio::{io::AsyncWriteExt, process::Command};
 
 use crate::{Error, Result};
 
+#[cfg(any(target_os = "android", test))]
+mod android_gif;
 mod frames;
 pub use frames::average_hash;
 mod probe;
@@ -50,7 +52,9 @@ pub(crate) fn cached_motion_name(poster: &str) -> Option<String> {
     })
 }
 pub(crate) fn motion_extension() -> &'static str {
-    if crate::decoder::get().is_some() {
+    if cfg!(target_os = "android") {
+        "gif"
+    } else if crate::decoder::get().is_some() {
         "mp4"
     } else {
         "webm"
@@ -109,7 +113,7 @@ pub fn detect_kind(path: &Path) -> Option<MediaKind> {
 
 /// The lowercase extensions of the videos this device cannot read a frame of.
 pub(crate) fn unreadable_extensions() -> &'static [&'static str] {
-    if crate::decoder::get().is_some() {
+    if !cfg!(target_os = "android") && crate::decoder::get().is_some() {
         AVFOUNDATION_UNREADABLE
     } else {
         &[]

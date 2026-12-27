@@ -167,6 +167,7 @@ async fn fingerprints(db: &Database, after: Option<String>) -> Result<Vec<Finger
 }
 
 pub(crate) async fn download(
+    temp: &Path,
     t: &Transport,
     site: &Site,
     raw: &str,
@@ -187,7 +188,7 @@ pub(crate) async fn download(
     {
         return Err(booru_http::remote("the image exceeds the size limit"));
     }
-    let tmp = tempfile::NamedTempFile::new()?;
+    let tmp = tempfile::NamedTempFile::new_in(temp)?;
     let mut file = tokio::fs::File::from_std(tmp.reopen()?);
     let mut size = 0;
     while let Some(chunk) = response
@@ -206,6 +207,7 @@ pub(crate) async fn download(
 }
 
 pub(crate) async fn prepare(
+    temp: &Path,
     t: &Transport,
     site: Option<&Site>,
     post: Post,
@@ -220,7 +222,7 @@ pub(crate) async fn prepare(
     }
     let result = async {
         let site = site.ok_or_else(|| Error::Invalid("the site no longer exists".into()))?;
-        let file = download(t, site, &raw).await?;
+        let file = download(temp, t, site, &raw).await?;
         let hash = media::average_hash(file.path()).await?;
         // Sampled now so the download is deleted before the next one starts.
         Ok::<_, Error>((hash, signature(file.path()).await))
@@ -264,7 +266,7 @@ pub(crate) async fn remembered(
             });
         }
     }
-    let remote = prepare(t, site, post, raw).await?;
+    let remote = prepare(&db.library().temp, t, site, post, raw).await?;
     if let (Some(key), Some(signature)) = (&key, &remote.signature) {
         if remote.hash.len() == HASH_LENGTH && signature.len() == LOOK_SAMPLES {
             let bytes = [remote.hash.as_bytes(), signature].concat();
@@ -337,6 +339,7 @@ pub(crate) async fn local_signature(
 /// one frame of many or flattened. Errs when the preview cannot be downloaded or a picture cannot be
 /// sampled, so the check can run again later.
 pub(crate) async fn post_contradicts_file(
+    temp: &Path,
     t: &Transport,
     site: &Site,
     post: &Value,
@@ -363,7 +366,7 @@ pub(crate) async fn post_contradicts_file(
         .as_str()
         .or(post["sampleUrl"].as_str())
         .ok_or_else(|| booru_http::remote("the post has no preview to compare"))?;
-    let preview = download(t, site, raw).await?;
+    let preview = download(temp, t, site, raw).await?;
     // Without the post's size, the preview's own shape stands in for it.
     if sizes.is_none() {
         match same_shape(preview.path(), path, size).await {

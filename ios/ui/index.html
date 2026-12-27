@@ -100,8 +100,8 @@
     <main id="failed">
       <h1>Your library did not open</h1>
       <p>
-        GoonCave could not open its library on this iPhone. If storage is full, free some space in
-        Settings, General, iPhone Storage. Your saved data has not been deleted.
+        GoonCave could not open its library on this device. If storage is full, free some space
+        in your device settings. Your saved data has not been deleted.
       </p>
       <p id="detail" role="status"></p>
       <button id="retry" type="button">Open the library again</button>
@@ -119,16 +119,20 @@
         document.getElementById('failed').hidden = true;
       }
       show(query.get('reason'));
-      retry.addEventListener('click', async () => {
+      async function openLibrary() {
         retry.disabled = true;
         try {
-          // On success the app replaces this page with the library.
           await window.__TAURI_INTERNALS__.invoke('retry');
         } catch (error) {
+          document.getElementById('opening').hidden = true;
+          document.getElementById('failed').hidden = false;
           show(String(error));
           retry.disabled = false;
         }
-      });
+      }
+      retry.addEventListener('click', openLibrary);
+      // Android queues the initial WebView load. A native navigation can arrive before it.
+      if (location.protocol === 'http:' && query.has('opening')) void openLibrary();
     </script>
   </body>
 </html>

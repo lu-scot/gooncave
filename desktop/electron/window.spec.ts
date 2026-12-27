@@ -114,7 +114,7 @@ for (const logs of ['on', 'off']) {
   test(`with logs ${logs}, the window's errors are ${logs === 'on' ? 'logged' : 'neither logged nor printed'}`, async () => {
     const data = path.join(home, 'data', 'app.gooncave.desktop');
     fs.mkdirSync(data, { recursive: true });
-    if (logs === 'off') fs.writeFileSync(path.join(data, 'log-off'), '');
+    if (logs === 'on') fs.writeFileSync(path.join(data, 'log-on'), '');
     await launch(CORE);
     // Unlike `exit`, `close` comes once everything printed has been read.
     const printed = new Promise((resolve) => child.once('close', resolve));
@@ -211,7 +211,11 @@ test('the heading still moves the window with the pictures scrolled under it', a
   }
   await launch(CORE);
   const page = await enterLibrary();
-  await expect(page.locator('[data-test-id="file-card"]').nth(pictures - 1)).toBeVisible({ timeout: 30_000 });
+  await expect(page.locator('[data-test-id="file-card"]').first()).toBeVisible();
+  await expect.poll(
+    () => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
+    { timeout: 30_000 }
+  ).toBeGreaterThan(300);
   await page.mouse.move(400, 500);
   await page.mouse.wheel(0, 600);
   await expect.poll(() => page.evaluate(() => window.scrollY)).toBeGreaterThan(300);

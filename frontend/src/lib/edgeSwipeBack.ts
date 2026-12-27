@@ -2,6 +2,7 @@ import { useRouter, type AnyRouter } from '@tanstack/react-router';
 import { useEffect, useRef } from 'react';
 
 import { freezePictures } from '@/lib/freezePictures';
+import { isAndroidApp } from '@/lib/platform';
 import { supportsViewTransitions } from '@/lib/viewTransitions';
 
 /** A touch that starts this close to the left edge is a swipe back. */
@@ -161,6 +162,7 @@ export function useEdgeSwipeBack(
   onCancelledRef.current = onCancelled;
 
   useEffect(() => {
+    if (isAndroidApp()) return;
     // Capture on the document so a picture's own swipe never sees an edge touch.
     const options = { capture: true, passive: false } as const;
     let gesture: Gesture | null = null;

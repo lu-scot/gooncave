@@ -21,7 +21,7 @@ pub(super) async fn create(
  // A known site keeps its preset key when added by hand: favorites, read marks and sync records
  // name it by that key, and under its own id they would look missing and download again.
  let preset=presets().as_array().into_iter().flatten().find(|p|p["baseUrl"]==base.as_str()&&p["engine"].as_str()==engine.as_deref()).and_then(|p|p["key"].as_str()).map(str::to_owned);
- tx.execute(&format!("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,username,api_key,session_cookie,is_preset,preset_key,enabled,sort_order,site_auto_sync_midnight,site_reverse_sync_enabled,site_auto_fav_enabled,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?14,?15,?9,?10,?11,?12,?13,{NOW},{NOW})"),params![id,OWNER_ID,text(&v,"name",100,true)?,engine,base,text(&v,"username",100,false)?,text(&v,"apiKey",4096,false)?,text(&v,"sessionCookie",8192,false)?,v["enabled"].as_bool().unwrap_or(true),order,v["siteAutoSyncMidnight"].as_bool().unwrap_or(true),v["siteReverseSyncEnabled"].as_bool().unwrap_or(false),v["siteAutoFavEnabled"].as_bool().unwrap_or(true),preset.is_some(),preset])?;
+ tx.execute(&format!("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,username,api_key,session_cookie,is_preset,preset_key,enabled,sort_order,site_auto_sync_midnight,site_reverse_sync_enabled,site_auto_fav_enabled,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?14,?15,?9,?10,?11,?12,?13,{NOW},{NOW})"),params![id,OWNER_ID,text(&v,"name",100,true)?,engine,base,text(&v,"username",100,false)?,crate::credentials::seal(text(&v,"apiKey",4096,false)?)?,crate::credentials::seal(text(&v,"sessionCookie",8192,false)?)?,v["enabled"].as_bool().unwrap_or(true),order,v["siteAutoSyncMidnight"].as_bool().unwrap_or(true),v["siteReverseSyncEnabled"].as_bool().unwrap_or(false),v["siteAutoFavEnabled"].as_bool().unwrap_or(true),preset.is_some(),preset])?;
  tx.commit()?;Ok(false)}).await?;
     if duplicate {
         return Ok((
@@ -54,7 +54,7 @@ pub(super) async fn update(
  }
  if let Some(engine)=text(&v,"engine",30,false)?{tx.execute("UPDATE user_booru_sites SET engine=?1 WHERE id=?2 AND user_id=?3",params![engine,id,OWNER_ID])?;}}
  for (key,column,max) in [("name","name",100),("username","username",100),("apiKey","api_key",4096),("sessionCookie","session_cookie",8192)]{
- if v.get(key).is_some(){let value=text(&v,key,max,key=="name")?;tx.execute(&format!("UPDATE user_booru_sites SET {column}=?1 WHERE id=?2 AND user_id=?3"),params![value,id,OWNER_ID])?;}}
+ if v.get(key).is_some(){let value=text(&v,key,max,key=="name")?;let value=if matches!(column,"api_key"|"session_cookie"){crate::credentials::seal(value)?}else{value};tx.execute(&format!("UPDATE user_booru_sites SET {column}=?1 WHERE id=?2 AND user_id=?3"),params![value,id,OWNER_ID])?;}}
  for (key,column) in [("enabled","enabled"),("siteAutoSyncMidnight","site_auto_sync_midnight"),("siteReverseSyncEnabled","site_reverse_sync_enabled"),("siteAutoFavEnabled","site_auto_fav_enabled")]{
  if let Some(value)=v[key].as_bool(){tx.execute(&format!("UPDATE user_booru_sites SET {column}=?1 WHERE id=?2 AND user_id=?3"),params![value,id,OWNER_ID])?;}}
  // What the site answered was about the old address or credentials.

@@ -3,6 +3,7 @@ import { ChevronLeft } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 import { OfflineChip } from '@/features/shell/OfflineChip';
+import { isAndroidApp } from '@/lib/platform';
 
 const BACK = {
   settings: ['/app/settings', 'Back to Settings'],
@@ -23,7 +24,7 @@ export function SettingsSubpage({
   return (
     <div className="page-chrome">
       <div className="settings-subpage-back mb-3">
-        <Link to={BACK[back][0]} className="btn btn-link">
+        <Link data-android-back="" replace={isAndroidApp()} to={BACK[back][0]} className="btn btn-link">
           <ChevronLeft className="size-4" aria-hidden="true" />
           {BACK[back][1]}
         </Link>

@@ -13,10 +13,11 @@ import { ConfirmProvider } from './components/confirm-dialog';
 import { Toaster } from './components/ui/sonner';
 import { installAppLock } from './features/app-lock/appLock';
 import { AppLockScreen } from './features/app-lock/AppLockScreen';
+import { installAndroidBack } from './lib/androidBack';
 import { applyAppearance } from './lib/appearanceTheme';
 import { installExternalLinks } from './lib/externalLinks';
 import { listenForHaptics } from './lib/haptics';
-import { applyScreenCorner, isIos } from './lib/platform';
+import { applyScreenCorner, isAndroidApp, isIos } from './lib/platform';
 import { createQueryClient } from './lib/query-client';
 import { installResumeLog } from './lib/resumeLog';
 import { installWindowErrorLog } from './lib/windowErrorLog';
@@ -25,9 +26,10 @@ import { useAppearanceStore } from './stores/appearanceStore';
 // app.css reads it: iOS draws its own video bar, so overlays sit above that.
 if (isIos()) {
   document.documentElement.dataset.ios = '';
-  installExternalLinks(document);
 }
+if (isIos() || isAndroidApp()) installExternalLinks(document);
 
+if (isAndroidApp()) installAndroidBack();
 installWindowErrorLog(window);
 installResumeLog();
 // A picture or link dragged out of the app hands over its local address, not the file.
@@ -59,7 +61,6 @@ useAppearanceStore.subscribe(applyAppearance);
 
 const queryClient = createQueryClient();
 
-// Only the iPhone shell is Tauri; desktop is Electron and the web is a browser.
 if (isTauri()) listenForHaptics();
 installAppLock();
 

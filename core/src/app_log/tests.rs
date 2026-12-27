@@ -97,14 +97,16 @@ fn a_window_diagnostic_is_not_labelled_an_error() {
 }
 
 #[test]
-fn the_log_stays_off_after_a_restart_until_turned_on() {
+fn logging_requires_an_explicit_device_opt_in() {
     let directory = tempfile::tempdir().unwrap();
-    assert!(logging_kept_on(directory.path()));
-    set_logging(Some(directory.path()), false).unwrap();
-    assert!(!logging_kept_on(directory.path()));
-    set_logging(Some(directory.path()), true).unwrap();
-    assert!(logging_kept_on(directory.path()));
-    set_logging(Some(directory.path()), true).unwrap();
+    let path = directory.path();
+    assert!(!logging_kept_on(path));
+    fs::write(path.join("log-off"), b"").unwrap();
+    assert!(!logging_kept_on(path));
+    for on in [true, true, false, false] {
+        set_logging(Some(path), on).unwrap();
+        assert_eq!(logging_kept_on(path), on);
+    }
 }
 
 #[test]

@@ -1582,6 +1582,14 @@ body:has(.selection-bar) :is(.search-lens, .search-lens-actions) {
    them). The lens is outside .page-shell because a transform would make a fixed
    child measure from the page's far bottom instead of the screen's. */
 @media (max-width: 1023.98px) {
+  body:has(.app-menu-drawer) :is(.page-shell, .search-lens, .search-lens-actions, .app-menu-drawer) {
+    will-change: transform;
+  }
+
+  .app-menu-scrim {
+    will-change: opacity;
+  }
+
   /* Without it a phone widens the layout to fit the pushed page. */
   .app-frame {
     overflow-x: clip;
@@ -1715,7 +1723,6 @@ html.panel-over-keyboard #root {
 
 .search-panel-foot .gallery-control-search-input {
   flex: 1 1 0;
-  min-width: 0;
   height: 3.25rem;
   padding-left: 1.25rem;
   font-size: 1rem;
@@ -2469,7 +2476,7 @@ html.panel-over-keyboard #root {
 
 .gallery-control-search-input {
   flex: 1 1 240px;
-  min-width: 240px;
+  min-width: 0;
   width: auto;
 }
 

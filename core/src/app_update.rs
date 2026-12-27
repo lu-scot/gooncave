@@ -139,6 +139,14 @@ pub(crate) fn routes() -> Router<Database> {
         )
 }
 
+type PlayCheck = fn() -> Pending<Option<i32>>;
+static PLAY: OnceLock<PlayCheck> = OnceLock::new();
+
+/// None for a direct APK install. Play controls availability during a staged rollout.
+pub fn register_play(check: PlayCheck) {
+    PLAY.set(check).expect("Play update check registered twice");
+}
+
 async fn update(State(db): State<Database>) -> Json<Value> {
     let current = crate::app_log::version();
     // A build made by hand has no version to compare.
@@ -154,7 +162,30 @@ async fn update(State(db): State<Database>) -> Json<Value> {
         }
         None => None,
     };
-    Json(answer(current, latest.as_ref(), INSTALLER.get().is_some()))
+    let shown = answer(current, latest.as_ref(), INSTALLER.get().is_some());
+    Json(android_update(shown, PLAY.get().copied()).await)
+}
+
+async fn android_update(mut shown: Value, check: Option<PlayCheck>) -> Value {
+    let Some(check) = check.filter(|_| shown["newer"] == true) else {
+        return shown;
+    };
+    match check().await {
+        Ok(Some(available)) => {
+            shown["url"] =
+                json!("https://play.google.com/store/apps/details?id=app.gooncave.android");
+            shown["newer"] = json!(available > 0);
+            shown["latest"] = json!(format!("build {available}"));
+            shown["notes"] =
+                json!("See Google Play for changes in the build offered to this device.");
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("[developer] Android could not check for an update: {error}");
+            shown["newer"] = json!(false);
+        }
+    }
+    shown
 }
 
 /// What the app shows about `latest`, GitHub's latest release, or `None` when it is unknown.
@@ -205,6 +236,32 @@ fn newer(latest: &str, current: &str) -> bool {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn play_controls_rollout_while_sideloads_keep_the_github_link() {
+        let release = answer("3.0.0", Some(&json!({"tag_name":"v3.0.1"})), false);
+        let direct = android_update(release.clone(), Some(|| Box::pin(async { Ok(None) }))).await;
+        assert_eq!(direct, release);
+        let waiting =
+            android_update(release.clone(), Some(|| Box::pin(async { Ok(Some(0)) }))).await;
+        assert_eq!(waiting["newer"], false);
+        let ready =
+            android_update(release.clone(), Some(|| Box::pin(async { Ok(Some(123)) }))).await;
+        assert_eq!(ready["newer"], true);
+        assert_eq!(ready["latest"], "build 123");
+        assert_ne!(ready["notes"], release["notes"]);
+        assert_eq!(
+            ready["url"],
+            "https://play.google.com/store/apps/details?id=app.gooncave.android"
+        );
+        let failed =
+            android_update(release, Some(|| Box::pin(async { Err("offline".into()) }))).await;
+        assert_eq!(failed["newer"], false);
+        assert_eq!(
+            android_update(waiting.clone(), Some(|| panic!("no update"))).await,
+            waiting
+        );
+    }
 
     #[test]
     fn only_a_higher_release_tag_is_newer() {

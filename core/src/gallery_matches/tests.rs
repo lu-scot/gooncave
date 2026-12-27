@@ -192,9 +192,12 @@ async fn only_a_post_of_the_same_shape_and_another_look_contradicts_the_file() {
     };
     // The site's own file is larger than the library copy, at the same shape.
     let post = |width: i64, preview: &str| json!({"width": width, "height": 240, "fileExt": "png", "previewUrl": format!("{base}/{preview}")});
+    let temp = &db.library().temp;
     let contradicts = |post: Value, local: &'static str| {
         let (t, site, local) = (&t, &site, dir.path().join(local));
-        async move { post_contradicts_file(t, site, &post, &local, "IMAGE", Some((160, 120))).await }
+        async move {
+            post_contradicts_file(temp, t, site, &post, &local, "IMAGE", Some((160, 120))).await
+        }
     };
     assert!(!contradicts(post(320, "same.png"), "local.png")
         .await
@@ -233,7 +236,7 @@ async fn only_a_post_of_the_same_shape_and_another_look_contradicts_the_file() {
         "an unreachable preview can be checked again"
     );
     let video = post(320, "missing.png");
-    let video = post_contradicts_file(&t, &site, &video, &local, "VIDEO", Some((160, 120)));
+    let video = post_contradicts_file(temp, &t, &site, &video, &local, "VIDEO", Some((160, 120)));
     assert!(!video.await.unwrap(), "a video is not compared by look");
     // A GIF saved under a .jpg name, as a site may serve it, is still a picture to compare.
     let gif = dir.path().join("saved-as.gif");

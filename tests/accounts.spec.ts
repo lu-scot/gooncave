@@ -47,6 +47,8 @@ for (const [device, size] of [['phone', { width: 375, height: 812 }], ['desktop'
     expect(await fitsTheWidth(page)).toBe(true);
 
     await row.click();
+    await expect(page.locator('.settings-stage')).toHaveAttribute('data-slide', 'push');
+    await expect(page.locator('.settings-leaving')).toBeEmpty();
     await expect(page).toHaveURL(/\/app\/settings\/accounts\/r34$/);
     // The sign-in works while the search fails: the two are checked apart.
     await expect(page.getByText('Signed in as 4141023.')).toBeVisible();
@@ -60,6 +62,8 @@ for (const [device, size] of [['phone', { width: 375, height: 812 }], ['desktop'
     expect(await fitsTheWidth(page)).toBe(true);
 
     await page.getByRole('link', { name: 'Back to Accounts' }).click();
+    await expect(page.locator('.settings-stage')).toHaveAttribute('data-slide', 'pop');
+    await expect(page.locator('.settings-leaving')).toBeEmpty();
     await expect(page).toHaveURL(/\/app\/settings\/accounts$/);
     // The list shows the check the site page made, as the core keeps it.
     await expect(row).toContainText('The site needs your User ID and API key to search.');
@@ -85,7 +89,14 @@ test('on a phone, a suggested site is added from its own page and opens its page
     login: null
   } }));
   await page.goto('/app/settings/accounts');
-  await page.getByRole('link', { name: 'Add site' }).click();
+  const sync = page.getByRole('button', { name: 'Sync favorites' });
+  const add = page.getByRole('link', { name: 'Add site' });
+  await expect(add).toBeVisible();
+  await expect(sync).toHaveCount(0);
+  const hint = page.getByText('Add a site to browse it', { exact: false });
+  const bottom = await hint.evaluate(el => el.getBoundingClientRect().bottom);
+  expect(await add.evaluate(el => el.getBoundingClientRect().top)).toBeGreaterThan(bottom);
+  await add.click();
   await expect(page).toHaveURL(/\/app\/settings\/accounts\/add$/);
   await page.getByRole('button', { name: /^e926/ }).click();
   await expect(page.getByText('Favorites need your Username and API key')).toBeVisible();
@@ -97,9 +108,13 @@ test('on a phone, a suggested site is added from its own page and opens its page
   await expect(page.getByRole('switch', { name: 'Automatic sync' })).toBeChecked();
   await expect(page.getByRole('switch', { name: 'Auto-favorite source matches' })).toBeChecked();
   await page.getByRole('link', { name: 'Back to Accounts' }).click();
-  await page.getByRole('link', { name: 'Add site' }).click();
+  await expect(sync).toBeVisible();
+  await add.click();
   await expect(page.getByRole('button', { name: /^e926/ })).toHaveCount(0);
   await page.request.delete(`/booru-sites/${(await page.request.get('/booru-sites').then((r) => r.json())).sites.find((s: { name: string }) => s.name === 'e926').id}`);
+  await page.goto('/app/settings/accounts');
+  await expect(hint).toBeVisible();
+  await expect(sync).toHaveCount(0);
 });
 
 test('two enabled accounts offer matching once, even after resizing and reloading', async ({ page }) => {

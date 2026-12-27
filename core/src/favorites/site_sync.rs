@@ -85,7 +85,7 @@ pub(crate) async fn sync_automatic(db: &Database, mode: Mode) -> Result<()> {
     }
     Ok(())
 }
-pub(super) async fn queue(db: Database) {
+pub(crate) async fn queue(db: Database) {
     loop {
         db.favorites.ready.notified().await;
         let pending = match db.favorites.pending.lock() {
@@ -98,6 +98,21 @@ pub(super) async fn queue(db: Database) {
         let Some((sites, mode)) = pending else {
             continue;
         };
+        // A scheduled wake can be stopped after taking the request out of the queue.
+        struct InFlight<'a>(Option<&'a Job>);
+        impl Drop for InFlight<'_> {
+            fn drop(&mut self) {
+                if let Some(job) = self.0 {
+                    if let Err(error) = job.update(|s| {
+                        s["status"] = json!("idle");
+                        s["message"] = json!("Sync interrupted. Imported files were kept.");
+                    }) {
+                        eprintln!("Cannot report interrupted favorites sync: {error}");
+                    }
+                }
+            }
+        }
+        let mut active = InFlight(Some(&db.favorites));
         let mut cancelled = db.favorites.cancel.subscribe();
         let transport = Transport::default();
         let mut finished = false;
@@ -123,6 +138,7 @@ pub(super) async fn queue(db: Database) {
         }) {
             eprintln!("Cannot report favorites sync: {error}");
         }
+        active.0 = None;
     }
 }
 pub(super) fn progress(site: &Site) -> Value {

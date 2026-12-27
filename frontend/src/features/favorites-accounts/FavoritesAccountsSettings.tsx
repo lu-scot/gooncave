@@ -9,6 +9,7 @@ type FetchState = { loading: boolean; error: string | null };
 const FOLDED_ERRORS = 6;
 
 export interface FavoritesAccountsSettingsProps {
+  hasSites: boolean;
   favoritesAvailable?: boolean;
   favoritesSyncState: FetchState;
   favoritesSyncStatus: FavoriteSyncStatus | null;
@@ -19,6 +20,7 @@ export interface FavoritesAccountsSettingsProps {
 }
 
 export function FavoritesAccountsSettings({
+  hasSites,
   favoritesAvailable = true,
   favoritesSyncState,
   favoritesSyncStatus,
@@ -28,6 +30,7 @@ export function FavoritesAccountsSettings({
   cancelFavoritesSync
 }: FavoritesAccountsSettingsProps) {
   const [errorsExpanded, setErrorsExpanded] = useState(false);
+  if (!hasSites) return <BooruSitesPanel />;
   const results = favoritesSyncStatus?.results ?? [];
   const added = results.reduce((sum, entry) => sum + entry.added, 0);
   const removed = results.reduce((sum, entry) => sum + entry.removed, 0);
@@ -36,14 +39,14 @@ export function FavoritesAccountsSettings({
       <div className="col-12 settings-section">
         <div className="card bg-transparent text-foreground border-0 h-full settings-section-card">
           <div className="card-body">
-            <p className="text-muted-foreground text-sm mb-4">
+            <p className="text-muted-foreground text-sm mb-3">
               Your sites and what works on each. Open a site to fix what does not.
             </p>
 
             {favoritesAvailable ? (
             <div className="flex flex-wrap gap-2 mb-2">
               <button
-                className="btn btn-outline-light btn-sm"
+                className="btn btn-outline-light"
                 type="button"
                 onClick={() => void runFavoritesSync(false)}
                 disabled={
@@ -55,7 +58,7 @@ export function FavoritesAccountsSettings({
               </button>
               {favoritesSyncStatus?.status === 'running' ? (
                 <button
-                  className="btn btn-outline-danger btn-sm"
+                  className="btn btn-outline-danger"
                   type="button"
                   onClick={() => void cancelFavoritesSync()}
                   disabled={favoritesSyncState.loading}
@@ -66,7 +69,7 @@ export function FavoritesAccountsSettings({
             </div>
 
             ) : (
-              <p className="text-muted-foreground text-sm mb-4" role="status">
+              <p className="text-muted-foreground text-sm mb-3" role="status">
                 Favorites sync is not available in this development build.
                 You can browse posts from your configured sites in Explore.
               </p>

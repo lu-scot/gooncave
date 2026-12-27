@@ -13,6 +13,11 @@ from="$1"
 to="$2"
 paths='^(core|desktop|frontend|ios)/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$'
 
+android_only='^ios/(android/|scripts/[^/]*android[^/]*$|src-tauri/(src/android[^/]*[.]rs|tauri[.]android[.]conf[.]json)$)|^core/src/media/android_gif[.]rs$'
+if [[ ! "${from##*v}" =~ ^[012]\. ]]; then
+  android_only='^$'
+fi
+
 # Squash merges end their subject with the pull request number.
 numbers=$(git log --format=%s "${from:+$from..}$to" | sed -nE 's/.*\(#([0-9]+)\)$/\1/p' | sort -u)
 result='[]'
@@ -28,10 +33,10 @@ for number in $numbers; do
     cat "$errors" >&2
     exit 1
   fi
-  result=$(jq --argjson pr "$pr" --arg paths "$paths" '
+  result=$(jq --argjson pr "$pr" --arg paths "$paths" --arg excluded "$android_only" '
     ($pr.labels | map(.name)) as $labels
     | if ($labels | index("dependencies")) == null
-         and ($pr.files | any(.path | test($paths) and (test("\\.md$") | not)))
+         and ($pr.files | any(.path | test($paths) and (test($excluded) | not) and (test("\\.md$") | not)))
       then . + [{number: $pr.number, title: $pr.title, body: $pr.body, labels: $labels}]
       else .
       end' <<< "$result")

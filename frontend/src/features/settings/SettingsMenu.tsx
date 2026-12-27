@@ -169,6 +169,9 @@ export function SettingsMenu() {
           <Heart className="size-3 shrink-0" aria-hidden="true" />
           Donate
         </a>
+        <a className="ml-3 inline-flex min-h-11 items-center underline" href="https://lu-scot.github.io/gooncave/privacy.html" rel="noreferrer">
+          Privacy policy
+        </a>
         <p>
           Logo by <a className="underline" href="https://www.instagram.com/laskystar/" rel="noreferrer">laskystar</a>.
           {' '}Inspired by <a className="underline" href="https://github.com/clynamic/e1547" rel="noreferrer">e1547</a>.

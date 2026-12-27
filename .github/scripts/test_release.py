@@ -92,6 +92,18 @@ class ReleaseTests(unittest.TestCase):
                 self.pr([path], ['enhancement'])
                 self.assertEqual(self.plan()['version'], '1.3.0')
 
+    def test_android_only_changes_count_once_android_ships(self):
+        self.git('tag', 'v2.11.1')
+        self.pr(['ios/android/MainActivity.kt'], ['enhancement'])
+        self.assertEqual(self.plan(), {})
+        self.git('tag', 'v3.0.0')
+        self.pr(['ios/src-tauri/src/android_media.rs'], ['enhancement'])
+        self.assertEqual(self.plan()['version'], '3.1.0')
+
+    def test_android_joins_at_three_and_stays_for_later_versions(self):
+        for version in ('2.99.0', '3.0.0', '3.0.1', '4.0.0'):
+            self.assertEqual(self.plan(version)['android'], 'false' if version.startswith('2.') else 'true')
+
     def test_fix_bumps_patch(self):
         self.git('tag', 'v1.2.1')
         self.pr(['frontend/src/api.ts'], ['bug'])

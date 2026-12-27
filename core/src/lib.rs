@@ -21,6 +21,7 @@ mod booru_votes;
 mod boorus;
 pub mod browser;
 mod cache;
+pub mod credentials;
 pub mod db;
 pub mod decoder;
 mod drive;

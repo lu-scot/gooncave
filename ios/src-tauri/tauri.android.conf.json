@@ -1,0 +1,6 @@
+{
+  "identifier": "app.gooncave.android",
+  "bundle": {
+    "android": { "minSdkVersion": 29, "versionCode": 1 }
+  }
+}

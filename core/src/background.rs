@@ -1,5 +1,4 @@
-//! What the iPhone app runs when iOS wakes it in the background, and what its continued sync
-//! reads. The desktop app does not call it.
+//! Background work scheduled by Android and iOS.
 use crate::{
     booru_http::Transport,
     db::Database,
@@ -29,6 +28,19 @@ pub async fn refresh(db: &Database) {
     tokio::join!(favorites, subscription_feed::sync(db, &transport, true));
     if let Err(error) = sync::run(db, Trigger::Full).await {
         eprintln!("[developer] The background database sync failed: {error}");
+    }
+}
+
+pub async fn refresh_android(db: &Database) {
+    // A cold wake has no HTTP server to consume the queue. Each request is taken once.
+    tokio::select! {
+        () = refresh(db) => {},
+        () = favorites::queue(db.clone()) => return,
+    }
+    if crate::best_quality::on_unmetered() {
+        if let Err(error) = crate::originals::resume(db).await {
+            eprintln!("[developer] Android could not resume library transfers: {error}");
+        }
     }
 }
 
@@ -113,7 +125,11 @@ mod tests {
     async fn a_pass_with_no_accounts_or_folder_finishes_and_reports_no_sync() {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
-        refresh(&db).await;
+        network_changed(false);
+        refresh_android(&db).await;
+        assert_eq!(favorites_progress(&db), None);
+        network_changed(true);
+        refresh_android(&db).await;
         assert_eq!(favorites_progress(&db), None);
     }
 }

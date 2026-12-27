@@ -6,6 +6,7 @@ use gooncave_core::app_log;
 #[test]
 fn the_log_marks_the_start_and_records_a_crash_without_private_details() {
     let directory = tempfile::tempdir().unwrap();
+    fs::write(directory.path().join("log-on"), b"").unwrap();
     app_log::start(directory.path());
 
     std::thread::spawn(|| panic!("cannot read /home/ann/holiday.png"))

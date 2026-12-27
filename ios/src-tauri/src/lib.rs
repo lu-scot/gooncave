@@ -11,8 +11,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    webview::PageLoadEvent, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder,
+    webview::PageLoadEvent, AppHandle, Manager, RunEvent, Url, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_opener::OpenerExt;
 use tokio::{
@@ -22,6 +21,10 @@ use tokio::{
     task::JoinHandle,
 };
 
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(any(target_os = "android", test))]
+mod android_media;
 #[cfg(target_os = "ios")]
 mod background;
 #[cfg(target_os = "ios")]
@@ -46,8 +49,17 @@ const WINDOW_ANSWER_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long the library's page may take to load before a return from the background treats the
 /// load as failed. An opening takes a few seconds.
 const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(20);
-/// Where Tauri serves the bundled `ios/ui` pages on Apple platforms.
-const BUNDLED_PAGES: &str = "tauri://localhost/";
+/// Android WebView maps Tauri's custom protocol to a local HTTP origin.
+const BUNDLED_PAGES: &str = if cfg!(target_os = "android") {
+    "http://tauri.localhost/"
+} else {
+    "tauri://localhost/"
+};
+
+fn is_bundled(url: &Url) -> bool {
+    url.as_str().starts_with(BUNDLED_PAGES)
+}
+
 static FRONTEND: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../frontend/dist");
 
 fn frontend_asset(path: &str) -> Option<(Vec<u8>, String)> {
@@ -137,7 +149,7 @@ struct Core {
     /// Held while the server is checked and started again, so a page loaded after it finds it.
     reviving: tokio::sync::Mutex<()>,
     /// Held while shared files are added, so two openings of the app do not add them twice.
-    #[cfg(target_os = "ios")]
+    #[cfg(mobile)]
     sharing: tokio::sync::Mutex<()>,
 }
 
@@ -149,8 +161,14 @@ impl Core {
             let library = self.data.join("library");
             // iOS may empty the cache folder when space runs low and keeps it out of backups.
             *database = Some(
-                Database::open_with_cache(&self.data, &library, &self.cache)
-                    .map_err(|e| e.to_string())?,
+                {
+                    #[cfg(target_os = "android")]
+                    let db = android::database(&self.data, &library, &self.cache);
+                    #[cfg(not(target_os = "android"))]
+                    let db = Database::open_with_cache(&self.data, &library, &self.cache);
+                    db
+                }
+                .map_err(|e| e.to_string())?,
             );
         }
         let database = database.clone().expect("opened above");
@@ -331,14 +349,19 @@ impl Core {
     /// Back in the foreground: serves again if iOS took the socket, then adds what was shared.
     fn resumed(self: &Arc<Self>, app: AppHandle) {
         self.runtime.spawn(self.clone().serve_again(app.clone()));
-        #[cfg(target_os = "ios")]
+        #[cfg(mobile)]
         self.import_shared(app);
     }
 
     /// Adds the files other apps sent through the share sheet.
-    #[cfg(target_os = "ios")]
+    #[cfg(mobile)]
     fn import_shared(self: &Arc<Self>, app: AppHandle) {
-        let Some(inbox) = share::inbox() else { return };
+        #[cfg(target_os = "android")]
+        let inbox = self.data.join("Inbox");
+        #[cfg(target_os = "ios")]
+        let Some(inbox) = share::inbox() else {
+            return;
+        };
         let database = self
             .database
             .lock()
@@ -347,9 +370,7 @@ impl Core {
         let Some(database) = database else { return };
         let core = self.clone();
         self.runtime.spawn(async move {
-            let Ok(_adding) = core.sharing.try_lock() else {
-                return;
-            };
+            let _adding = core.sharing.lock().await;
             share::import_shared(&database, &inbox, |detail| share::tell(&app, detail)).await;
         });
     }
@@ -377,13 +398,36 @@ fn is_app_url(url: &Url, origin: &str) -> bool {
 /// Opens the library again from the error page. Off the main thread, like the first opening:
 /// it can repair the database, and iOS ends an app whose main thread blocks too long.
 #[tauri::command]
-async fn retry(window: WebviewWindow, core: tauri::State<'_, Arc<Core>>) -> Result<(), String> {
+async fn retry(
+    window: tauri::WebviewWindow,
+    core: tauri::State<'_, Arc<Core>>,
+) -> Result<(), String> {
     let core = core.inner().clone();
-    let origin = tauri::async_runtime::spawn_blocking(move || core.start())
-        .await
-        .map_err(|e| e.to_string())??;
-    let origin = Url::parse(&origin).map_err(|e| e.to_string())?;
-    window.navigate(origin).map_err(|e| e.to_string())
+    let origin = match core.origin.get() {
+        Some(origin)
+            if core
+                .serving
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .is_some() =>
+        {
+            origin.clone()
+        }
+        _ => tauri::async_runtime::spawn_blocking(move || core.start())
+            .await
+            .map_err(|e| e.to_string())??,
+    };
+    #[cfg(target_os = "android")]
+    return window
+        .eval(format!(
+            "window.location.replace({})",
+            serde_json::json!(origin)
+        ))
+        .map_err(|e| e.to_string());
+    #[cfg(not(target_os = "android"))]
+    window
+        .navigate(Url::parse(&origin).map_err(|e| e.to_string())?)
+        .map_err(|e| e.to_string())
 }
 
 /// One medium, short tap under the finger. Over IPC, not HTTP: the library's own requests fill
@@ -392,13 +436,15 @@ async fn retry(window: WebviewWindow, core: tauri::State<'_, Arc<Core>>) -> Resu
 fn haptic() -> Result<(), String> {
     #[cfg(target_os = "ios")]
     return photos::haptic();
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    return android::call(r#"{"action":"haptic"}"#).map(|_| ());
+    #[cfg(not(mobile))]
     Err("Haptic feedback needs the iPhone app.".into())
 }
 
 /// Gives the FurAffinity browser the window's view controller, where its sheets open.
 #[cfg(target_os = "ios")]
-fn start_browser(window: &WebviewWindow) -> tauri::Result<()> {
+fn start_browser(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     window.with_webview(|platform| {
         let Some(mtm) = objc2::MainThreadMarker::new() else {
             return eprintln!(
@@ -426,7 +472,7 @@ fn start_browser(window: &WebviewWindow) -> tauri::Result<()> {
 /// shortcut: a private WebKit preference, checked first so a future iOS only keeps 60 fps; replace
 /// it if the app ever goes to the App Store, which rejects private selectors.
 #[cfg(target_os = "ios")]
-fn unlock_frame_rate(window: &WebviewWindow) -> tauri::Result<()> {
+fn unlock_frame_rate(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     use objc2::{class, msg_send, runtime::AnyObject, sel};
     use objc2_foundation::NSString;
     const KEY: &str = "PreferPageRenderingUpdatesNear60FPSEnabled";
@@ -475,12 +521,12 @@ fn screen_corner_radius() -> Option<f64> {
 
 /// Opens the window on the bundled "opening" page and the library on another thread: opening
 /// can repair the database after an update, and iOS ends an app whose launch blocks too long.
-fn open_window(app: &tauri::App, core: &Arc<Core>) -> Result<(), Box<dyn std::error::Error>> {
+fn open_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
     let opening = Url::parse(&format!("{BUNDLED_PAGES}?opening"))?;
     let opener = app.handle().clone();
     let builder = WebviewWindowBuilder::new(app, WINDOW, WebviewUrl::CustomProtocol(opening))
         .on_navigation(move |url| {
-            let app_page = url.scheme() == "tauri"
+            let app_page = is_bundled(url)
                 || opener
                     .try_state::<Arc<Core>>()
                     .and_then(|core| core.origin.get().map(|origin| is_app_url(url, origin)))
@@ -488,11 +534,16 @@ fn open_window(app: &tauri::App, core: &Arc<Core>) -> Result<(), Box<dyn std::er
             if app_page {
                 return true;
             }
-            // Booru links open in Safari; anything else leaving the app is dropped.
+            // Only web links may leave the app.
             if matches!(url.scheme(), "https" | "http") {
-                if let Err(error) = opener.opener().open_url(url.as_str(), None::<&str>) {
-                    eprintln!("Cannot open {url} in Safari: {error}");
-                }
+                let handle = opener.clone();
+                let address = url.to_string();
+                // Android navigation runs on the same thread that must answer the opener plugin.
+                tauri::async_runtime::spawn_blocking(move || {
+                    if let Err(error) = handle.opener().open_url(address, None::<&str>) {
+                        eprintln!("[developer] Cannot open the external browser: {error}");
+                    }
+                });
             }
             false
         })
@@ -500,11 +551,16 @@ fn open_window(app: &tauri::App, core: &Arc<Core>) -> Result<(), Box<dyn std::er
             // Only the library's own page is checked; the bundled pages have no library to check,
             // and must not be reloaded on each return from the background.
             let page = match (payload.url().scheme(), payload.event()) {
+                _ if is_bundled(payload.url()) => Page::Bundled,
                 ("http" | "https", PageLoadEvent::Finished) => Page::Loaded,
                 ("http" | "https", PageLoadEvent::Started) => Page::Loading(Instant::now()),
                 _ => Page::Bundled,
             };
             if let Some(core) = window.try_state::<Arc<Core>>() {
+                #[cfg(target_os = "android")]
+                if matches!(page, Page::Loaded) {
+                    core.import_shared(window.app_handle().clone());
+                }
                 core.page.send_replace(page);
             }
         });
@@ -515,28 +571,38 @@ fn open_window(app: &tauri::App, core: &Arc<Core>) -> Result<(), Box<dyn std::er
         }
         None => builder,
     };
-    let window = builder.build()?;
-    #[cfg(target_os = "ios")]
+    #[cfg(target_os = "android")]
     {
-        start_browser(&window)?;
-        unlock_frame_rate(&window)?;
+        builder
+            .initialization_script("window.gooncaveAndroid = true;")
+            .build()?;
+        Ok(())
     }
-    let core = core.clone();
-    #[cfg(target_os = "ios")]
-    let app = app.handle().clone();
-    std::thread::spawn(move || {
-        let page = match core.start() {
-            Ok(origin) => Url::parse(&origin).map_err(|e| e.to_string()),
-            Err(reason) => Err(reason),
-        }
-        .unwrap_or_else(|reason| error_page(&reason));
-        if let Err(error) = window.navigate(page) {
-            eprintln!("Cannot leave the opening page: {error}");
-        }
+    #[cfg(not(target_os = "android"))]
+    {
+        let window = builder.build()?;
         #[cfg(target_os = "ios")]
-        core.import_shared(app);
-    });
-    Ok(())
+        {
+            start_browser(&window)?;
+            unlock_frame_rate(&window)?;
+        }
+        let core = app.state::<Arc<Core>>().inner().clone();
+        #[cfg(target_os = "ios")]
+        let app = app.handle().clone();
+        std::thread::spawn(move || {
+            let page = match core.start() {
+                Ok(origin) => Url::parse(&origin).map_err(|e| e.to_string()),
+                Err(reason) => Err(reason),
+            }
+            .unwrap_or_else(|reason| error_page(&reason));
+            if let Err(error) = window.navigate(page) {
+                eprintln!("Cannot leave the opening page: {error}");
+            }
+            #[cfg(target_os = "ios")]
+            core.import_shared(app);
+        });
+        Ok(())
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -561,6 +627,18 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .invoke_handler(tauri::generate_handler![retry, haptic, lock::app_lock])
         .setup(|app| {
+            #[cfg(target_os = "android")]
+            {
+                let context = ndk_context::android_context();
+                // SAFETY: Tao stores the VM and a global application reference before setup.
+                let vm = unsafe { jni::JavaVM::from_raw(context.vm().cast()) };
+                vm.attach_current_thread(|env| -> jni::errors::Result<_> {
+                    // SAFETY: the application reference outlives this thread attachment.
+                    let application =
+                        unsafe { jni::objects::JObject::from_raw(env, context.context().cast()) };
+                    android::initialize(env, application)
+                })?;
+            }
             #[cfg(target_os = "ios")]
             gooncave_core::decoder::register(Box::new(media::Native));
             let data = app.path().app_data_dir()?;
@@ -584,11 +662,11 @@ pub fn run() {
                 origin: OnceLock::new(),
                 page: watch::Sender::new(Page::Bundled),
                 reviving: tokio::sync::Mutex::new(()),
-                #[cfg(target_os = "ios")]
+                #[cfg(mobile)]
                 sharing: tokio::sync::Mutex::new(()),
             });
-            app.manage(core.clone());
-            open_window(app, &core)
+            app.manage(core);
+            open_window(app)
         })
         .build(tauri::generate_context!())
         .expect("GoonCave could not start its window");
@@ -609,6 +687,22 @@ pub fn run() {
                 // Only here: `RunEvent::Resumed` also comes at launch, while the page loads.
                 core.check_window(app);
             }
+            #[cfg(target_os = "android")]
+            RunEvent::WindowEvent {
+                event: tauri::WindowEvent::Suspended,
+                ..
+            } => {
+                if let Some(db) = core
+                    .database
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .clone()
+                {
+                    core.runtime.spawn(async move {
+                        gooncave_core::background::upload(&db).await;
+                    });
+                }
+            }
             RunEvent::Exit => core.stop(),
             _ => {}
         }
@@ -627,6 +721,21 @@ mod tests {
         let stuck = now - PAGE_LOAD_LIMIT;
         assert_eq!(check_for(Page::Loading(stuck), now), Check::Reload);
         assert_eq!(check_for(Page::Loaded, now), Check::Ask);
+    }
+
+    #[test]
+    fn only_shell_pages_skip_the_library_health_check() {
+        assert!(is_bundled(&error_page("no space")));
+        assert!(is_bundled(
+            &format!("{BUNDLED_PAGES}?opening").parse().unwrap()
+        ));
+        for external in [
+            "http://tauri.localhost.evil.test/",
+            "http://127.0.0.1:3976/",
+            "tauri://other/",
+        ] {
+            assert!(!is_bundled(&external.parse().unwrap()));
+        }
     }
 
     #[test]

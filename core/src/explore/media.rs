@@ -12,7 +12,7 @@ pub(super) async fn media(
     let sig = query_text(&q, "s", 64)?
         .and_then(signature_bytes)
         .ok_or_else(|| Error::Invalid("The media link is incomplete. Search again.".into()))?;
-    let Some(site) = require_site(&db, &q).await? else {
+    let Some(site) = boorus::media_site(&db, site_id(&q)?).await? else {
         return Ok(crate::files::not_found("Site"));
     };
     if !verified(&media_key(&db).await?, &site.id, raw, &sig) {
@@ -177,7 +177,7 @@ pub(super) fn kept(db: &Database, key: &str, mime: String, bytes: Vec<u8>) -> Re
     picture(mime, bytes)
 }
 
-/// The video a GIF plays as in a grid: its type and bytes.
+/// The preview a GIF plays as in a grid: its type and bytes.
 pub(super) async fn motion_preview(
     mut response: reqwest::Response,
     temp: &std::path::Path,
@@ -228,10 +228,10 @@ pub(super) async fn motion_preview(
             "The animated preview is too large. Open the original post.",
         ));
     }
-    let mime = if extension == "mp4" {
-        "video/mp4"
-    } else {
-        "video/webm"
+    let mime = match extension {
+        "gif" => "image/gif",
+        "mp4" => "video/mp4",
+        _ => "video/webm",
     };
     Ok((mime.to_owned(), tokio::fs::read(output).await?))
 }

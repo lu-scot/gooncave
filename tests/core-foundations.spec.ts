@@ -162,7 +162,8 @@ test('Explore offers account setup and subscriptions save searches after reload'
   await expect(page.getByRole('heading', { name: 'Explore', exact: true })).toBeVisible();
   await page.getByRole('link', { name: 'Connect an account', exact: true }).click();
   await expect(page).toHaveURL(/\/app\/settings\/accounts$/);
-  await expect(page.getByText('Your sites and what works on each. Open a site to fix what does not.')).toBeVisible();
+  await expect(page.getByRole('link', { name: 'Add site', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Sync favorites' })).toHaveCount(0);
   await page.goto('/app/settings/subscriptions');
   const textEditor = page.getByRole('button', { name: 'Show as text', exact: true });
   const searches = page.getByRole('textbox', { name: 'One search per row' });
@@ -187,4 +188,21 @@ test('mobile bank details lead to the copy button before Sponsors', async ({ pag
   await expect(page.getByRole('button', { name: 'Copy IBAN' })).toBeFocused();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Sponsor on GitHub' })).toBeFocused();
+});
+
+test('Subscriptions keeps the search and its clear control clear of Subscribe', async ({ page }) => {
+  await page.goto('/app/settings/subscriptions');
+  const field = page.getByRole('combobox', { name: 'New search' });
+  const button = page.getByRole('button', { name: 'Subscribe', exact: true });
+  await expect(field).toBeVisible();
+  for (const width of [360, 320, 768, 1280]) {
+    await page.setViewportSize({ width, height: 780 });
+    for (const value of ['', 'artist score:>5']) {
+      await field.fill(value);
+      const left = await button.evaluate(el => el.getBoundingClientRect().left);
+      for (const control of [field, ...(value ? [page.locator('.gallery-tag-clear')] : [])]) {
+        expect(await control.evaluate(el => el.getBoundingClientRect().right)).toBeLessThan(left);
+      }
+    }
+  }
 });

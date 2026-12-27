@@ -37,7 +37,60 @@ GOONCAVE_GOOGLE_CLIENT_SECRET = "…"
 The first Linux x86-64 build downloads Microsoft's ONNX Runtime (157.2 MB),
 used for WD14 tagging, and checks its SHA-256.
 
-**Checks**
+## Android debug APK
+
+The mobile shell lives in `ios/src-tauri`. Android reuses the React build,
+the Rust library server and the bundled startup and recovery screens. Keep
+Android resources in `ios/android`. Tauri regenerates `ios/src-tauri/gen`.
+Gradle adds the two local WebView hosts to the network policy from the
+verifier version in `Cargo.lock`. An app-only XML override would block
+signed revocation lists and can cause [false certificate failures](https://github.com/rustls/rustls-platform-verifier/issues/221).
+The APK check verifies both local hosts and a revocation host in the packaged policy.
+Gradle packages ONNX Runtime 1.30 for both Android targets. The APK check also requires `libonnxruntime.so` for each one. The model downloads separately when you enable automatic tagging in Settings → Extra.
+
+After icon generation, the preparation script applies the launcher resources
+from `ios/android/res`. The 14% inset on each side keeps the face inside
+Android's 66 dp safe area on a 108 dp canvas. Check both circular and
+rounded-square masks when changing the shared desktop artwork.
+
+Install Node 24, Rust via rustup, a full JDK 21 (including `javac`) and
+Android SDK command-line tools. Set `JAVA_HOME` and `ANDROID_HOME` to the JDK
+and SDK roots. From the repository root on Linux:
+
+```bash
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
+export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
+rustup target add aarch64-linux-android x86_64-linux-android
+cd ios
+npm ci
+bash scripts/prepare-android.sh
+npm run tauri -- android build --ci --debug --apk --aab --target aarch64 --target x86_64
+```
+
+Find the APK under `src-tauri/gen/android/app/build/outputs/apk/` and the
+debug app bundle under the sibling `bundle/` directory. Use an
+Android 10 or later test device. A debug key cannot update a production
+install signed with a different key. Use a separate test profile or emulator
+with no production install. The [launch checklist](release-3.0.md) tracks
+production signing and device checks. Android excludes the desktop OAuth
+client even when configured locally. Drive uses Google Play services. Register an
+Android OAuth client for `app.gooncave.android` and the SHA-1 of the installed
+signing certificate in the Drive project. Debug builds need a separate
+registration for their debug certificate. To update between trusted PR
+builds, configure `ANDROID_DEBUG_STORE_B64` with a dedicated base64 Android
+debug keystore (alias `androiddebugkey`, standard debug password `android`).
+Keep it separate from production and personal keys. Fork builds and jobs
+without the secret use a fresh runner key. Use disposable profiles for them. Check the installed certificate with
+`apksigner verify --print-certs path/to/app.apk`. Test sign-in, cancellation,
+loss of consent and reconnection with a dedicated Google account. WebDAV
+works without Google registration.
+
+On Android the opening page requests native navigation once its script runs.
+This keeps WebView's queued initial load from replacing a fast library load.
+Test a cold launch with no sites configured and check for Library and Add
+files. The activity start time alone does not measure when the library appears.
+
+## Checks
 
 ```bash
 cargo test --locked -p gooncave-core

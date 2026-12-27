@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { API_BASE } from '@/api';
-export function ThumbnailMotion({ poster, remote, providerGif }: { poster: string | null; remote?: string | null; providerGif?: boolean }) {
+import { ANIMATED_PICTURE } from '@/lib/freezePictures';
+export function ThumbnailMotion({ poster, remote, knownGif }: { poster: string | null; remote?: string | null; knownGif?: boolean }) {
   const url = poster?.startsWith('/thumbnails/') ? `${API_BASE}${poster}` : poster;
-  if (url?.startsWith(`${API_BASE}/thumbnails/`) && (url.endsWith('-motion.jpg') || (providerGif && url.endsWith('.jpg')))) {
+  if (url?.startsWith(`${API_BASE}/thumbnails/`) && (url.endsWith('-motion.jpg') || (knownGif && url.endsWith('.jpg')))) {
     // Fetched like Explore's previews: the video element's own request gives up on a GIF that
     // takes seconds to convert.
     return <NearViewportMotion key={url} src={`${url}?motion=1`} fetchPreview />;
@@ -99,14 +100,14 @@ function NearViewportMotion({ src, fetchPreview = false }: { src: string; fetchP
   return (
     <span ref={anchor} aria-hidden="true" className="pointer-events-none absolute inset-0">
       {near && !failed && slot ? (
-        <MotionVideo src={src} fetchPreview={fetchPreview} onError={fail} />
+        <MotionPreview src={src} fetchPreview={fetchPreview} onError={fail} />
       ) : null}
     </span>
   );
 }
 
-function MotionVideo({ src, fetchPreview, onError }: { src: string; fetchPreview: boolean; onError: () => void }) {
-  const [blob, setBlob] = useState<string | null>(null);
+function MotionPreview({ src, fetchPreview, onError }: { src: string; fetchPreview: boolean; onError: () => void }) {
+  const [blob, setBlob] = useState<{ url: string; gif: boolean } | null>(null);
   useEffect(() => {
     if (!fetchPreview) return;
     const controller = new AbortController();
@@ -120,7 +121,7 @@ function MotionVideo({ src, fetchPreview, onError }: { src: string; fetchPreview
         .then((preview) => {
           if (controller.signal.aborted) return;
           url = URL.createObjectURL(preview);
-          setBlob(url);
+          setBlob({ url, gif: preview.type === 'image/gif' });
         })
         .catch((error: unknown) => {
           if (controller.signal.aborted) return;
@@ -135,7 +136,15 @@ function MotionVideo({ src, fetchPreview, onError }: { src: string; fetchPreview
       if (url) URL.revokeObjectURL(url);
     };
   }, [fetchPreview, onError, src]);
-  const source = fetchPreview ? blob : src;
+  if (blob?.gif) {
+    return (
+      <img src={blob.url} alt="" {...{ [ANIMATED_PICTURE]: '' }}
+        className="gallery-thumb-img size-full"
+        onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
+        onError={onError} />
+    );
+  }
+  const source = fetchPreview ? blob?.url : src;
   return source ? (
     <video
       ref={releaseOnDetach}

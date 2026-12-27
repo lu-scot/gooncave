@@ -1,4 +1,4 @@
-//! The system share sheet, which only the iPhone shell can show. The web page's own share
+//! The system share sheet of each mobile shell. The web page's own share
 //! (`navigator.share`) opens it as a small panel pinned to the button that was touched; the
 //! shell shows it the way the system's own apps do.
 use std::{path::PathBuf, sync::OnceLock};
@@ -22,6 +22,7 @@ pub enum ShareItem {
     File(PathBuf),
     /// A web address.
     Link(String),
+    Backup(PathBuf),
 }
 
 pub trait ShareSheet: Send + Sync {
@@ -45,11 +46,24 @@ pub(crate) fn routes() -> Router<Database> {
     Router::new()
         .route("/share/files/{id}", post(share_file))
         .route("/share/link", post(share_link))
+        .route("/share/backup", post(save_backup))
+}
+
+async fn save_backup(State(db): State<Database>) -> Result<Json<Value>> {
+    let sheet = sheet()?;
+    let backup = db.call(|c| crate::sync::backup_file(c)).await?;
+    let file = tempfile::NamedTempFile::new_in(&db.library().temp)?.into_temp_path();
+    tokio::fs::write(&file, backup).await?;
+    let saved = sheet
+        .share(ShareItem::Backup(file.to_path_buf()))
+        .await
+        .map_err(Error::Remote)?;
+    Ok(Json(json!({"saved":saved})))
 }
 
 fn sheet() -> Result<&'static dyn ShareSheet> {
     get().ok_or(Error::Unavailable(
-        "The system share sheet needs the iPhone app.",
+        "The system share sheet needs the mobile app.",
     ))
 }
 
@@ -129,6 +143,10 @@ mod tests {
 
     impl ShareSheet for &'static Recorder {
         fn share(&self, item: ShareItem) -> Pending<bool> {
+            if let ShareItem::Backup(path) = &item {
+                assert_eq!(&std::fs::read(path).unwrap()[..2], &[0x1f, 0x8b]);
+                return Box::pin(async { Ok(false) });
+            }
             self.0.lock().unwrap().push(item);
             Box::pin(async { Ok(true) })
         }
@@ -162,6 +180,12 @@ mod tests {
             Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
         let recorder: &'static Recorder = Box::leak(Box::new(Recorder(Mutex::new(Vec::new()))));
         register(Box::new(recorder));
+        let (status, answer) = post(&database, "/share/backup", json!({})).await;
+        assert_eq!((status, answer), (200, json!({"saved":false})));
+        assert_eq!(
+            std::fs::read_dir(&database.library().temp).unwrap().count(),
+            0
+        );
 
         let (status, answer) = post(
             &database,

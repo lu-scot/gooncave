@@ -104,7 +104,13 @@ impl Transport {
         )
         .await
         .map_err(|_| remote(LOOKUP_TIMED_OUT))?
-        .map_err(|_| remote(crate::browser::UNREACHABLE))?
+        .map_err(|error| {
+            eprintln!(
+                "[developer] Site address lookup failed ({:?}).",
+                error.kind()
+            );
+            remote(crate::browser::UNREACHABLE)
+        })?
         .collect();
         let allowed = |ip: IpAddr| public_ip(ip) || (ip.is_loopback() && self.loopback_allowed());
         if addrs.is_empty() || addrs.iter().any(|a| !allowed(a.ip())) {
@@ -237,10 +243,13 @@ impl Transport {
                     .timeout(total)
                     .send()
                     .await
-                    .map_err(|_| {
-                        remote(
-                            "The site could not be reached. Check your connection and try again.",
-                        )
+                    .map_err(|error| {
+                        eprintln!(
+                            "[developer] Site request failed before a response (connection: {}, timeout: {}).",
+                            error.is_connect(),
+                            error.is_timeout()
+                        );
+                        remote(crate::browser::UNREACHABLE)
                     })?;
                 note_response(&target, &response, sent);
                 // Cloudflare in front of FurAffinity's image hosts refuses a burst of

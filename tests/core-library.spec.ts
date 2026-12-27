@@ -53,6 +53,18 @@ test('a GIF tile releases its ranged video outside the viewport and with reduced
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await expect(video).toHaveCount(0);
     await expect(tile.locator('img')).toBeVisible();
+
+    // Android supplies a bounded GIF for the same motion request.
+    await page.route(/\/thumbnails\/[^?]+\.jpg\?motion=1$/, route =>
+      route.fulfill({ body: gif, contentType: 'image/gif' }));
+    await page.setViewportSize({ width: 360, height: 780 });
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const animated = tile.locator('img[data-animated-picture].is-loaded');
+    await expect(animated).toBeVisible();
+    await expect(video).toHaveCount(0);
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await expect(animated).toHaveCount(0);
+    await expect(tile.locator('img')).toBeVisible();
   } finally {
     const response = await page.request.get('/files?limit=500');
     expect(response.ok()).toBeTruthy();
@@ -86,6 +98,20 @@ test('a provider-only GIF plays over an existing still poster in the phone Galle
   const tile = card(page, 'provider-only');
   await expect(tile.locator('img')).toHaveAttribute('src', /\.jpg$/);
   await expect.poll(() => tile.locator('video').evaluate((video: HTMLVideoElement) => video.currentTime)).toBeGreaterThan(0);
+
+  const gif = execFileSync('ffmpeg', [
+    '-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=128x96:rate=15:duration=1',
+    '-f', 'gif', 'pipe:1'
+  ]);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(tile.locator('video')).toHaveCount(0);
+  await page.route(/\/thumbnails\/[^?]+\.jpg\?motion=1$/, route =>
+    route.fulfill({ body: gif, contentType: 'image/gif' }));
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  const animated = tile.locator('img[data-animated-picture]');
+  await expect(animated).toHaveCSS('opacity', '1');
+  const first = await animated.screenshot();
+  await expect.poll(async () => (await animated.screenshot()).equals(first)).toBe(false);
 });
 
 test('browses the library folder, stars a file and deletes another', async ({ page }) => {

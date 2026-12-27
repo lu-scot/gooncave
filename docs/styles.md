@@ -6,6 +6,8 @@ button of each page. Mode and accent change no layout, content or behaviour.
 
 ## Setup hints
 
+With no sites, Accounts shows one hint and Add site. With sites, Sync favorites and Add site use the same standard button size and spacing from their descriptions.
+
 Account setup may require leaving the app to obtain a key. Each empty view
 offers its own next step so users can return at their own pace. Library
 offers account setup and file import. Explore offers account setup.
@@ -94,7 +96,7 @@ Use the shared classes (`.btn`, `.btn-group`, `.list-group-segmented`,
 | Panel (`.appearance-group`, `.rounded.border.border-secondary`) | Filled with `--section`, no outline |
 | Input (`.form-control`, `.form-select`) | Pill, tonal fill |
 | Switch (`Switch` in `components/ui/switch.tsx`, `role="switch"`) | 52×32 track, handle 16 / 24 / 28 px. Every on/off choice uses it; the app has no square checkboxes |
-| Side menu (`.app-menu`, `.app-menu-drawer`) | Column of views; the open one takes the accent fill. Stays showing from 1024 px, slides in below it, follows the finger, and pushes the page aside by its own width. On a phone the pushed page's corners curve like the screen's |
+| Side menu (`.app-menu`, `.app-menu-drawer`) | Column of views; the open one takes the accent fill. Stays showing from 1024 px, slides in below it, follows the full horizontal drag from the initial touch, and pushes the page aside by its own width. On a phone the pushed page's corners curve like the screen's |
 | Lens (`.search-lens`) and panel (`.search-panel`) | The only control over the page, in the accent colour. The order always has a chip under the title, without a remove button at its default. The lens counts the filters that can be removed; opens a sheet from the bottom, or a panel over the lens from 1024 px |
 | Page title (`.page-title`) | Large display font with the view icon |
 | Pool bar (`.pool-nav`) | `--section` panel, no outline; Prev/Next tonal pills |
@@ -107,6 +109,10 @@ Favourited, starred and voted controls fill with the accent and draw a solid ico
 time track; tapping the open view in the menu clears its search and glides to the top.
 
 Moving between the views of the menu changes the page at once, with no slide.
+Within Settings, opening a deeper page slides it in and returning slides it out.
+Pages at the same depth switch immediately. Reduced motion disables the slides,
+and an interactive back swipe controls the movement itself on platforms with the app gesture.
+Android uses only system Back. The Subscriptions search input can shrink with its wrapper so Subscribe and the clear button stay separate.
 
 In Library and Explore, opening a file, changing file or entering fullscreen
 shows media controls for four seconds. Tapping the media toggles them on release;

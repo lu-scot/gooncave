@@ -171,6 +171,10 @@ export const api = {
     const response = await apiFetch(`${API_BASE}/sync/now`, { method: 'POST' });
     await handle<unknown>(response);
   },
+  saveBackup: async () => {
+    const response = await apiFetch(`${API_BASE}/share/backup`, { method: 'POST' });
+    return z.object({ saved: z.boolean() }).parse(await handle<unknown>(response)).saved;
+  },
   downloadBackup: async () => {
     const response = await apiFetch(`${API_BASE}/backup`);
     if (!response.ok) await handle<unknown>(response);
