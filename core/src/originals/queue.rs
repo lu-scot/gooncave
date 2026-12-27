@@ -341,6 +341,9 @@ pub(super) async fn download(db: &Database, keep_all: bool) -> Result<()> {
     }
     let total = ids.len();
     for (done, (id, sha)) in ids.into_iter().enumerate() {
+        if cfg!(target_os = "android") && !crate::best_quality::on_unmetered() {
+            break;
+        }
         db.originals.set_status(
             json!({"state": "downloading", "done": done, "total": total, "error": null}),
         );

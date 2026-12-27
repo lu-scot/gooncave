@@ -26,7 +26,7 @@ pub(crate) fn routes() -> Router<Database> {
 /// the Gallery. Deleted files have already left it. A favorite counts once its site no longer
 /// has the post.
 fn public(c: &Connection) -> Result<Json<Value>> {
-    let saved = connection(c)?;
+    let saved = stored_connection(c)?;
     let only_in_folder: i64 = c.query_row(
         &format!(
             "SELECT COUNT(DISTINCT f.sha256) FROM files f JOIN folders lf ON lf.id = f.folder_id
@@ -124,7 +124,7 @@ pub(super) async fn status(State(db): State<Database>) -> Json<Value> {
 }
 
 pub(super) async fn sync_now(State(db): State<Database>) -> Result<Json<Value>> {
-    let configured = db.call(|c| connection(c)).await?.is_some();
+    let configured = db.call(|c| stored_connection(c)).await?.is_some();
     if !configured {
         return Err(Error::Invalid(
             "Connect a sync folder first, then sync.".into(),

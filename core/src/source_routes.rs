@@ -74,7 +74,7 @@ async fn save_credential(
         let previous:Option<(Option<String>,Option<String>)>=tx.query_row("SELECT username,api_key FROM provider_credentials WHERE user_id=?1 AND provider='SAUCENAO'",[OWNER_ID],|r|Ok((r.get(0)?,r.get(1)?))).optional()?;
         let (username,key)=previous.unwrap_or_default();
         let username=body["username"].as_str().map(str::to_owned).or(username);
-        let key=body["apiKey"].as_str().map(str::to_owned).or(key);
+        let key=crate::credentials::seal(body["apiKey"].as_str().map(str::to_owned))?.or(key);
         tx.execute(&format!("INSERT INTO provider_credentials (user_id,provider,username,api_key,updated_at) VALUES (?1,'SAUCENAO',?2,?3,{NOW}) ON CONFLICT(user_id,provider) DO UPDATE SET username=excluded.username,api_key=excluded.api_key,updated_at=excluded.updated_at"),params![OWNER_ID,username,key])?;
         tx.commit()?;
         Ok(Json(json!({"credential":credential(c)?})))

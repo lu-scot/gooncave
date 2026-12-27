@@ -3,7 +3,7 @@
 [Android #688](https://github.com/lu-scot/gooncave/issues/688) and
 [Windows #683](https://github.com/lu-scot/gooncave/issues/683) target the
 same 3.0.0 release as Linux and iPhone. The [current workflow](versioning.md)
-builds only Linux and iPhone. The choices marked proposed need owner approval.
+adds Android from version 3. Windows packaging remains a launch dependency.
 
 ## 1. Android distribution and content controls
 
@@ -36,17 +36,34 @@ submission. Record any concrete review finding before changing this scope.
 
 - [ ] Verify the Play Console account, contact details and [package registration](https://developer.android.com/developer-verification/guides/google-play-console) for both distribution paths. Check the countries targeted by the APK.
 - [ ] Check [production access](https://support.google.com/googleplay/android-developer/answer/14151465). For personal accounts created after 13 November 2023, keep at least 12 testers continuously opted in for 14 days in a closed test, then apply. Allow additional time for review.
-- [ ] Reserve the final application ID before uploading. For interchangeable builds, supply an owner-controlled app signing key to [Play App Signing](https://developer.android.com/studio/publish/app-signing) and sign the GitHub APK with that key. Use a separate upload key for the Android App Bundle (AAB) that Google processes into APKs.
+- [ ] Register `app.gooncave.android` and configure the [release secrets](versioning.md#android-signing-and-play-submission). For interchangeable builds, supply an owner-controlled app signing key to [Play App Signing](https://developer.android.com/studio/publish/app-signing) and sign the GitHub APK with that key. Use a separate upload key for the Android App Bundle (AAB) that Google processes into APKs.
 - [ ] Back up keys securely, document recovery access and restrict signing to protected release jobs. Compare the installed Play certificate with the GitHub APK certificate. Register the shipping fingerprint for Android OAuth.
-- [ ] Prepare a public privacy policy, in-app policy link, Data safety form, content rating, target audience, ads declaration, support contact, screenshots and review instructions. Trace provider logins, Drive, WebDAV, optional Cloudflare activity and diagnostics against actual network traffic.
+- [ ] Publish the [privacy policy](../website/privacy.html), verify the Settings footer link and complete the Data safety form, content rating, target audience, ads declaration, support contact, screenshots and review instructions. Trace provider logins, Drive, WebDAV, optional Cloudflare activity and diagnostics against actual network traffic.
+
+### Closed test and review instructions
+
+Start with an empty library. Import a non-sensitive image, play a GIF before
+and after downloading it, try system Back and export a backup. Repeat offline.
+Use test accounts for provider login and sync. Include the provider activation
+and restore steps above in Play review notes. Explain which sites can return
+adult content. Check the Donate link against the distribution rules before upload.
+
+Give testers the Play opt-in URL and install link. Ask for the device model,
+Android version, steps, expected result and actual result. Keep private media,
+credentials and personal libraries out of reports. Record fixes and retests for
+the production access application. Installing only the GitHub APK does not enroll
+a tester in the Play track.
 
 ## 3. Prove the Android app on devices
 
-Proposed starting point: reuse the [iPhone shell pattern](../ios/README.md)
-with Tauri, React and the local Rust core. Prototype the Android bridge before
-committing to it. Swift integrations need Android equivalents.
+The [Android build](development.md#android-debug-apk) shares the Tauri
+shell with iPhone so startup, library recovery and local navigation have
+one implementation. Android WebView uses HTTP for the bundled Tauri page
+and the local library. The network policy also permits HTTP to the Android
+verifier's list of certificate revocation servers. These serve signed lists.
+Provider requests still require HTTPS. See the [Android feature inventory](feature-inventory.md#android-development-build) for native integrations.
 
-- [ ] Choose the oldest supported Android version and CPU architectures after checking device coverage and native dependencies. Check the [target API requirement](https://developer.android.com/google/play/requirements/target-sdk) at submission. Verify [16 KB page support](https://developer.android.com/guide/practices/page-sizes) for every native library.
+- [ ] Test Android 10 and a current Android release on ARM64 and x86-64. Check the [target API requirement](https://developer.android.com/google/play/requirements/target-sdk) at submission. Verify [16 KB page support](https://developer.android.com/guide/practices/page-sizes) for every native library.
 - [ ] Build with a pinned JDK, Gradle wrapper, Android SDK, NDK and Rust targets on a clean runner. Produce a signed installable APK and a signed AAB. Test the Play-generated install separately.
 - [ ] Validate private SQLite and library storage, system file pickers, persisted folder access, sharing, secure token storage, browser login return and revocation. Test denied permissions and full storage.
 - [ ] Exercise gallery scrolling, back navigation, playback, thumbnails, tagging and search on a real phone. Interrupt imports and sync by locking the phone and killing the process. Verify restart offline without duplicates or lost favorites.
@@ -72,9 +89,9 @@ Confirm the OS range, installer format and publisher before packaging.
 | GitHub draft | `GoonCave-android.apk` | Verify signature and install directly on a clean phone |
 | GitHub draft | `GoonCave-windows-x64.exe` | Verify signature and upgrade on a clean Windows profile |
 
-- [ ] Extend change detection in `.github/scripts/release-prs.sh` and CI for new app paths. Test an Android-only change. Require the existing [suites](testing.md) and platform-specific build, install and smoke checks.
+- [ ] Verify release detection for Windows paths and run the Android-only release fixture. Require the existing [suites](testing.md) and platform-specific build, install and smoke checks.
 - [ ] Extend `.github/workflows/weekly-release.yml` to build all four platforms from one commit. Use the explicit 3.0.0 override only for launch. Verify Settings → Report issue on every device. Keep database, backup and sync versions independent.
-- [ ] Allocate increasing Android version codes across tracks and retries. For a shared identity, test Play → newer APK and APK → newer Play builds without uninstalling. Check local files, logins and sync state after each upgrade.
+- [ ] Check the generated version code against each track and retry. For a shared identity, test Play → newer APK and APK → newer Play builds without uninstalling. Check local files, logins and sync state after each upgrade.
 - [ ] Route Play users to Play when their update is available. Keep GitHub APK and Windows downloads on GitHub. Verify Linux Flatpak updates and iPhone installation still work.
 - [ ] Block the draft on any missing or invalid package. Attach only the existing IPA and Flatpak plus the APK and installer. Retain the AAB privately. Record the commit, version codes, signatures, test results and Play review status.
 - [ ] Coordinate store review with owner publication. If Play is delayed, obtain an explicit launch decision. Keep the GitHub release in draft until the owner publishes it.

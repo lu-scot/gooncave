@@ -187,7 +187,7 @@ async fn a_site_that_is_turned_off_is_not_asked() {
     ));
     assert!(
         matches!(
-            verdict(&transport, &sites, &link, &[]).await,
+            verdict(Path::new("."), &transport, &sites, &link, &[]).await,
             Verdict::Skipped
         ),
         "no retry can judge the link, so it does not hold its file back"

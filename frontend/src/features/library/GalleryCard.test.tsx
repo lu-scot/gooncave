@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { cardLabel, GalleryCard } from './GalleryCard';
 
-import type { FileItem } from '@/api';
+import { api, type FileItem } from '@/api';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -55,6 +55,7 @@ const render = async (item: FileItem, onGiveStar = vi.fn(async () => {})) => {
 const star = () => host.querySelector<HTMLButtonElement>('[data-test-id="card-star"]')!;
 
 beforeEach(() => {
+  vi.spyOn(api, 'reportWindowError').mockResolvedValue(undefined);
   vi.stubGlobal('IntersectionObserver', class {
     observe() {}
     disconnect() {}
@@ -67,6 +68,7 @@ afterEach(async () => {
   document.body.innerHTML = '';
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('cardLabel', () => {

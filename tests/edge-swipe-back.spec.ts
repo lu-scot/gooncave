@@ -412,3 +412,29 @@ test('a parent post favorited from its child still shows the favorite after leav
   await openChild();
   await expect(actions.getByRole('button', { name: 'Unfavorite', exact: true })).toBeVisible();
 });
+
+test('Android waits for system Back before leaving a Settings page', async ({ page }) => {
+  await page.addInitScript(() => { Object.assign(window, { gooncaveAndroid: true }); });
+  await page.goto('/app/settings');
+  await page.getByRole('link', { name: /Accounts/ }).first().click();
+  await expect(page).toHaveURL(/settings\/accounts$/);
+  await waitForAnimations(page);
+  await swipeFromEdge(page, 220);
+  await waitForAnimations(page);
+  await expect(page).toHaveURL(/settings\/accounts$/, { timeout: 1000 });
+  const back = () => page.evaluate(() => window.dispatchEvent(new Event('gooncave-back', { cancelable: true })));
+  expect(await back()).toBe(false);
+  await expect(page).toHaveURL(/\/app\/settings\/?$/);
+  await waitForAnimations(page);
+  expect(await back()).toBe(true);
+});
+
+test('Android Back replaces a direct Accounts entry when Settings is missing', async ({ page }) => {
+  await page.addInitScript(() => { Object.assign(window, { gooncaveAndroid: true }); });
+  await page.goto('/app/settings/accounts');
+  await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeVisible();
+  const length = await page.evaluate(() => history.length);
+  await page.evaluate(() => window.dispatchEvent(new Event('gooncave-back', { cancelable: true })));
+  await expect(page).toHaveURL(/\/app\/settings\/?$/);
+  expect(await page.evaluate(() => history.length)).toBe(length);
+});

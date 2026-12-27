@@ -44,10 +44,14 @@ pub(super) fn options(q: &QueryMap) -> Result<Search> {
     Ok(s)
 }
 pub(super) async fn require_site(db: &Database, q: &QueryMap) -> Result<Option<Site>> {
-    let id = query_text(q, "siteId", 100)?
+    boorus::site(db, site_id(q)?).await
+}
+
+pub(super) fn site_id(q: &QueryMap) -> Result<String> {
+    query_text(q, "siteId", 100)?
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| Error::Invalid("Choose a site.".into()))?;
-    boorus::site(db, id.into()).await
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Invalid("Choose a site.".into()))
 }
 pub(super) fn remote_id(q: &QueryMap, name: &str) -> Result<String> {
     booru_engines::id(&json!(

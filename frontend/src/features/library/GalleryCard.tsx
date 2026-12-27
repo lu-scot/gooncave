@@ -100,7 +100,7 @@ function CardPicture({ file, playing }: { file: FileItem; playing: boolean }) {
         // A broken picture still shows its name, so it stays visible too.
         onError={(event) => event.currentTarget.classList.add('is-loaded')}
       />
-      {!playing ? <ThumbnailMotion poster={file.thumbUrl} providerGif={file.providerGif} /> : null}
+      {!playing ? <ThumbnailMotion poster={file.thumbUrl} knownGif={file.providerGif || file.path.toLowerCase().endsWith('.gif')} /> : null}
     </>
   );
 }

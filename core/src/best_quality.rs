@@ -821,6 +821,10 @@ async fn compare(
     local: &Local,
     candidate: &Candidate,
 ) -> Result<Option<(Outcome, Option<Quality>)>> {
+    // Android ImageDecoder only returns the first GIF frame. A still cannot prove a match.
+    if cfg!(target_os = "android") && local.quality.format == Format::Gif {
+        return Ok(None);
+    }
     if local.quality.format.clip() && !on_unmetered() {
         return Ok(None);
     }

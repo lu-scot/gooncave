@@ -1,7 +1,8 @@
-// The model only runs on x86_64 Linux and on iOS; elsewhere `Model` is a stub and its helpers go unused.
+// The model runs on Android, x86_64 Linux and iOS; elsewhere `Model` is a stub and its helpers go unused.
 #![cfg_attr(
     not(any(
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        target_os = "android",
         target_os = "ios"
     )),
     allow(dead_code)
@@ -88,13 +89,17 @@ pub(crate) const ARTIFACTS: &[Artifact] = &[
 ];
 
 pub(crate) const UNAVAILABLE: &str =
-    "Automatic tagging needs the iPhone app or a Linux computer with AVX2. You can still add tags by hand.";
+    "Automatic tagging needs Android, iPhone or a Linux computer with AVX2. You can still add tags by hand.";
 
 pub(crate) fn model_bytes() -> u64 {
     ARTIFACTS.iter().map(|a| a.size).sum()
 }
 
 pub(crate) fn available() -> bool {
+    #[cfg(target_os = "android")]
+    {
+        true
+    }
     #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
     {
         std::is_x86_feature_detected!("avx2")
@@ -105,6 +110,7 @@ pub(crate) fn available() -> bool {
     }
     #[cfg(not(any(
         all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+        target_os = "android",
         target_os = "ios"
     )))]
     {
@@ -261,7 +267,10 @@ fn select(vocabulary: &[(String, &'static str)], scores: &[f32]) -> Result<Vec<T
     Ok(tags)
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    target_os = "android",
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 pub(crate) struct Model {
     session: ort::session::Session,
     vocabulary: Vec<(String, &'static str)>,
@@ -301,7 +310,10 @@ fn install_runtime(directory: &Path) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(any(
+    target_os = "android",
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
+))]
 impl Model {
     pub fn load(directory: &Path) -> Result<Self> {
         if !available() {
@@ -319,6 +331,9 @@ impl Model {
         > = std::sync::OnceLock::new();
         let environment = ENVIRONMENT
             .get_or_init(|| {
+                #[cfg(target_os = "android")]
+                let library = "libonnxruntime.so";
+                #[cfg(target_os = "linux")]
                 let library = install_runtime(directory).map_err(|e| e.to_string())?;
                 ort::init_from(library)
                     .map_err(|e| e.to_string())?
@@ -417,11 +432,13 @@ impl Drop for Model {
 
 #[cfg(not(any(
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    target_os = "android",
     target_os = "ios"
 )))]
 pub(crate) struct Model;
 #[cfg(not(any(
     all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    target_os = "android",
     target_os = "ios"
 )))]
 impl Model {

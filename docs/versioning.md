@@ -13,8 +13,9 @@ iPhone run the shared Rust core without a server
 | Android | Google Play and a signed GitHub APK | Planned for 3.0.0, pending Play review |
 | Windows | Installer | Planned for 3.0.0 |
 
-See the [3.0 launch checklist](release-3.0.md) before adding Android and
-Windows to the workflow. The build steps below describe Linux and iPhone today.
+The weekly workflow includes Android from major version 3. Complete the
+[3.0 launch checklist](release-3.0.md), including Windows packaging, before
+requesting that version.
 
 Every release rebuilds all supported platforms from the same commit, even if
 only one platform changed. Package filenames are stable and omit the version. The release and tag identify
@@ -90,14 +91,15 @@ The workflow:
 
 1. Chooses one version from merged changes or the explicit override.
 2. Builds Flatpak and IPA from the workflow's `main` commit with that version.
-3. Waits for both builds to succeed. It does not run the iPhone shell tests
+   From 3.0 it also builds the APK and Play bundle from the same commit.
+3. Waits for all required builds to succeed. It does not run the iPhone shell tests
    again: every pull request must pass them before it merges
    ([ADR 0011](../adr/0011-release-one-mac-runner.md)).
 4. Signs the Flatpak and points it at the Flatpak repository
    (`.github/scripts/flatpak-bundle.sh`), so an install made from the file
    updates from that repository.
 5. Creates a draft titled `GoonCave <version>`, tagged `v<version>`, with the
-   IPA, the Flatpak and empty notes, then pushes the tag at that same commit.
+   IPA, Flatpak, applicable APK and empty notes, then pushes the tag at that same commit.
    It never carries old binaries into a new release.
 
 A build failure prevents the draft. No checksum or metadata files are attached.
@@ -133,14 +135,43 @@ between the two tags is not a release fix. Write for app users who have never
 seen the code, without PR numbers or internal details. Reread each item before
 reporting the draft ready, as [AGENTS.md](../AGENTS.md) describes.
 
-Test the IPA and the Flatpak attached to the draft before publishing. Only the
+Test every package attached to the draft before publishing. Only the
 owner publishes. Publishing starts the `Flatpak repository` workflow: it puts
 the release's Flatpak into a signed Flatpak repository on GitHub Pages
 (`https://lu-scot.github.io/gooncave/`), from which installed desktop copies
 update. The repository holds only the latest published release. To publish it
 again, run `gh workflow run flatpak-repo.yml --ref main`.
 
-The same run publishes the home, support and privacy pages in `website/`.
+### Android signing and Play submission
+
+Protect the `android-release` environment with release approvals. Store two
+independent PKCS#12 files as single-line base64 secrets. Each key uses its
+store password. Keep recovery copies and passwords outside GitHub.
+
+| Use | Alias | File secret | Password secret |
+| --- | --- | --- | --- |
+| GitHub APK and Play App Signing identity | `app` | `ANDROID_APP_STORE_B64` | `ANDROID_APP_PASSWORD` |
+| Play bundle upload | `upload` | `ANDROID_UPLOAD_STORE_B64` | `ANDROID_UPLOAD_PASSWORD` |
+
+Before the first upload, import the owner-controlled app key into Play App
+Signing. Register the upload certificate separately. Verify that Play and
+GitHub installs have the same app signing certificate. Register its SHA-1
+for [Drive](development.md#android-debug-apk).
+
+The APK and bundle use the same version name and code. The code counts UTC
+seconds since 1 January 2020. Play update notices identify the offered build by its code and link to Play for notes during staged rollouts. Check that the code exceeds the last uploaded code
+on all tracks. Rebuild if it does not. The workflow verifies the APK and
+signs the bundle with the upload key. Only `GoonCave-android.apk` goes into
+the draft. Set a separate strong `ANDROID_BUNDLE_PASSWORD` for the encrypted
+`gooncave-play-encrypted` workflow artifact. Anyone with artifact access may
+download the ciphertext. Extract the artifact in a private directory and run
+`gpg --output GoonCave-android.aab --decrypt GoonCave-android.aab.gpg`.
+Enter the password at the prompt. Upload the decrypted bundle manually
+to the Play test track. Never attach it to the release.
+
+### Website
+
+The Flatpak repository run publishes the home, support and privacy pages in `website/`.
 Google requires the home page and privacy policy for Drive sign-in. A change goes
 online with the next release or with that command. Update the policy, and its
 date, in the change that sends new data anywhere or stores new data in Drive.

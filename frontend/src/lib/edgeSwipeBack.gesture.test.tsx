@@ -70,3 +70,14 @@ it('leaves a sideways drag on a slider to the slider', () => {
   swipeRight(document.querySelector('#slider')!, 150);
   expect(back).not.toHaveBeenCalled();
 });
+
+it('leaves both edge and middle swipes alone in the Android app', () => {
+  vi.stubGlobal('gooncaveAndroid', true);
+  try {
+    render(true);
+    for (const x of [4, 150]) swipeRight(document.querySelector('#page')!, x);
+    expect(back).not.toHaveBeenCalled();
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

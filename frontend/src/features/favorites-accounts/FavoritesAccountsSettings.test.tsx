@@ -27,6 +27,7 @@ it('keeps local files when a remote favorite is missing during sync', () => {
     root?.render(
       <FavoritesAccountsSettings
         favoritesSyncState={{ loading: false, error: null }}
+        hasSites
         favoritesSyncStatus={null}
         favoritesProgress={null}
         favoritesErrors={[]}
@@ -53,13 +54,14 @@ const finishedSync: FavoriteSyncStatus = {
   ]
 };
 
-const renderFinished = () => {
+const renderFinished = (hasSites = true) => {
   const container = document.createElement('div');
   root = createRoot(container);
   act(() =>
     root?.render(
       <FavoritesAccountsSettings
         favoritesSyncState={{ loading: false, error: null }}
+        hasSites={hasSites}
         favoritesSyncStatus={finishedSync}
         favoritesProgress={null}
         favoritesErrors={['Danbooru: Rate limited']}
@@ -70,6 +72,13 @@ const renderFinished = () => {
   );
   return container.textContent ?? '';
 };
+
+it('hides sync and stale results after the last site is removed', () => {
+  const text = renderFinished(false);
+  expect(text).not.toContain('Sync favorites');
+  expect(text).not.toContain('Last sync');
+  expect(text).not.toContain('Rate limited');
+});
 
 it('sums up the last sync in one line and keeps its errors', () => {
   const text = renderFinished();

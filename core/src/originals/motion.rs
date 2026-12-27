@@ -178,7 +178,9 @@ pub(super) async fn provider_motion_source(
             continue;
         };
         url.set_fragment(None);
-        match crate::gallery_matches::download(transport, site, url.as_str()).await {
+        match crate::gallery_matches::download(&db.library().temp, transport, site, url.as_str())
+            .await
+        {
             Ok(source) => {
                 let path = source.path().to_owned();
                 let hash = tokio::task::spawn_blocking(move || library::sha256_of(&path))

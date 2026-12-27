@@ -526,6 +526,28 @@ async fn a_star_given_to_a_replaced_file_elsewhere_moves_to_the_better_copy() {
     }
 }
 
+#[tokio::test]
+async fn cancelling_a_stamp_before_its_write_preserves_the_next_comparison() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let writing = db.sync.writing.lock().await;
+    let pending = tokio::spawn({
+        let db = db.clone();
+        async move { cycle::stamp_dirty(&db, now()).await }
+    });
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while !db.sync.dirty.lock().unwrap().is_empty() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    pending.abort();
+    assert!(pending.await.unwrap_err().is_cancelled());
+    drop(writing);
+    assert_eq!(db.sync.take_dirty(), Dirty::all());
+}
+
 #[test]
 fn a_write_marks_only_the_kinds_its_table_feeds() {
     let job = Job::default();

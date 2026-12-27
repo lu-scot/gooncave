@@ -7,6 +7,7 @@ import {
   usePoolSubscriptionMutation,
   useSubscriptionPools
 } from '@/hooks/settings';
+import { isAndroidApp } from '@/lib/platform';
 import { type PoolOrigin, useExploreUiStore } from '@/stores/exploreUiStore';
 
 /** Where a pool's back leads and what it says. Explore is the fallback for a pool opened cold. */
@@ -38,6 +39,7 @@ export function PoolBackButton(): React.ReactElement {
   return (
     <Link
       className="btn btn-outline-light btn-sm file-detail-icon-button pool-head-action"
+      data-android-back="" replace={isAndroidApp()}
       {...back}
       aria-label={label}
       title={label}

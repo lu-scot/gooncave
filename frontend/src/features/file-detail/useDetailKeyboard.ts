@@ -39,7 +39,16 @@ export function useDetailKeyboard(
       e.preventDefault();
       run();
     };
+    const back = (event: Event) => {
+      if (event.defaultPrevented || !handlers.close) return;
+      event.preventDefault();
+      handlers.close();
+    };
+    window.addEventListener('gooncave-back', back);
     window.addEventListener('keydown', handler);
-    return () => window.removeEventListener('keydown', handler);
+    return () => {
+      window.removeEventListener('gooncave-back', back);
+      window.removeEventListener('keydown', handler);
+    };
   }, [open, dialogOpen, shortcuts, videoRef, handlers]);
 }

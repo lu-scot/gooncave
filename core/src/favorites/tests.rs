@@ -505,19 +505,23 @@ async fn sync_validates_accounts_reports_busy_and_cancels_queued_work_without_ne
             .1["status"],
         "cancelling"
     );
-    let worker = tokio::spawn(watch(db.clone()));
-    tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        while db.favorites.state().unwrap()["status"] == "running" {
-            tokio::task::yield_now().await;
-        }
+    // Drain the cancelled manual request without queuing a fresh automatic network request.
+    db.call(|c| {
+        c.execute("UPDATE user_booru_sites SET site_auto_sync_midnight=0", [])?;
+        Ok(())
     })
+    .await
+    .unwrap();
+    // A cold Android job has no server running the favorites worker.
+    tokio::time::timeout(
+        std::time::Duration::from_secs(5),
+        crate::background::refresh_android(&db),
+    )
     .await
     .unwrap();
     let state = db.favorites.state().unwrap();
     assert_eq!(state["status"], "error");
     assert!(state["message"].as_str().unwrap().contains("cancelled"));
-    worker.abort();
-    let _ = worker.await;
 
     db.call(|c| {
         c.execute(

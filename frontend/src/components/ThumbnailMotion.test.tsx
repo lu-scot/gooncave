@@ -8,6 +8,8 @@ import { MAX_PLAYING_TILES, MAX_PREVIEW_DOWNLOADS, ThumbnailMotion } from './Thu
 
 import { API_BASE } from '@/api';
 
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
+
 afterEach(() => {
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
@@ -33,8 +35,8 @@ it('plays only a bounded number of GIF tiles at once, and a waiting tile takes a
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
-  const render = (posters: string[], providerGif?: string) =>
-    root.render(<>{posters.map((poster) => <ThumbnailMotion key={poster} poster={poster} providerGif={poster === providerGif} />)}</>);
+  const render = (posters: string[], knownGif?: string) =>
+    root.render(<>{posters.map((poster) => <ThumbnailMotion key={poster} poster={poster} knownGif={poster === knownGif} />)}</>);
 
   await act(async () => render(tiles));
   expect(container.querySelectorAll('video')).toHaveLength(MAX_PLAYING_TILES);
@@ -91,4 +93,24 @@ it('downloads only a bounded number of previews at once, so other requests to th
 
   await act(async () => root.unmount());
   container.remove();
+});
+
+it('plays an Android GIF preview as an image and releases the blob on detach', async () => {
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(private readonly callback: IntersectionObserverCallback) {}
+    observe() {
+      this.callback([{ isIntersecting: true } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+    }
+    disconnect() {}
+  });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('fetch', async () => ({ ok: true, blob: async () => new Blob([], { type: 'image/gif' }) }));
+  vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:gif');
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  await act(async () => root.render(<ThumbnailMotion poster="/thumbnails/old.jpg" knownGif />));
+  expect(container.querySelector('img')?.getAttribute('src')).toBe('blob:gif');
+  await act(async () => root.unmount());
+  expect(revoke).toHaveBeenCalledWith('blob:gif');
 });

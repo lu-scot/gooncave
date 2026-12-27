@@ -23,7 +23,7 @@ export function listenForHaptics(impact: () => Promise<void> = () => invoke('hap
     if (stopped) return;
     impact().catch((error: unknown) => {
       stopped = true;
-      console.error('[developer] The iPhone gave no haptic feedback; it is off for this session', error);
+      console.error('[developer] The device gave no haptic feedback; it is off for this session', error);
     });
   };
   // On click, not pointerdown: a finger that lands on a tile to scroll the grid presses a

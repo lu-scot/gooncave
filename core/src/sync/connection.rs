@@ -39,6 +39,17 @@ impl Saved {
 }
 
 pub(super) fn connection(c: &Connection) -> Result<Option<Saved>> {
+    let mut saved = stored_connection(c)?;
+    let secret = match &mut saved {
+        None => return Ok(None),
+        Some(Saved::Drive(login)) => &mut login.refresh_token,
+        Some(Saved::Webdav(webdav)) => &mut webdav.password,
+    };
+    *secret = crate::credentials::open(Some(std::mem::take(secret)))?.unwrap_or_default();
+    Ok(saved)
+}
+
+pub(super) fn stored_connection(c: &Connection) -> Result<Option<Saved>> {
     let text = |value: &Value, name: &str| {
         value[name]
             .as_str()
@@ -87,13 +98,23 @@ pub(super) fn open_folder(job: &Job, saved: Saved) -> Result<Folder> {
 /// waiting for their files (an import, for one) are kept.
 pub(super) async fn save_connection(db: &Database, saved: Option<&Saved>) -> Result<()> {
     let place = saved.map(Saved::place);
-    let setting = saved.map(Saved::setting);
+    let mut setting = saved.map(Saved::setting);
+    if let Some((key, value)) = &mut setting {
+        let field = if *key == DRIVE_KEY {
+            "refreshToken"
+        } else {
+            "password"
+        };
+        value[field] = json!(crate::credentials::seal(
+            value[field].as_str().map(str::to_owned)
+        )?);
+    }
     let _running = db.sync.stop_cycle().await;
     let job = db.sync.clone();
     let moved = db
         .call(move |c| {
             let tx = c.transaction()?;
-            let moved = place.is_none() || connection(&tx)?.map(|p| p.place()) != place;
+            let moved = place.is_none() || stored_connection(&tx)?.map(|p| p.place()) != place;
             tx.execute(
                 "DELETE FROM user_settings WHERE user_id = ?1 AND key IN (?2, ?3)",
                 params![OWNER_ID, CONNECTION_KEY, DRIVE_KEY],

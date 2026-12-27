@@ -239,8 +239,26 @@ pub(crate) fn apply_tags(
     if !current(connection, snapshot)? {
         return Ok(false);
     }
-    let same_site:bool=connection.query_row("SELECT EXISTS(SELECT 1 FROM user_booru_sites WHERE user_id=?1 AND id=?2 AND enabled=1 AND engine=?3 AND base_url=?4 AND username IS ?5 AND api_key IS ?6 AND session_cookie IS ?7 AND preset_key IS ?8)",params![OWNER_ID,site.id,site.engine,site.base,site.username,site.key,site.cookie,site.public["presetKey"].as_str()],|r|r.get(0))?;
-    if !same_site {
+    let same_site = connection
+        .query_row(
+            "SELECT api_key, session_cookie FROM user_booru_sites
+         WHERE user_id=?1 AND id=?2 AND enabled=1 AND engine=?3 AND base_url=?4
+         AND username IS ?5 AND preset_key IS ?6",
+            params![
+                OWNER_ID,
+                site.id,
+                site.engine,
+                site.base,
+                site.username,
+                site.public["presetKey"].as_str()
+            ],
+            |row| {
+                Ok(crate::credentials::open(row.get(0)?)? == site.key
+                    && crate::credentials::open(row.get(1)?)? == site.cookie)
+            },
+        )
+        .optional()?;
+    if same_site != Some(true) {
         return Ok(false);
     }
     let mut post = post.clone();

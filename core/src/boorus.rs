@@ -66,8 +66,20 @@ pub(crate) fn browser_site(engine: &str, base: &str) -> Option<&'static crate::b
         .flatten()
 }
 fn row(r: &Row) -> rusqlite::Result<Site> {
-    let key: Option<String> = r.get("api_key")?;
-    let cookie: Option<String> = r.get("session_cookie")?;
+    let key = crate::credentials::open(r.get("api_key")?);
+    let cookie = crate::credentials::open(r.get("session_cookie")?);
+    match (key, cookie) {
+        (Ok(key), Ok(cookie)) => site_row(r, key, cookie),
+        _ => {
+            let mut site = site_row(r, None, None)?;
+            site.enabled = false;
+            site.public["access"]["read"] = json!({"state":"missing","message":"Saved login unavailable. Enter the site credentials again."});
+            Ok(site)
+        }
+    }
+}
+
+fn site_row(r: &Row, key: Option<String>, cookie: Option<String>) -> rusqlite::Result<Site> {
     let engine: String = r.get("engine")?;
     let base: String = r.get("base_url")?;
     let public = json!({"id":r.get::<_,String>("id")?,"name":r.get::<_,String>("name")?,"engine":engine,"baseUrl":base,
@@ -115,11 +127,23 @@ pub(crate) async fn sites(db: &Database) -> Result<Vec<Site>> {
     .await
 }
 pub(crate) async fn site(db: &Database, id: String) -> Result<Option<Site>> {
+    load_site(db, id, row).await
+}
+
+pub(crate) async fn media_site(db: &Database, id: String) -> Result<Option<Site>> {
+    load_site(db, id, |r| site_row(r, None, None)).await
+}
+
+async fn load_site(
+    db: &Database,
+    id: String,
+    read: fn(&Row) -> rusqlite::Result<Site>,
+) -> Result<Option<Site>> {
     db.call(move |c| {
         Ok(c.query_row(
             "SELECT * FROM user_booru_sites WHERE user_id=?1 AND id=?2",
             params![OWNER_ID, id],
-            row,
+            read,
         )
         .optional()?)
     })

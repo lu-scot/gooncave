@@ -37,6 +37,7 @@ import { TrashSettings } from '@/features/settings/TrashSettings';
 import { useBooruSites } from '@/hooks/booru-sites';
 import { useExtraSettings } from '@/hooks/settings';
 import { useEdgeSwipeBack } from '@/lib/edgeSwipeBack';
+import { isAndroidApp } from '@/lib/platform';
 import { queryKeys } from '@/lib/query-keys';
 import { useSettingsSlide } from '@/lib/settingsSlide';
 
@@ -46,7 +47,7 @@ export function GalleryRouteView() {
   const { closeFile } = fileDetailCtl;
   const favorites = sourceFavoritesCtl.favoritesAccountsProps;
   const favoritesSync =
-    authUser.capabilities?.boorus !== false && authUser.capabilities?.favorites !== false
+    favorites.hasSites && authUser.capabilities?.boorus !== false && authUser.capabilities?.favorites !== false
       ? {
           running:
             favorites.favoritesSyncState.loading ||
@@ -99,7 +100,7 @@ export function GalleryRouteView() {
               libraryAvailable={authUser.capabilities?.library !== false}
               favoritesSync={favoritesSync}
               onAddFiles={addFiles}
-              onAddFromPhotos={authUser.capabilities?.photoLibrary && deleteAddedPhotos ? addFromPhotos : undefined}
+              onAddFromPhotos={authUser.capabilities?.photoLibrary && (isAndroidApp() || deleteAddedPhotos) ? addFromPhotos : undefined}
               openFolderRoot={authUser.capabilities?.openFolder ? authUser.libraryRoot : undefined}
               onFileOpen={openGalleryFile}
             />
@@ -229,7 +230,7 @@ export function SettingsExtraRouteView() {
       <div className="row g-4">
         <SettingsLoadGate section="extra" fallback={<StatisticsSetting />}>
           <ExtraSettings
-            photoLibraryAvailable={authUser.capabilities?.photoLibrary === true}
+            photoLibraryAvailable={!isAndroidApp() && authUser.capabilities?.photoLibrary === true}
           />
         </SettingsLoadGate>
       </div>

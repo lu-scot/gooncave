@@ -15,7 +15,7 @@ const SETTINGS_ROUTE = '/app/settings';
 const STALL_MS = 1500;
 
 const settingsDepth = (pathname: string): number =>
-  pathname.replace(/\/$/, '') === SETTINGS_ROUTE ? 0 : 1;
+  pathname.slice(SETTINGS_ROUTE.length).split('/').filter(Boolean).length;
 
 /**
  * Inside Settings, opening one of its pages is a push and leaving it a pop:

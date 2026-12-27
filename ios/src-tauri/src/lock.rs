@@ -52,7 +52,9 @@ pub async fn app_lock(action: String, code: Option<String>) -> Result<Value, Str
             None => Ok(answer),
         }
     }
-    #[cfg(not(target_os = "ios"))]
+    #[cfg(target_os = "android")]
+    return crate::android::request(request).await;
+    #[cfg(not(mobile))]
     {
         let _ = request;
         Err("The lock needs the iPhone app.".into())

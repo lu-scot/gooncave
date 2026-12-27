@@ -24,7 +24,8 @@
 <p>To estimate daily use across devices, participating builds send Cloudflare the UTC date and a daily installation code. Synced libraries also share a random value through sync and backups to generate a matching daily code. These codes can link reports within a day. Reports exclude your library contents, searches, logins and sync folder address. Cloudflare processes network addresses to deliver requests. The app does not use them to identify you.</p>
 <p>Individual reports are scheduled for deletion from the live database within 48 hours. Cloudflare recovery copies may remain available for up to 7 additional days. Daily totals are kept indefinitely.</p>
 <h2>What stays on your device</h2>
-<p>Your pictures and videos, their tags, stars, sources and history, your settings and an error log. So do the logins you enter for booru sites, WebDAV and Google. GoonCave does not add its own encryption to them: they are protected by the security of your device.</p>
+<p>Your pictures and videos, their tags, stars, sources and history, your settings and an error log. So do the logins you enter for booru sites, WebDAV and Google. Android protects newly saved site credentials, SauceNAO keys and sync credentials with Android Keystore. Older Android test builds may have stored logins without this protection. Save them again to apply it. Your device protects the library files.</p>
+<p>On Android, you select the files or folder to import. GoonCave retains read access to the last folder you grant. It imports copies. Sharing gives the receiving app temporary access to a copy. The receiving app can keep its own copy.</p>
 <h2>Google Drive</h2>
 <p>This applies only if you connect Google Drive.</p>
 <ul>
@@ -47,7 +48,7 @@
 <li><strong>Booru sites you add.</strong> They receive your login for that site, your searches, and the favorites and votes you make there.</li>
 <li><strong>Your WebDAV folder,</strong> if you connect one instead of Google Drive. It receives the same data described above.</li>
 <li><strong>Fluffle and SauceNAO,</strong> if you search for the source of a picture or turn on the automatic search. They receive a small preview of the picture. SauceNAO also receives the key you entered for it.</li>
-<li><strong>Hugging Face</strong> on Linux and <strong>GitHub</strong> on the iPhone, to download the model for automatic tagging if you turn it on. The tagging itself runs on your device.</li>
+<li><strong>Hugging Face</strong> on Linux and Android and <strong>GitHub</strong> on the iPhone, to download the model for automatic tagging if you turn it on. The tagging itself runs on your device.</li>
 <li><strong>GitHub,</strong> once a day, to check for a new version.</li>
 </ul>
 <h2>Reporting a problem</h2>

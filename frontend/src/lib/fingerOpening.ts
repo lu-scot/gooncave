@@ -166,8 +166,8 @@ export function useFingerOpening(options: Options): {
       for (const animation of running.current) animation.cancel();
       running.current = [];
       current.layers = latest.current.layers(current.size);
-      current.originMain = main(touch);
-      current.startedAt = startedAt;
+      current.originMain = latest.current.axis === 'x' ? current.startMain : main(touch);
+      if (latest.current.axis !== 'x') current.startedAt = startedAt;
       current.progress = current.from;
       current.claimed = true;
     };
@@ -189,7 +189,7 @@ export function useFingerOpening(options: Options): {
         fromOpen: isOpen,
         claimed: false,
         originMain: 0,
-        startedAt: 0,
+        startedAt: event.timeStamp,
         size: 0,
         from: 0,
         progress: 0,

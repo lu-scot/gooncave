@@ -17,6 +17,19 @@ describe('settingsSlideDirection', () => {
     ).toBeNull();
   });
 
+  it('slides between Accounts and its child pages in both directions', () => {
+    const accounts = '/app/settings/accounts';
+    for (const [parent, child] of [
+      [accounts, accounts + '/site-id'],
+      [accounts, accounts + '/add'],
+      [accounts + '/add/', accounts + '/add/e621']
+    ]) {
+      expect(settingsSlideDirection(at(parent), at(child))).toBe('push');
+      expect(settingsSlideDirection(at(child), at(parent))).toBe('pop');
+    }
+    expect(settingsSlideDirection(at(accounts + '/a'), at(accounts + '/b'))).toBeNull();
+  });
+
   it('changes page at once between the views of the menu and on the first load', () => {
     expect(settingsSlideDirection(at('/app/gallery'), at('/app/explore'))).toBeNull();
     expect(settingsSlideDirection(at('/app/settings'), at('/app/gallery'))).toBeNull();

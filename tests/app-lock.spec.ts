@@ -19,8 +19,8 @@ type Lock = {
   framesLocked: number;
 };
 
-/** Stands in for the iPhone app: its IPC answers like `AppLock.swift`. */
-const iphone = async (page: Page, start: { code?: string; face?: boolean; faceWorks?: boolean; stateFails?: boolean }) => {
+/** Answers the mobile app lock commands. */
+const mobileShell = async (page: Page, start: { code?: string; face?: boolean; faceWorks?: boolean; stateFails?: boolean }) => {
   await page.addInitScript((initial: Lock) => {
     const lock = { ...initial };
     let frames = 0;
@@ -98,7 +98,7 @@ const awayFor = async (page: Page, minutes: number) => {
 };
 
 test('the lock asks for Face ID at launch, takes only the right code, and locks again after 5 minutes away', async ({ page }) => {
-  await iphone(page, { code: '1234', face: true });
+  await mobileShell(page, { code: '1234', face: true });
   await page.goto('/app/gallery');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await expect(lock).toBeVisible();
@@ -126,7 +126,7 @@ test('the lock asks for Face ID at launch, takes only the right code, and locks 
 });
 
 test('setting the clock back does not skip the lock after time away', async ({ page }) => {
-  await iphone(page, { code: '1234' });
+  await mobileShell(page, { code: '1234' });
   await page.goto('/app/gallery');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await enterCode(lock, '1234');
@@ -146,7 +146,7 @@ test('setting the clock back does not skip the lock after time away', async ({ p
 
 test('a return asks for Face ID only once the lock screen is drawn', async ({ page }) => {
   // The iPhone removes its cover on that request: a page still without its lock would show the app.
-  await iphone(page, { face: true, faceWorks: true });
+  await mobileShell(page, { face: true, faceWorks: true });
   await page.goto('/app/gallery');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await expect.poll(() => lockState(page).then((state) => state.biometricAsks)).toBe(1);
@@ -158,7 +158,7 @@ test('a return asks for Face ID only once the lock screen is drawn', async ({ pa
 });
 
 test('a code lock alone never asks for Face ID', async ({ page }) => {
-  await iphone(page, { code: '1234', faceWorks: true });
+  await mobileShell(page, { code: '1234', faceWorks: true });
   await page.goto('/app/gallery');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await expect(lock.getByRole('button', { name: '5', exact: true })).toBeVisible();
@@ -170,7 +170,7 @@ test('a code lock alone never asks for Face ID', async ({ page }) => {
 });
 
 test('a Face ID lock alone unlocks with Face ID and shows no keypad', async ({ page }) => {
-  await iphone(page, { face: true, faceWorks: true });
+  await mobileShell(page, { face: true, faceWorks: true });
   await page.goto('/app/gallery');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await expect(lock).toBeHidden();
@@ -185,7 +185,7 @@ test('a Face ID lock alone unlocks with Face ID and shows no keypad', async ({ p
 });
 
 test('a lock the iPhone cannot read at launch still offers the code and Face ID', async ({ page }) => {
-  await iphone(page, { code: '1234', stateFails: true });
+  await mobileShell(page, { code: '1234', stateFails: true });
   await page.goto('/app/gallery');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await expect(lock.getByRole('button', { name: 'Unlock with Face ID' })).toBeVisible();
@@ -195,7 +195,7 @@ test('a lock the iPhone cannot read at launch still offers the code and Face ID'
 });
 
 test('a lock the iPhone could not read at launch is read again when the app comes back', async ({ page }) => {
-  await iphone(page, { code: '1234', stateFails: true });
+  await mobileShell(page, { code: '1234', stateFails: true });
   await page.goto('/app/gallery');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await expect(lock.getByRole('button', { name: 'Unlock with Face ID' })).toBeVisible();
@@ -208,7 +208,7 @@ test('a lock the iPhone could not read at launch is read again when the app come
 });
 
 test('a lock read late does not lock again an app the person just unlocked', async ({ page }) => {
-  await iphone(page, { code: '1234', stateFails: true });
+  await mobileShell(page, { code: '1234', stateFails: true });
   await page.goto('/app/settings/extra');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await enterCode(lock, '1234');
@@ -223,7 +223,7 @@ test('a lock read late does not lock again an app the person just unlocked', asy
 });
 
 test('keys typed on the lock do not reach the code sheet under it', async ({ page }) => {
-  await iphone(page, { code: '1234' });
+  await mobileShell(page, { code: '1234' });
   await page.goto('/app/settings/extra');
   const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
   await expect(lock).toBeVisible();
@@ -246,7 +246,7 @@ test('keys typed on the lock do not reach the code sheet under it', async ({ pag
 });
 
 test('Extra leaves Face ID off and says why when Face ID fails while turning it on', async ({ page }) => {
-  await iphone(page, {});
+  await mobileShell(page, {});
   await page.goto('/app/settings/extra');
   const face = page.getByRole('switch', { name: 'Face ID' });
   // click, not check: check() insists the box ends up ticked, and here it must not.
@@ -257,7 +257,7 @@ test('Extra leaves Face ID off and says why when Face ID fails while turning it 
 });
 
 test('Extra turns Face ID on alone after Face ID works, and off only after Face ID', async ({ page }) => {
-  await iphone(page, { faceWorks: true });
+  await mobileShell(page, { faceWorks: true });
   await page.goto('/app/settings/extra');
   const face = page.getByRole('switch', { name: 'Face ID' });
   await face.check();
@@ -272,7 +272,7 @@ test('Extra turns Face ID on alone after Face ID works, and off only after Face 
 });
 
 test('Extra turns the code on with a repeated code and off only after the code', async ({ page }) => {
-  await iphone(page, {});
+  await mobileShell(page, {});
   await page.goto('/app/settings/extra');
   const toggle = page.getByRole('switch', { name: 'Code' });
   await toggle.click();
@@ -307,7 +307,7 @@ test('Extra turns the code on with a repeated code and off only after the code',
 });
 
 test('Cancel closes the code sheet and changes nothing', async ({ page }) => {
-  await iphone(page, {});
+  await mobileShell(page, {});
   await page.goto('/app/settings/extra');
   await page.getByRole('switch', { name: 'Code' }).click();
   await page.getByRole('button', { name: 'Cancel' }).click();
@@ -317,4 +317,50 @@ test('Cancel closes the code sheet and changes nothing', async ({ page }) => {
   await expect(page.getByRole('dialog')).toHaveCount(0);
   await expect(page.getByRole('switch', { name: 'Code' })).not.toBeChecked();
   await expect(page.locator('#root')).toHaveJSProperty('inert', false);
+});
+
+test.describe('Android', () => {
+  test.use({ userAgent: 'Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/133.0 Mobile Safari/537.36' });
+
+  test('Android Back cancels code setup without changing the lock', async ({ page }) => {
+    await mobileShell(page, {});
+    await page.addInitScript(() => { Object.assign(window, { gooncaveAndroid: true }); });
+    await page.goto('/app/settings/extra');
+    const toggle = page.getByRole('switch', { name: 'Code' });
+    await toggle.click();
+    await expect(page.getByRole('button', { name: 'Cancel' })).toBeVisible();
+    await page.evaluate(() => window.dispatchEvent(new Event('gooncave-back', { cancelable: true })));
+    await expect(page.getByRole('dialog')).toHaveCount(0);
+    await expect(toggle).not.toBeChecked();
+  });
+
+  test('a failed Android lock read keeps PIN-only libraries behind the lock', async ({ page }) => {
+    await mobileShell(page, { code: '1234', stateFails: true, faceWorks: true });
+    await page.addInitScript(() => { Object.assign(window, { gooncaveAndroid: true }); });
+    await page.goto('/app/gallery');
+    const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
+    await expect(lock).toBeVisible();
+    await expect(lock.getByRole('button', { name: /Unlock with/ })).toHaveCount(0);
+    await page.evaluate(() => { Object.assign(Reflect.get(window, 'gooncaveLock'), { stateFails: false }); });
+    await lock.getByRole('button', { name: 'Try again' }).click();
+    await enterCode(lock, '1234');
+    await lock.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await expect(lock).toBeHidden();
+  });
+
+  test('Android locks a fresh WebView origin and returns to the lock after five minutes', async ({ page }) => {
+    await mobileShell(page, { code: '1234' });
+    await page.addInitScript(() => {
+      Object.assign(window, { gooncaveAndroid: true });
+      localStorage.removeItem('gooncave.appLock');
+    });
+    await page.goto('/app/gallery');
+    const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
+    await expect(lock).toBeVisible();
+    await enterCode(lock, '1234');
+    await lock.getByRole('button', { name: 'Unlock', exact: true }).click();
+    await expect(lock).toBeHidden();
+    await awayFor(page, 5);
+    await expect(lock).toBeVisible();
+  });
 });

@@ -61,9 +61,10 @@ it('opens release notes from Settings even after dismissing the card', () => {
 it.each([false, true])('links to support and credits from Settings (iOS %s)', (ios) => {
   platform.ios = ios;
   const shown = links();
-  expect(shown.slice(-4)).toEqual([
+  expect(shown.slice(-5)).toEqual([
     '/app/settings/report',
     'https://lu-scot.github.io/gooncave/support.html',
+    'https://lu-scot.github.io/gooncave/privacy.html',
     'https://www.instagram.com/laskystar/',
     'https://github.com/clynamic/e1547'
   ]);

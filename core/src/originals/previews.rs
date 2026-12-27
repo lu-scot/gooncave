@@ -25,13 +25,14 @@ pub(super) fn note_preview_problem(sha: &str, message: String, retry: bool) {
 }
 
 pub(super) async fn preview_thumbnail(
+    temp: &Path,
     t: &Transport,
     site: &boorus::Site,
     url: &str,
     directory: &Path,
     sha: &str,
 ) -> Result<PathBuf> {
-    let image = crate::gallery_matches::download(t, site, url).await?;
+    let image = crate::gallery_matches::download(temp, t, site, url).await?;
     let probe = media::probe(image.path(), media::MediaKind::Image).await?;
     media::thumbnail(
         image.path(),
@@ -138,7 +139,7 @@ pub(super) async fn site_previews(
             .iter()
             .filter_map(|key| post[*key].as_str())
         {
-            made = preview_thumbnail(t, site, url, &directory, &sha).await;
+            made = preview_thumbnail(&db.library().temp, t, site, url, &directory, &sha).await;
             if made.is_ok() {
                 break;
             }

@@ -66,11 +66,12 @@ export function useSourceFavoritesController(
   const searchAgainMutation = useSearchSourcesAgain();
 
 
+  const hasSites = Boolean(booruSitesQuery.data?.length);
   const syncFavoritesMutation = useSyncFavorites();
   const cancelFavoritesMutation = useCancelFavoritesSync();
 
   const favoritesSyncStatusQuery = useFavoritesSyncStatus({
-    enabled: enabled && authUser?.capabilities?.favorites !== false,
+    enabled: enabled && hasSites && authUser?.capabilities?.favorites !== false,
     refetchInterval: (query) => {
       const data = query.state.data as FavoriteSyncStatus | undefined;
       // Idle is read slowly too: a sync the core starts by itself would otherwise never show.
@@ -255,6 +256,7 @@ export function useSourceFavoritesController(
   };
 
   const favoritesAccountsProps: FavoritesAccountsSettingsProps = {
+    hasSites,
     favoritesSyncState,
     favoritesSyncStatus,
     favoritesProgress,

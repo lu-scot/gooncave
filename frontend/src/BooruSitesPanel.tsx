@@ -25,7 +25,7 @@ export const BooruSitesPanel = ({ className }: { className?: string }) => {
           </div>
         </div>
       ) : (
-        <p className="text-muted-foreground text-sm">Add a site to browse it in Explore and sync your favorites.</p>
+        <p className="text-muted-foreground text-sm mb-3">Add a site to browse it in Explore and sync your favorites.</p>
       )}
       <Link to="/app/settings/accounts/add" className="btn btn-outline-light">
         <Plus className="size-4" aria-hidden="true" />

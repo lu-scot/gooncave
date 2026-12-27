@@ -56,6 +56,7 @@ fi
 {
   echo "sha=$head"
   echo "version=$next"
+  if (( ${next%%.*} >= 3 )); then echo android=true; else echo android=false; fi
   echo "previous=$baseline"
   echo "release_tag=v$next"
 } >> "$GITHUB_OUTPUT"

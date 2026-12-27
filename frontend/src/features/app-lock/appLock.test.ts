@@ -167,3 +167,19 @@ describe('installAppLock', () => {
     expect(invoke).not.toHaveBeenCalled();
   });
 });
+
+it('uses the Android app lock without offering it to a mobile browser', async () => {
+  Object.defineProperty(navigator, 'userAgent', { configurable: true, get: () => 'Android' });
+  const { lockAvailable } = await load();
+  expect(lockAvailable()).toBe(false);
+  vi.stubGlobal('gooncaveAndroid', true);
+  try {
+    expect(lockAvailable()).toBe(true);
+    const { useAppLockStore } = await load();
+    expect(useAppLockStore.getState().locked).toBe(true);
+    useAppLockStore.getState().setLocks({ code: false, face: false });
+    expect(useAppLockStore.getState().locked).toBe(false);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});

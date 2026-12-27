@@ -35,11 +35,9 @@ const MAX_REPORT_LINES: usize = 200;
 const DATABASE_WAIT: Duration = Duration::from_secs(2);
 
 static DIRECTORY: OnceLock<PathBuf> = OnceLock::new();
-/// Whether anything is logged. Turned off from Settings → Report issue, and kept off by a file in
-/// the data folder, so it holds for this device only. Off, lines do not reach stderr either: a
-/// Linux desktop keeps what its apps print there, uncleaned, in the system log.
-static LOGGING: AtomicBool = AtomicBool::new(true);
-const LOG_OFF_FILE: &str = "log-off";
+/// Off also suppresses stderr because Linux can retain it unredacted in the system log.
+static LOGGING: AtomicBool = AtomicBool::new(false);
+const LOG_ON_FILE: &str = "log-on";
 static WRITING: Mutex<Repeats> = Mutex::new(Repeats {
     last: String::new(),
     count: 0,
@@ -112,7 +110,7 @@ fn platform() -> String {
 }
 
 /// Sets where the log lives, marks the start of this run and adds crashes to the log. The first
-/// call of a process wins; lines from before it stay on stderr only.
+/// call of a process wins. Earlier lines are discarded.
 pub fn start(data_directory: &Path) {
     let mut first = false;
     DIRECTORY.get_or_init(|| {
@@ -176,18 +174,20 @@ pub fn record(message: &str) {
 }
 
 fn logging_kept_on(directory: &Path) -> bool {
-    !directory.join(LOG_OFF_FILE).exists()
+    directory.join(LOG_ON_FILE).is_file()
 }
 
 fn set_logging(directory: Option<&Path>, on: bool) -> io::Result<()> {
     // Once this returns, no line that was already on its way reaches the file.
     let _writing = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
     if let Some(directory) = directory {
-        let marker = directory.join(LOG_OFF_FILE);
-        match (on, fs::remove_file(&marker)) {
-            (true, Err(error)) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-            (false, _) => fs::write(&marker, b"")?,
-            _ => {}
+        let marker = directory.join(LOG_ON_FILE);
+        if on {
+            fs::write(marker, b"")?;
+        } else if let Err(error) = fs::remove_file(marker) {
+            if error.kind() != io::ErrorKind::NotFound {
+                return Err(error);
+            }
         }
     }
     LOGGING.store(on, Ordering::Relaxed);

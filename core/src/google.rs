@@ -10,7 +10,9 @@ use std::{
 
 const SCOPE: &str = "https://www.googleapis.com/auth/drive.file";
 const CLIENT_SUFFIX: &str = ".apps.googleusercontent.com";
+#[cfg(not(target_os = "android"))]
 const IPHONE_CLIENT: &str = "391278645467-f5i29am3ah2b225ehcavv38co24jdt0s";
+#[cfg(not(target_os = "android"))]
 const DESKTOP_CLIENT: &str = "391278645467-2lu2cct80qmcfmbph0pqb4jntdma2ar0";
 /// How long the person has to finish signing in.
 const SIGN_IN_LIMIT: Duration = Duration::from_secs(5 * 60);
@@ -18,6 +20,38 @@ const SIGN_IN_LIMIT: Duration = Duration::from_secs(5 * 60);
 /// ends on the way.
 const REFRESH_EARLY: Duration = Duration::from_secs(5 * 60);
 const TIMEOUT: Duration = Duration::from_secs(30);
+
+type AndroidGrant = fn(Option<String>) -> Pending<Option<(String, String)>>;
+static ANDROID: OnceLock<AndroidGrant> = OnceLock::new();
+
+/// Android Play services renews its own grant. Only the selected account is retained.
+pub fn register_android(authorize: AndroidGrant) {
+    ANDROID
+        .set(authorize)
+        .expect("Google authorization registered twice");
+}
+
+async fn android_grant(
+    authorize: AndroidGrant,
+    account: Option<String>,
+) -> Result<Option<Granted>> {
+    let reply = tokio::time::timeout(SIGN_IN_LIMIT, authorize(account.clone()))
+        .await
+        .map_err(|_| Error::Remote("Google sign-in timed out. Connect again.".into()))?
+        .map_err(Error::Remote)?;
+    let Some((token, name)) = reply else {
+        return Ok(None);
+    };
+    if token.is_empty() || name.is_empty() || account.is_some_and(|expected| expected != name) {
+        return Err(Error::Remote(
+            "Google returned a different account. Reconnect Drive.".into(),
+        ));
+    }
+    Ok(Some(Granted {
+        access: Access::new(&token, Duration::from_secs(3600)),
+        refresh_token: name,
+    }))
+}
 
 /// Shows Google's sign-in page, which only the iPhone shell can do.
 pub trait SignInSheet: Send + Sync {
@@ -80,7 +114,12 @@ struct Client {
     secret: Option<&'static str>,
 }
 
-/// `None` in a build without the desktop client's secret.
+#[cfg(target_os = "android")]
+fn client() -> Option<Client> {
+    None
+}
+
+#[cfg(not(target_os = "android"))]
 fn client() -> Option<Client> {
     if cfg!(target_os = "ios") {
         return Some(Client {
@@ -103,7 +142,8 @@ const UNAVAILABLE: &str = "This build of GoonCave cannot use Google Drive. Insta
 
 /// Whether this build can sign in to Google.
 pub(crate) fn available() -> bool {
-    client().is_some() && (!cfg!(target_os = "ios") || SHEET.get().is_some())
+    ANDROID.get().is_some()
+        || client().is_some() && (!cfg!(target_os = "ios") || SHEET.get().is_some())
 }
 
 /// The access Google gave, and when to replace it.
@@ -188,6 +228,12 @@ async fn token(fields: &[(&str, &str)]) -> Result<(Access, Value)> {
 
 /// A new access token for a saved sign-in.
 pub(crate) async fn refresh(refresh_token: &str) -> Result<Access> {
+    if let Some(&authorize) = ANDROID.get() {
+        return android_grant(authorize, Some(refresh_token.to_owned()))
+            .await?
+            .map(|grant| grant.access)
+            .ok_or_else(|| Error::Remote("Reconnect Google Drive in Settings.".into()));
+    }
     let fields = [
         ("grant_type", "refresh_token"),
         ("refresh_token", refresh_token),
@@ -300,6 +346,12 @@ type Answer<T> = std::pin::Pin<Box<dyn std::future::Future<Output = Result<T>> +
 /// Starts a sign-in. `granted` ends with `None` when the person closed the sheet, and stops
 /// listening when dropped.
 pub(crate) async fn sign_in() -> Result<SignIn> {
+    if let Some(&authorize) = ANDROID.get() {
+        return Ok(SignIn {
+            open: None,
+            granted: Box::pin(android_grant(authorize, None)),
+        });
+    }
     let client = client().ok_or(Error::Unavailable(UNAVAILABLE))?;
     if cfg!(target_os = "ios") {
         let sheet = SHEET.get().ok_or(Error::Unavailable(UNAVAILABLE))?;
@@ -389,4 +441,22 @@ async fn answer(listener: tokio::net::TcpListener, request: Arc<Request>) -> Res
 #[cfg(test)]
 pub(crate) fn test_access(token: &str, seconds: u64) -> Access {
     Access::new(token, Duration::from_secs(seconds))
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn android_reauthorizes_only_the_selected_drive_account() {
+    let grant: AndroidGrant = |_| Box::pin(async { Ok(Some(("token".into(), "fixture".into()))) });
+    assert!(android_grant(grant, Some("other".into())).await.is_err());
+    let saved = android_grant(grant, None).await.unwrap().unwrap();
+    assert_eq!(saved.refresh_token, "fixture");
+    let renewed = android_grant(grant, Some(saved.refresh_token))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(renewed.access.token, "token");
+    assert!(android_grant(|_| Box::pin(async { Ok(None) }), None)
+        .await
+        .unwrap()
+        .is_none());
 }

@@ -54,3 +54,14 @@ it('leaves a key to the page when its action has no handler', () => {
   // Enter is Favorite by default: with nothing to favorite it must still reach a focused button.
   expect(press('Enter').defaultPrevented).toBe(false);
 });
+
+it('consumes Android Back once through the media close action', () => {
+  const close = vi.fn();
+  mount({ close });
+  const event = new Event('gooncave-back', { cancelable: true });
+  expect(window.dispatchEvent(event)).toBe(false);
+  const consumed = new Event('gooncave-back', { cancelable: true });
+  consumed.preventDefault();
+  window.dispatchEvent(consumed);
+  expect(close).toHaveBeenCalledTimes(1);
+});

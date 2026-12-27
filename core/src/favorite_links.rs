@@ -305,7 +305,7 @@ async fn judge(db: &Database, sites: &[Site], t: &Transport, group: Vec<Link>) -
     let verdicts: Vec<Verdict> = match &local {
         Some(local) => {
             stream::iter(0..group.len())
-                .map(|index| verdict(t, sites, &group[index], local))
+                .map(|index| verdict(&db.library().temp, t, sites, &group[index], local))
                 .buffered(CONCURRENCY)
                 .collect()
                 .await
@@ -406,7 +406,13 @@ fn pixels(value: &Value) -> Option<i64> {
         .map(|n| n.round() as i64)
 }
 
-async fn verdict(t: &Transport, sites: &[Site], link: &Link, local: &[u8]) -> Verdict {
+async fn verdict(
+    temp: &std::path::Path,
+    t: &Transport,
+    sites: &[Site],
+    link: &Link,
+    local: &[u8],
+) -> Verdict {
     if link.gone || left_alone(sites, link) {
         return Verdict::Skipped;
     }
@@ -440,7 +446,8 @@ async fn verdict(t: &Transport, sites: &[Site], link: &Link, local: &[u8]) -> Ve
         file_ext: post["fileExt"].as_str().map(str::to_owned),
         uploader: None,
     };
-    let Some(remote) = gallery_matches::prepare(t, Some(site), candidate, preview.to_owned()).await
+    let Some(remote) =
+        gallery_matches::prepare(temp, t, Some(site), candidate, preview.to_owned()).await
     else {
         return Verdict::Unknown;
     };

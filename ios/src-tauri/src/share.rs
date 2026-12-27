@@ -1,7 +1,7 @@
 //! Files other apps send through the share sheet. The share extension (`ios/ShareExtension`)
 //! copies them into the folder it shares with the app, one batch folder at a time; the app adds
 //! them to the library when it opens or returns to the foreground.
-// Tested on any host; only an iPhone build calls it.
+// Android stages the same batches in its private Inbox.
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
 use std::{
     fs, io,
@@ -56,7 +56,7 @@ pub fn inbox() -> Option<PathBuf> {
 }
 
 /// Tells the page about added files with a `gooncave-drop` event.
-#[cfg(target_os = "ios")]
+#[cfg(mobile)]
 pub fn tell(app: &tauri::AppHandle, detail: Value) {
     use tauri::Manager;
     let Some(window) = app.get_webview_window(crate::WINDOW) else {

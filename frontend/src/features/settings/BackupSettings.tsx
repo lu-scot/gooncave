@@ -3,6 +3,7 @@ import { useRef } from 'react';
 
 import { api } from '@/api';
 import { localDayKey } from '@/lib/format';
+import { isAndroidApp } from '@/lib/platform';
 import { useErrorToast } from '@/lib/useErrorToast';
 
 const PROGRESS_KEY = ['library', 'progress'] as const;
@@ -68,6 +69,7 @@ export function BackupFile() {
   const download = useMutation({
     mutationFn: async () => {
       const name = `gooncave-backup-${localDayKey(new Date())}.json.gz`;
+      if (isAndroidApp()) return await api.saveBackup() ? name : null;
       saveFile(await api.downloadBackup(), name);
       return name;
     }
@@ -102,9 +104,9 @@ export function BackupFile() {
             if (file) restore.mutate(file);
           }} />
       </div>
-      {download.isSuccess ? (
+      {download.isSuccess && download.data ? (
         <p className="text-sm mt-2 break-words" role="status">
-          Saved as {download.data}. It is in your Downloads folder, unless your browser asked you to choose another.
+          {isAndroidApp() ? 'Saved the backup in the location you chose.' : `Saved as ${download.data}. It is in your Downloads folder, unless your browser asked you to choose another.`}
         </p>
       ) : null}
       {restore.isSuccess ? <ImportProgress /> : null}

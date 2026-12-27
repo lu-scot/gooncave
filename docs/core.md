@@ -12,6 +12,26 @@ changes to the sync folder. Quitting
 waits for pending core requests to finish, with a 30-second limit. Startup failures display a native dialog
 with storage and running-instance recovery guidance.
 
+## Android device storage and sync
+
+The activity and the scheduled job share the same process database. Android
+requests a persisted job every 15 minutes when the network is available and
+battery and storage permit. Android can delay it. The job skips a focused app.
+The process tracks network changes and starts queued original downloads
+only on an unmetered connection. A cold wake consumes the favorites queue
+without waiting for a window. An interrupted sync compares local changes
+again before uploading. Foreground
+and background downloads share a guard against duplicate transfers.
+
+New site logins, cookies, SauceNAO keys and sync credentials use a device-only
+Android Keystore key. Existing test builds can still read older unsealed rows.
+Saving a login again seals it. Drive requests only `drive.file` for the chosen
+Google account. Reconnect in Settings if authorization expires.
+The app lock uses a separate Keystore key for PIN verification. Android
+covers the library until it reads the native lock state, even on a fresh
+WebView origin. A cold start or five minutes away requires unlocking when
+the lock is enabled. The lock does not encrypt media files.
+
 ## Available behavior
 
 The app opens the gallery without login. It shows the pictures and videos
@@ -27,7 +47,7 @@ their API, the wrapped v1 and the bare v2 that e621 and e926 send since
 November 2026, with `mode=extended` so tags keep their categories. Subscriptions save followed searches and
 FurAffinity's watchlist in one feed, synced in the background. File source matching uses Fluffle
 and SauceNAO and refreshes tags from configured booru sites. Optional WD14
-tagging runs on Linux x86-64 computers with AVX2 and on the iPhone. The gallery stacks visual
+tagging runs on Android, iPhone and Linux x86-64 computers with AVX2. The gallery stacks visual
 copies into one tile, and a confirmed duplicate policy resolves them. Device
 sync through Google Drive or a WebDAV folder shares tags, stars, favorites, read marks,
 sources and settings; media files are not copied yet.
@@ -95,12 +115,19 @@ Media is read with `ffmpeg` and `ffprobe`, which must be on `PATH`. The GNOME
 51 runtime of the Flatpak includes both. Thumbnails fit a 400-pixel box;
 pictures narrower than 1:2 are cropped to 1:2 from the top. Local GIFs get
 a JPEG poster and a silent preview of up to 120 frames. Desktop encodes
-VP9 WebM and iPhone encodes H.264 MP4. A GIF whose original comes back to the
+VP9 WebM and iPhone encodes H.264 MP4. Android streams decoded frames into
+a smaller looping GIF using the existing image library. It keeps frame delays,
+limits the preview to eight seconds of frame starts and uses the same top crop
+for narrow strips. The app keeps the poster if conversion fails. A GIF whose original comes back to the
 device gets only the poster, so opening it does not wait for the conversion;
 its tile, or a later scan, makes the missing preview from the original.
 An original that comes back keeps the size, image hash and thumbnail its file
 already had, so opening it does not decode the picture again; a missing or
 weaker thumbnail is made from the original.
+Provider downloads for GIF previews, still thumbnails and picture comparisons
+use the library's private temporary directory. Android denies the app write
+access to the system default `/data/local/tmp`. The downloaded source is
+removed after use and a preview alone leaves the original marked remote.
 Library and Explore attach the preview
 near the viewport. The poster stays available for reduced motion and when
 the video cannot play. Video files get a still frame chosen near the middle.
@@ -221,8 +248,8 @@ allowlist is enabled.
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /health` | `{ "status": "ok" }` |
-| `GET /report` | `{ "version", "commit", "platform", "schema", "jobs", "log", "logging" }`: the app version, the commit it was built from, the operating system and architecture, the newest database migration, one line per background job with states and counts only, and the newest 200 lines of the app log. The core keeps two files of at most 128 KiB, `app.log` and `app.log.1`, in the data folder, and removes addresses, paths, file names, quoted text, secrets and hashes before writing. Each run starts with a line naming the version, and a panic adds a line with its source file and line. `logging` says whether logs are on |
-| `POST /report/logging` | `{ "enabled" }` → `{ "logging" }`: turns logs on or off for this device, kept as the file `log-off` in the data folder. Off, the app writes no line to its log and prints none to stderr; lines already in the log stay. Lines from before the data folder is known are printed, and so are the desktop window's own lines while the core is not running. What Chromium and the system print themselves is not affected |
+| `GET /report` | `{ "version", "commit", "platform", "schema", "jobs", "log", "logging" }`: the app version, the commit it was built from, the operating system and architecture, the newest database migration, one line per background job with states and counts only, and the newest 200 lines of the app log. The core keeps two files of at most 128 KiB, `app.log` and `app.log.1`, in the data folder, and removes addresses, paths, file names, quoted text, secrets and hashes before writing. With logging enabled, each run starts with a line naming the version, and a panic adds a line with its source file and line. `logging` says whether logs are on |
+| `POST /report/logging` | `{ "enabled" }` → `{ "logging" }`: Logging defaults to off. Enabling it creates `log-on` in this device’s data folder. Disabling it removes that marker. Older versions only recorded opt-outs, so upgrading requires a new opt-in. Off, the app writes no line to its log and prints none to stderr; lines already in the log stay. The core discards lines before it knows the data folder. The desktop window can still print errors while the core is unavailable. What Chromium and the system print themselves is not affected |
 | `POST /report/window-error` | Adds `{ "message" }` to the app log, for errors of the web page |
 | `GET /device` | `{ "user": profile }`; the profile has the existing owner fields and `capabilities.library`, `capabilities.boorus`, `capabilities.favorites`, `capabilities.favoritesAutoSync`, `capabilities.subscriptions`, `capabilities.duplicates`, `capabilities.autoFavorite`, `capabilities.tagRefresh`, `capabilities.sync`, `capabilities.browserSignIn`, true in the desktop and iPhone apps, where FurAffinity and Rule34 sign-in opens a window or a sheet |
 | `GET/PUT /settings/extra` | Existing boolean settings and `maxGridColumns`, an integer from 0 through 12; PUT is a partial update |
@@ -244,7 +271,7 @@ allowlist is enabled.
 | `POST /files/{id}/tags/refresh`, `/matches/remove` | Refresh tags from trusted sources or remove an incorrect match and refresh remaining sources |
 | `GET /sources`, `PUT /sources/settings`, `POST /sources/cancel` | Preferred sites, automatic search, progress and cancellation |
 | `GET /files/{id}/content` | Streams only a recorded file inside its selected local folder, with HTTP byte ranges, ETag validation and stale If-Range recovery. `download=1` adds an attachment `Content-Disposition` |
-| `GET /thumbnails/{name}` | A cached thumbnail referenced by a file in the active library. For a GIF poster, `?motion=1` serves its platform video preview with byte ranges when available. |
+| `GET /thumbnails/{name}` | A cached thumbnail referenced by a file in the active library. For a GIF poster, `?motion=1` serves its platform animation with byte ranges when available. |
 | `GET /folders` | The library folder and its direct subfolders, with `status` (`IDLE` or `SCANNING`) and `lastScanAt`. `POST /folders` and `DELETE /folders/{id}` return HTTP 400 with guidance |
 | `GET /library/version` | `{ version }`: a number that changes on every write to what the gallery shows (files, tags, stars, favorites, relations, trash, folders), from any job, sync or screen. Only a change means something; the gallery polls it every 3 seconds and refetches its files when it moves |
 | `GET /library/progress` | `{ scanning, files, found, waiting, waitingFor }`: whether a library scan runs, files in the library, media files the latest walk found on disk, and synced or imported records that still wait, in all and by cause (`missingFiles`, `missingSites`, `other`). Records of files deleted here or of sites removed here do not count |
@@ -340,13 +367,15 @@ a 1 GiB limit. An oversized or malformed source fails the refresh.
 
 ## Automatic tagging
 
-Settings → Extra shows the download (388,733,784 bytes on Linux, 194,991,463 on the iPhone) before enabling WD14.
+Settings → Extra shows the download (388,733,784 bytes on Android and Linux, 388,966,594 on iPhone) before enabling WD14.
 It is off by default. The model and vocabulary come from
 `SmilingWolf/wd-v1-4-convnextv2-tagger-v2`, revision
 `dbd4dbe553ee51feb3bc745b614fb762080e3912`; both sizes and SHA-256 hashes
 are verified before loading. Downloads stream into temporary files and
 replace cached files only after verification. Closing the app or stopping
 tagging removes incomplete downloads. Finished downloads are reused.
+
+Android packages Microsoft’s ONNX Runtime 1.30 for ARM64 and x86-64. The app loads it by library name and shares Linux’s CPU inference code. Only enabling tagging downloads the model.
 
 The first Linux x86-64 build fetches Microsoft's ONNX Runtime 1.30 NuGet
 package (`Microsoft.ML.OnnxRuntime`) from nuget.org, checks the package and

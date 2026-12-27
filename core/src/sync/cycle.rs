@@ -57,17 +57,23 @@ pub(super) async fn mark_equal_applied(db: &Database) -> Result<()> {
 
 /// Stamps the kinds whose tables were written since the last stamp.
 pub(super) async fn stamp_dirty(db: &Database, at: String) -> Result<()> {
-    let job = db.sync.clone();
-    let dirty = db.call(move |_| Ok(job.take_dirty())).await?;
-    let result = async {
-        let changes = db.background_read(move |c| compare(c, &dirty)).await?;
-        write_call(db, move |c| write(c, &at, changes)).await
+    // The wake may end at any await, including while the database closure is running.
+    struct Restore(Option<Database>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            if let Some(db) = self.0.take() {
+                db.sync.mark_all_dirty();
+            }
+        }
     }
-    .await;
-    if result.is_err() {
-        db.sync.mark_all_dirty();
-    }
-    result
+    let owner = db.clone();
+    let (dirty, mut restore) = db
+        .call(move |_| Ok((owner.sync.take_dirty(), Restore(Some(owner)))))
+        .await?;
+    let changes = db.background_read(move |c| compare(c, &dirty)).await?;
+    write_call(db, move |c| write(c, &at, changes)).await?;
+    restore.0 = None;
+    Ok(())
 }
 
 /// What is new in the folder, when this device knows what it held and owes it nothing.

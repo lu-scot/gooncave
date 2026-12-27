@@ -13,7 +13,7 @@ use gooncave_core::{
 use serde_json::Value;
 
 /// What the Swift library answers to `gooncave_pick_photos`.
-fn parse_picked(answer: &str) -> Result<Picks, String> {
+pub(crate) fn parse_picked(answer: &str) -> Result<Picks, String> {
     let answer: Value = serde_json::from_str(answer).map_err(|error| error.to_string())?;
     if let Some(error) = answer["error"].as_str() {
         return Err(error.to_owned());
@@ -257,7 +257,9 @@ mod native {
             let swift = SWIFT.get().expect("registered after loading");
             eprintln!("[developer] Opening the system share sheet");
             let request = match item {
-                ShareItem::File(path) => serde_json::json!({ "path": path }),
+                ShareItem::File(path) | ShareItem::Backup(path) => {
+                    serde_json::json!({ "path": path })
+                }
                 ShareItem::Link(url) => serde_json::json!({ "url": url }),
             };
             let request = match CString::new(request.to_string()) {
