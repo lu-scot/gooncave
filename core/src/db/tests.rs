@@ -73,6 +73,51 @@ fn migrations_are_atomic_and_detect_changed_sql() {
 }
 
 #[test]
+fn pending_favorite_upgrade_preserves_legacy_rows_without_authorizing_replay() {
+    let position = MIGRATIONS
+        .iter()
+        .position(|(name, _)| name.starts_with("0054_"))
+        .unwrap();
+    let mut connection = Connection::open_in_memory().unwrap();
+    migrate(&mut connection, &MIGRATIONS[..position]).unwrap();
+    connection.execute_batch(
+        "INSERT INTO users (id, username, password_hash, library_root, created_at, updated_at)
+         VALUES ('device-owner','device-owner','','/','now','now');
+         INSERT INTO user_booru_sites
+          (id,user_id,name,engine,base_url,username,session_cookie,is_preset,enabled,sort_order,created_at,updated_at)
+         VALUES ('fixture','device-owner','Fixture','furaffinity','https://fixture.invalid','fixture','fake-a',0,1,0,'now','now');
+         INSERT INTO pending_favorites (user_id,site_id,remote_id,requested_at)
+         VALUES ('device-owner','fixture','7','before-upgrade');",
+    ).unwrap();
+    migrate(&mut connection, MIGRATIONS).unwrap();
+    let revision = || {
+        connection
+            .query_row(
+                "SELECT favorite_account_revision FROM user_booru_sites WHERE id='fixture'",
+                [],
+                |row| row.get::<_, String>(0),
+            )
+            .unwrap()
+    };
+    let original = revision();
+    assert!(!original.is_empty());
+    assert!(connection.query_row(
+        "SELECT (requested_at='before-upgrade' AND account_revision IS NULL AND intent_id IS NULL)
+         FROM pending_favorites WHERE site_id='fixture' AND remote_id='7'",
+        [],
+        |row| row.get::<_, bool>(0),
+    ).unwrap());
+    connection
+        .execute(
+            "UPDATE user_booru_sites SET session_cookie='fake-b' WHERE id='fixture'",
+            [],
+        )
+        .unwrap();
+    assert_ne!(revision(), original);
+    migrate(&mut connection, MIGRATIONS).unwrap();
+}
+
+#[test]
 fn removed_favorites_keep_their_time_and_tell_a_return_from_a_leftover_link() {
     let position = MIGRATIONS
         .iter()
