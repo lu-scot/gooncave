@@ -1,0 +1,523 @@
+use crate::app::accounts::list::Face;
+use crate::app::{chrome, Gallery, AXIS_THRESHOLD};
+use makepad_widgets::*;
+
+const PRIMARY: u32 = 0xffc87cff;
+const MUTED: u32 = 0xa6a6a6ff;
+const ROW_PAD: f64 = 13.;
+const ROW_GAP: f64 = 2.;
+const LABEL_HEIGHT: f64 = 20.;
+const DESCRIPTION_HEIGHT: f64 = 16.;
+const HEADER_HEIGHT: f64 = 60.;
+const FOOTER_SPACE: f64 = 86.;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Action {
+    Accounts,
+    Subscriptions,
+    Blacklist,
+    Trash,
+    Extra,
+    Unavailable(&'static str),
+    Navigate(usize),
+}
+
+struct Item {
+    label: &'static str,
+    description: &'static str,
+    action: Action,
+}
+
+const ITEMS: [Item; 11] = [
+    Item {
+        label: "Appearance",
+        description: "Pick light or dark, an accent colour and a style.",
+        action: Action::Unavailable("Appearance"),
+    },
+    Item {
+        label: "Shortcuts",
+        description: "Change the keys that drive the detail view and dialogs.",
+        action: Action::Unavailable("Shortcuts"),
+    },
+    Item {
+        label: "Accounts",
+        description: "Set up your accounts and sync favorites.",
+        action: Action::Accounts,
+    },
+    Item {
+        label: "Subscriptions",
+        description: "Follow searches, artists and pools across your sites.",
+        action: Action::Subscriptions,
+    },
+    Item {
+        label: "File sources",
+        description: "Find the sources of your files.",
+        action: Action::Unavailable("File sources"),
+    },
+    Item {
+        label: "Matching images",
+        description: "Choose what happens when the same image is found more than once.",
+        action: Action::Unavailable("Matching images"),
+    },
+    Item {
+        label: "Blacklist",
+        description: "Hide files and booru results by tag.",
+        action: Action::Blacklist,
+    },
+    Item {
+        label: "Backup & sync",
+        description: "Share your library with your other devices or save a backup.",
+        action: Action::Unavailable("Backup & sync"),
+    },
+    Item {
+        label: "Trash",
+        description: "Restore deleted files before they go for good.",
+        action: Action::Trash,
+    },
+    Item {
+        label: "Extra",
+        description: "Turn optional features on or off.",
+        action: Action::Extra,
+    },
+    Item {
+        label: "Report issue",
+        description: "See the latest log and send it on GitHub.",
+        action: Action::Unavailable("Report issue"),
+    },
+];
+
+const DONATE: &str = "https://lu-scot.github.io/gooncave/support.html";
+const PRIVACY: &str = "https://lu-scot.github.io/gooncave/privacy.html";
+const LOGO: &str = "https://www.instagram.com/laskystar/";
+const INSPIRATION: &str = "https://github.com/clynamic/e1547";
+
+#[derive(Default)]
+pub(super) struct Root {
+    scroll: f64,
+    overflow: f64,
+    rows: Vec<(Rect, usize)>,
+    links: Vec<(Rect, &'static str)>,
+    menu: Option<Rect>,
+    hover: Option<Vec2d>,
+    pressed: Option<usize>,
+    focused: Option<usize>,
+    viewport: Rect,
+    dragging: Option<f64>,
+}
+
+fn rect(pos: Vec2d, size: Vec2d) -> Rect {
+    Rect { pos, size }
+}
+
+fn insets(width: f64) -> (f64, f64, f64) {
+    if width >= chrome::WIDE {
+        (280., 28., 20.)
+    } else if width >= 768. {
+        (28., 28., 12.)
+    } else {
+        (16., 16., 12.)
+    }
+}
+
+fn measure(cx: &mut Cx2d, font: &mut DrawText, text: &str) -> f64 {
+    font.layout(cx, 0., 0., None, false, Align::default(), text)
+        .size_in_lpxs
+        .width as f64
+}
+
+impl Root {
+    fn scroll_by(&mut self, delta: f64) {
+        self.scroll = (self.scroll + delta).clamp(0., self.overflow);
+    }
+
+    fn item_at(&self, point: Vec2d) -> Option<usize> {
+        (self.viewport.contains(point) && !self.menu.is_some_and(|r| r.contains(point)))
+            .then(|| self.rows.iter().find(|(row, _)| row.contains(point)))
+            .flatten()
+            .map(|&(_, i)| i)
+    }
+
+    fn step_focus(&mut self, backwards: bool) {
+        let n = self.rows.len();
+        if n == 0 {
+            return;
+        }
+        let next = match self.focused {
+            Some(i) if backwards => (i + n - 1) % n,
+            Some(i) => (i + 1) % n,
+            None if backwards => n - 1,
+            None => 0,
+        };
+        let row = self.rows[next].0;
+        if row.pos.y < self.viewport.pos.y {
+            self.scroll_by(row.pos.y - self.viewport.pos.y);
+        } else {
+            let below = row.pos.y + row.size.y - self.viewport.pos.y - self.viewport.size.y;
+            self.scroll_by(below.max(0.));
+        }
+        self.focused = Some(next);
+    }
+}
+
+impl Gallery {
+    pub(in crate::app) fn settings_root_input(&mut self, cx: &mut Cx, event: &Event) {
+        let frame = self.area.rect(cx);
+        let wide = frame.size.x >= chrome::WIDE;
+        let root = &mut self.settings.root;
+        if !self.chrome.drawer && self.chrome.drawer_progress() > 0. {
+            root.pressed = None;
+            root.dragging = None;
+            return;
+        }
+        match event {
+            Event::Scroll(e) if !self.chrome.drawer => {
+                root.scroll_by(e.scroll.y);
+                e.handled_y.set(true);
+            }
+            Event::MouseMove(e) => root.hover = Some(e.abs),
+            Event::Pause | Event::FingerCancel(_) => {
+                root.pressed = None;
+                root.dragging = None;
+            }
+            Event::KeyDown(e) if !self.chrome.drawer => match e.key_code {
+                KeyCode::Tab | KeyCode::ArrowDown | KeyCode::ArrowUp => {
+                    root.step_focus(e.modifiers.shift || e.key_code == KeyCode::ArrowUp)
+                }
+                KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space if !e.is_repeat => {
+                    if let Some((_, i)) = root.focused.and_then(|n| root.rows.get(n)) {
+                        cx.action(ITEMS[*i].action)
+                    }
+                }
+                _ => return,
+            },
+            _ => match event.hits(cx, self.area) {
+                Hit::FingerDown(e) if e.device.is_primary_hit() => {
+                    root.focused = None;
+                    root.pressed = root.item_at(e.abs).filter(|_| !self.chrome.drawer);
+                    root.dragging = Some(e.abs.y);
+                    self.chrome.pointer(e.device.is_touch());
+                    if e.device.is_touch() {
+                        root.hover = None;
+                    }
+                }
+                Hit::FingerMove(e) if e.move_distance() >= AXIS_THRESHOLD => {
+                    root.pressed = None;
+                    if !self.chrome.drawer {
+                        if let Some(y) = root.dragging.replace(e.abs.y) {
+                            root.scroll_by(y - e.abs.y);
+                        }
+                    }
+                }
+                Hit::FingerUp(e) => {
+                    let pressed = root.pressed.take();
+                    root.dragging = None;
+                    if !e.device.is_primary_hit()
+                        || !e.is_over
+                        || (e.abs - e.abs_start).length() >= AXIS_THRESHOLD
+                    {
+                        self.area.redraw(cx);
+                        return;
+                    }
+                    if self.chrome.drawer
+                        || (wide && e.abs.x < frame.pos.x + chrome::menu_width(frame.size.x))
+                    {
+                        let same = (0..5).find(|&i| {
+                            let row = chrome::menu_row(frame, i);
+                            row.contains(e.abs) && row.contains(e.abs_start)
+                        });
+                        self.chrome.close_overlay(true);
+                        if let Some(i @ 0..=3) = same {
+                            cx.action(Action::Navigate(i));
+                        }
+                    } else if root
+                        .menu
+                        .is_some_and(|r| r.contains(e.abs) && r.contains(e.abs_start))
+                    {
+                        self.chrome.drawer = true;
+                    } else if let Some(i) = pressed.filter(|i| root.item_at(e.abs) == Some(*i)) {
+                        cx.action(ITEMS[i].action);
+                    } else if let Some((_, url)) = root.links.iter().find(|(r, _)| {
+                        root.viewport.contains(e.abs)
+                            && r.contains(e.abs)
+                            && r.contains(e.abs_start)
+                    }) {
+                        cx.open_url(url, OpenUrlInPlace::No);
+                    }
+                }
+                _ => return,
+            },
+        }
+        self.area.redraw(cx);
+    }
+
+    pub(in crate::app) fn draw_settings_root(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let wide = frame.size.x >= chrome::WIDE;
+        let mut root = std::mem::take(&mut self.settings.root);
+        let (left, right, top) = insets(frame.size.x);
+        let page = self.chrome.page(frame);
+        let start = page.pos + dvec2(left, top + HEADER_HEIGHT);
+        let available = (frame.size.x - left - right).max(0.);
+        let gutter = if wide
+            && !cfg!(any(target_os = "android", target_os = "ios"))
+            && start.y + ITEMS.len() as f64 * (62. + ROW_GAP) + FOOTER_SPACE
+                > page.pos.y + page.size.y
+        {
+            15.
+        } else {
+            0.
+        };
+        let width = (available - gutter).max(0.);
+        let content_width = (width - 94.).max(1.);
+        let description_size = self.empty_label.text_style.font_size;
+        self.empty_label.text_style.font_size *= 0.98;
+        let mut content = rect(start, dvec2(width, page.size.y));
+        let full_scroll = self.chrome.scroll_page(page, &mut content, root.scroll);
+        let y = content.pos.y - full_scroll;
+        let head_y = (page.pos.y + top - root.scroll).max(page.pos.y);
+        let heading_visible = self.chrome.covers_header(dvec2(page.pos.x + left, head_y));
+        root.viewport = rect(
+            dvec2(
+                start.x,
+                if heading_visible {
+                    head_y + 44.
+                } else {
+                    page.pos.y
+                },
+            ),
+            dvec2(
+                width,
+                (page.pos.y + page.size.y
+                    - if heading_visible {
+                        head_y + 44.
+                    } else {
+                        page.pos.y
+                    })
+                .max(0.),
+            ),
+        );
+        root.menu =
+            (!wide && heading_visible).then(|| rect(dvec2(start.x - 4., head_y), dvec2(40., 44.)));
+        cx.begin_turtle(
+            Walk {
+                abs_pos: Some(root.viewport.pos),
+                width: Size::Fixed(root.viewport.size.x),
+                height: Size::Fixed(root.viewport.size.y),
+                ..Default::default()
+            },
+            Layout::default(),
+        );
+        root.rows.clear();
+        root.links.clear();
+        let indices: Vec<_> = (0..ITEMS.len())
+            .filter(|&i| !cfg!(target_os = "ios") || i != 1)
+            .collect();
+        let mut row_y = y;
+        for (index, &id) in indices.iter().enumerate() {
+            let item = &ITEMS[id];
+            let lines = chrome::notice_lines(item.description, content_width, |s| {
+                measure(cx, &mut self.empty_label, s)
+            });
+            let height = ROW_PAD * 2. + LABEL_HEIGHT + DESCRIPTION_HEIGHT * lines.len() as f64;
+            let row = rect(dvec2(start.x, row_y), dvec2(width, height));
+            root.rows.push((row, id));
+            row_y += height + ROW_GAP;
+            if row.pos.y + row.size.y < root.viewport.pos.y
+                || row.pos.y > root.viewport.pos.y + root.viewport.size.y
+            {
+                continue;
+            }
+            let pressed = root.pressed == Some(id);
+            let hovered = !self.chrome.drawer
+                && root
+                    .hover
+                    .is_some_and(|point| root.viewport.contains(point) && row.contains(point));
+            let face = if pressed {
+                Face::Single
+            } else {
+                Face::stacked(index, indices.len())
+            };
+            self.draw_segment_with_state(
+                cx,
+                row,
+                face,
+                hovered || pressed,
+                root.focused == Some(index),
+            );
+            let icon = match id {
+                0 => &mut self.settings_palette_icon,
+                1 => &mut self.settings_keyboard_icon,
+                2 => &mut self.settings_users_icon,
+                3 => &mut self.rss_icon,
+                4 => &mut self.settings_source_icon,
+                5 => &mut self.copy_icon,
+                6 => &mut self.settings_blacklist_icon,
+                7 => &mut self.settings_backup_icon,
+                8 => &mut self.delete_icon,
+                9 => &mut self.settings_extra_icon,
+                _ => &mut self.settings_report_icon,
+            };
+            chrome::glyph(
+                cx,
+                icon,
+                row.pos + dvec2(17., height * 0.5 - 10.),
+                20.,
+                MUTED,
+            );
+            chrome::glyph(
+                cx,
+                &mut self.account_next_icon,
+                row.pos + dvec2(width - 33., height * 0.5 - 8.),
+                16.,
+                MUTED,
+            );
+            self.bar_text.color = Vec4f::from_u32(0xffffffff);
+            self.bar_text
+                .draw_abs(cx, row.pos + dvec2(49., ROW_PAD), item.label);
+            self.empty_label.color = Vec4f::from_u32(MUTED);
+            for (i, line) in lines.iter().enumerate() {
+                self.empty_label.draw_abs(
+                    cx,
+                    row.pos
+                        + dvec2(
+                            49.,
+                            ROW_PAD + LABEL_HEIGHT - 1. + i as f64 * DESCRIPTION_HEIGHT,
+                        ),
+                    line,
+                );
+            }
+        }
+        self.settings_footer(cx, &mut root, start.x, row_y + 10., width);
+        self.empty_label.text_style.font_size = description_size;
+        cx.end_turtle();
+        root.overflow = (row_y + FOOTER_SPACE + root.scroll - page.pos.y - page.size.y).max(0.);
+        if root.scroll > root.overflow {
+            root.scroll = root.overflow;
+            self.area.redraw(cx);
+        }
+        if gutter > 0. && root.overflow > 0. {
+            let track = page.size.y - 36.;
+            let thumb = (track * page.size.y / (page.size.y + root.overflow)).max(20.);
+            self.pill(
+                cx,
+                rect(
+                    page.pos
+                        + dvec2(
+                            page.size.x - 12.,
+                            18. + (track - thumb) * root.scroll / root.overflow,
+                        ),
+                    dvec2(9., thumb),
+                ),
+                0x2e2e2eff,
+            );
+        }
+        if heading_visible {
+            let top = dvec2(start.x, head_y);
+            if wide {
+                chrome::glyph(
+                    cx,
+                    &mut self.settings_icon,
+                    top + dvec2(0., 5.),
+                    34.,
+                    PRIMARY,
+                );
+            } else {
+                chrome::glyph(cx, &mut self.panel_icon, top + dvec2(1., 9.), 26., PRIMARY);
+            }
+            self.heading.draw_abs(
+                cx,
+                top + dvec2(if wide { 44. } else { 40. }, -2.),
+                "Settings",
+            );
+        }
+        self.draw_navigation(cx, frame, Some(4));
+        self.draw_notice(cx, frame);
+        self.settings.root = root;
+    }
+
+    fn settings_footer(&mut self, cx: &mut Cx2d, root: &mut Root, left: f64, top: f64, width: f64) {
+        self.empty_label.color = Vec4f::from_u32(MUTED);
+        let donate = measure(cx, &mut self.empty_label, "Donate");
+        let privacy = measure(cx, &mut self.empty_label, "Privacy policy");
+        let x = left + (width - (donate + privacy + 29.)) * 0.5;
+        let text_y = top + 14.;
+        chrome::glyph(
+            cx,
+            &mut self.account_heart_icon,
+            dvec2(x, text_y + 2.),
+            12.,
+            MUTED,
+        );
+        self.empty_label
+            .draw_abs(cx, dvec2(x + 16., text_y), "Donate");
+        self.empty_label
+            .draw_abs(cx, dvec2(x + 29. + donate, text_y), "Privacy policy");
+        root.links
+            .push((rect(dvec2(x, top), dvec2(16. + donate, 44.)), DONATE));
+        root.links.push((
+            rect(dvec2(x + 29. + donate, top), dvec2(privacy, 44.)),
+            PRIVACY,
+        ));
+        let pieces = [
+            ("Logo by ", None),
+            ("laskystar", Some(LOGO)),
+            (". Inspired by ", None),
+            ("e1547", Some(INSPIRATION)),
+            (".", None),
+        ];
+        let total: f64 = pieces
+            .iter()
+            .map(|(text, _)| measure(cx, &mut self.empty_label, text))
+            .sum();
+        let mut x = left + (width - total) * 0.5;
+        for (text, link) in pieces {
+            let pos = dvec2(x, top + 44.);
+            self.empty_label.draw_abs(cx, pos, text);
+            let w = measure(cx, &mut self.empty_label, text);
+            if let Some(url) = link {
+                root.links.push((rect(pos, dvec2(w, 16.)), url));
+            }
+            x += w;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_focus_brings_offscreen_settings_into_view() {
+        let row = |y| rect(dvec2(16., y), dvec2(330., 62.));
+        let mut root = Root {
+            viewport: rect(dvec2(16., 56.), dvec2(330., 110.)),
+            rows: vec![(row(72.), 0), (row(136.), 1), (row(200.), 2)],
+            overflow: 120.,
+            ..Default::default()
+        };
+        root.step_focus(false);
+        assert_eq!((root.focused, root.scroll), (Some(0), 0.));
+        root.step_focus(false);
+        assert_eq!((root.focused, root.scroll), (Some(1), 32.));
+    }
+
+    #[test]
+    fn settings_menu_reaches_available_subpages_in_reference_order() {
+        let supported: Vec<_> = ITEMS
+            .iter()
+            .map(|item| item.action)
+            .filter(|action| !matches!(action, Action::Unavailable(_)))
+            .collect();
+        assert_eq!(
+            supported,
+            [
+                Action::Accounts,
+                Action::Subscriptions,
+                Action::Blacklist,
+                Action::Trash,
+                Action::Extra
+            ]
+        );
+        assert_eq!(insets(390.), (16., 16., 12.));
+        assert_eq!(insets(1024.), (280., 28., 20.));
+    }
+}

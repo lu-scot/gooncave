@@ -20,6 +20,12 @@ mod artists;
 mod follows;
 mod pools;
 pub(crate) use artists::*;
+pub use follows::{
+    remove_subscription_search, restore_subscription_search, save_subscription_searches,
+    set_subscription_artist, set_tag_subscription, subscribe_search, subscription_searches,
+    subscription_tags,
+};
+pub use pools::{pool_followed, set_pool_followed};
 use {follows::*, pools::*};
 
 pub(crate) const PAGE_SIZE: usize = 40;
@@ -170,26 +176,87 @@ fn artist_searches(c: &rusqlite::Connection, tags: &[String]) -> Result<Vec<Stri
     }
     Ok(artists)
 }
-/// The saved searches and artists, with `siteHits`: the enabled sites where each has results, and
-/// `artistSearches` (see [`artist_searches`]).
-/// With `sync`, each FurAffinity account's watchlist is first merged into the artists; the
-/// caller holds the `subscriptions` lock.
-async fn overview(db: &Database, sync: bool) -> Result<Json<Value>> {
+#[derive(Clone, Debug)]
+pub struct SubscriptionSettings {
+    pub tags: Vec<String>,
+    pub artists: Vec<String>,
+    pub artist_searches: Vec<String>,
+    pub site_hits: HashMap<String, Vec<String>>,
+    pub artist_errors: Vec<crate::ExploreSiteError>,
+    pub pools: Vec<store::PoolSubscription>,
+}
+
+/// Loads Settings subscriptions. Watchlist refresh uses the same lock as the HTTP page and does
+/// not wait for a refresh already running elsewhere. Pool covers are signed native media links.
+pub async fn subscription_settings(
+    db: &Database,
+    refresh_artists: bool,
+) -> Result<SubscriptionSettings> {
+    let guard = if refresh_artists {
+        db.subscriptions.try_lock().ok()
+    } else {
+        None
+    };
+    let mut settings = read_overview(db, guard.is_some(), true).await?;
+    drop(guard);
+    if settings.pools.iter().any(|pool| pool.cover_url.is_some()) {
+        let key = explore::media_key(db).await?;
+        for pool in &mut settings.pools {
+            if let Some(raw) = pool.cover_url.take() {
+                pool.cover_url = explore::signed(&key, &pool.site_id, &Value::String(raw))
+                    .as_str()
+                    .map(str::to_owned);
+            }
+        }
+    }
+    Ok(settings)
+}
+
+/// With `sync`, each FurAffinity account's watchlist is first merged into the artists. The caller
+/// holds the subscriptions lock in that case.
+async fn read_overview(
+    db: &Database,
+    sync: bool,
+    include_pools: bool,
+) -> Result<SubscriptionSettings> {
     let sites = boorus::sites(db).await?;
-    let errors = if sync {
+    let artist_errors = if sync {
         sync_artists(db, &Transport::default(), &sites).await?
     } else {
-        vec![]
+        Vec::new()
     };
-    let (tags, artists, hits, artist_searches) = db
-        .call(move |c| {
-            let (tags, artists) = (store::searches(c)?, store::artists(c)?);
-            let entries: Vec<&String> = tags.iter().chain(&artists).collect();
-            let hits = site_hits(c, &sites, &entries)?;
-            let artist_searches = artist_searches(c, &tags)?;
-            Ok((tags, artists, hits, artist_searches))
+    db.call(move |c| {
+        let tags = store::searches(c)?;
+        let artists = store::artists(c)?;
+        let entries: Vec<&String> = tags.iter().chain(&artists).collect();
+        let site_hits = site_hits(c, &sites, &entries)?;
+        let artist_searches = artist_searches(c, &tags)?;
+        let pools = if include_pools {
+            visible_pools(c, &sites)?
+        } else {
+            Vec::new()
+        };
+        Ok(SubscriptionSettings {
+            tags,
+            artists,
+            artist_searches,
+            site_hits,
+            artist_errors,
+            pools,
         })
-        .await?;
+    })
+    .await
+}
+
+async fn overview(db: &Database, sync: bool) -> Result<Json<Value>> {
+    let SubscriptionSettings {
+        tags,
+        artists,
+        artist_searches,
+        site_hits,
+        artist_errors,
+        ..
+    } = read_overview(db, sync, false).await?;
     let targets: Vec<Value> = tags
         .iter()
         .map(|tag| json!({"kind":"tag","value":tag}))
@@ -199,9 +266,10 @@ async fn overview(db: &Database, sync: bool) -> Result<Json<Value>> {
                 .map(|artist| json!({"kind":"artist","value":artist})),
         )
         .collect();
-    Ok(Json(
-        json!({"tags":tags,"artists":artists,"artistSearches":artist_searches,"siteHits":hits,"artistErrors":errors,"targets":targets}),
-    ))
+    Ok(Json(json!({
+        "tags": tags, "artists": artists, "artistSearches": artist_searches,
+        "siteHits": site_hits, "artistErrors": artist_errors, "targets": targets,
+    })))
 }
 #[cfg(test)]
 mod tests;

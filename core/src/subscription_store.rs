@@ -130,7 +130,7 @@ pub(crate) const MAX_POOLS: usize = 500;
 /// shares each pool under the site's preset key or address instead.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct PoolSubscription {
+pub struct PoolSubscription {
     pub site_id: String,
     pub site_name: String,
     pub pool_id: String,

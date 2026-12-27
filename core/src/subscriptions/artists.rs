@@ -14,14 +14,18 @@ pub(crate) async fn sync_artists(
     db: &Database,
     t: &Transport,
     sites: &[Site],
-) -> Result<Vec<Value>> {
+) -> Result<Vec<crate::ExploreSiteError>> {
     let mut errors = Vec::new();
     for site in sites
         .iter()
         .filter(|s| s.enabled && s.engine == "furaffinity")
     {
-        let failed =
-            |e: &Error| json!({"siteId":site.id,"siteName":site.name,"error":e.to_string()});
+        let failed = |e: &Error| crate::ExploreSiteError {
+            code: None,
+            site_id: site.id.clone(),
+            site_name: site.name.clone(),
+            error: e.to_string(),
+        };
         let watched = match remote::artists(t, site).await {
             Ok(names) => names.iter().map(|n| n.to_lowercase()).collect::<Vec<_>>(),
             Err(e) => {

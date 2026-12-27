@@ -52,6 +52,12 @@ async fn automatic_sync_starts_only_opted_in_accounts_and_skips_while_busy() {
         db.call(move|c|{c.execute(&format!("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,username,api_key,is_preset,enabled,sort_order,site_auto_sync_midnight,created_at,updated_at) VALUES (?1,?2,?1,'e621',?3,'fake-user','fake-key',0,1,0,?4,{NOW},{NOW})"),params![id,OWNER_ID,format!("https://{id}.example.org"),auto])?;Ok(())}).await.unwrap();
     }
     sync_automatic(&db, Mode::Short).await.unwrap();
+    tokio::time::timeout(
+        std::time::Duration::from_secs(1),
+        wait_for_favorites_start(&db),
+    )
+    .await
+    .expect("automatic sync must wake the native UI");
     let queued = db.favorites.pending.lock().unwrap().clone().unwrap();
     assert_eq!(
         queued.0.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
@@ -635,13 +641,16 @@ async fn a_favorite_whose_import_did_not_finish_stays_owed_and_is_asked_to_the_s
         })
         .await
         .unwrap();
-    resume_pending(
-        &db,
-        &Transport {
-            allow_loopback: true,
-        },
-    )
-    .await;
+    let transport = Transport {
+        allow_loopback: true,
+    };
+    let site = boorus::site(&db, "fixture".into()).await.unwrap().unwrap();
+    let result = actions::favorite_post(&db, &transport, &site, "7", false)
+        .await
+        .unwrap();
+    assert!(matches!(result, ExploreFavorite::PendingImport { .. }));
+    assert!(is_pending(&db, "fixture", "7").await.unwrap());
+    resume_pending(&db, &transport).await;
     server.abort();
     db.call(|c| {
         let saved: i64 = c.query_row(
@@ -1174,4 +1183,156 @@ async fn a_gelbooru_page_whose_posts_were_all_deleted_does_not_end_the_list() {
     let (missing, listed) = missing_after(app, "gelbooru", 1).await;
     assert_eq!(missing, ["2"]);
     assert!(listed);
+}
+
+#[tokio::test]
+async fn native_manual_sync_reports_busy_and_drains_a_cancellation_without_a_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    assert_eq!(
+        favorites_sync_status(&db).unwrap().status,
+        FavoritesSyncPhase::Idle
+    );
+    assert!(start_favorites_sync(&db, None, false).await.is_err());
+    let saved = crate::account_create(
+        &db,
+        json!({
+            "name":"Test account",
+            "engine":"e621",
+            "baseUrl":"https://favorites.example.invalid",
+            "username":"fixture",
+            "apiKey":"fixture-key",
+            "siteAutoSyncMidnight":false
+        }),
+    )
+    .await
+    .unwrap();
+    let crate::AccountWrite::Saved(site) = saved else {
+        panic!("Expected a local account");
+    };
+    let providers = vec![site["id"].as_str().unwrap().to_owned()];
+    assert!(start_favorites_sync(&db, Some(&[]), false).await.is_err());
+    assert!(start_favorites_sync(&db, Some(&["missing".into()]), false)
+        .await
+        .is_err());
+
+    let started = start_favorites_sync(&db, Some(&providers), false)
+        .await
+        .unwrap();
+    let FavoritesSyncStart::Started(status) = started else {
+        panic!("Expected manual sync to start");
+    };
+    assert_eq!(status.status, FavoritesSyncPhase::Running);
+    assert!(status.started_at.is_some());
+    assert!(matches!(
+        start_favorites_sync(&db, None, false).await.unwrap(),
+        FavoritesSyncStart::Busy(_)
+    ));
+    assert_eq!(
+        cancel_favorites_sync(&db).unwrap().status,
+        FavoritesSyncPhase::Running
+    );
+
+    // Cancel before starting the queue so that the fixture sends no network request.
+    let task = tokio::spawn(run_favorites_sync(db.clone()));
+    let status = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let status = favorites_sync_status(&db).unwrap();
+            if status.status != FavoritesSyncPhase::Running {
+                break status;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    assert_eq!(status.status, FavoritesSyncPhase::Cancelled);
+    assert_eq!(status.message, CANCELLED_MESSAGE);
+    assert!(status.results.is_empty());
+    assert_eq!(db.favorites.state().unwrap()["status"], "error");
+    assert_eq!(
+        cancel_favorites_sync(&db).unwrap().status,
+        FavoritesSyncPhase::Cancelled
+    );
+}
+
+#[tokio::test]
+async fn the_favorites_runner_starts_only_once_for_clones_of_a_database() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let runner = tokio::spawn(run_favorites_sync(db.clone()));
+    let entered = tokio::time::timeout(Duration::from_secs(5), async {
+        while db.favorites.runner.try_lock().is_ok() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await;
+    assert!(entered.is_ok(), "The first runner never took ownership");
+    tokio::time::timeout(Duration::from_secs(1), run_favorites_sync(db.clone()))
+        .await
+        .expect("A second runner must return immediately");
+    assert!(!runner.is_finished());
+    assert_eq!(
+        favorites_sync_status(&db).unwrap().status,
+        FavoritesSyncPhase::Idle
+    );
+    runner.abort();
+    assert!(runner.await.unwrap_err().is_cancelled());
+    assert!(db.favorites.runner.try_lock().is_ok());
+}
+
+#[tokio::test]
+async fn native_favorite_actions_preserve_pending_intent() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|c| {
+        c.execute(
+            "INSERT INTO user_booru_sites
+             (id,user_id,name,engine,base_url,username,api_key,is_preset,enabled,sort_order,created_at,updated_at)
+             VALUES ('fixture',?1,'Fixture','e621','invalid-address','fake-user','fake-key',0,1,0,'now','now')",
+            params![OWNER_ID],
+        )?;
+        set_pending(c, "fixture", "7", true)
+    })
+    .await
+    .unwrap();
+
+    assert!(matches!(
+        favorite_explore_post(&db, "fixture", "7", "older", false).await,
+        Err(Error::Invalid(message)) if message.contains("account changed")
+    ));
+    assert!(is_pending(&db, "fixture", "7").await.unwrap());
+    assert!(matches!(
+        favorite_explore_post(&db, "fixture", "../7", "now", false).await,
+        Err(Error::Invalid(message)) if message == "Choose a valid post ID."
+    ));
+    assert!(favorite_explore_post(&db, "fixture", "8", "now", false)
+        .await
+        .is_err());
+    assert!(!is_pending(&db, "fixture", "8").await.unwrap());
+    assert!(favorite_explore_post(&db, "fixture", "7", "now", false)
+        .await
+        .is_err());
+    assert!(is_pending(&db, "fixture", "7").await.unwrap());
+
+    assert!(unfavorite_explore_post(&db, "fixture", "7", "now")
+        .await
+        .is_err());
+    assert!(!is_pending(&db, "fixture", "7").await.unwrap());
+}
+
+#[tokio::test]
+async fn native_favorite_recovery_reports_work_and_discards_removed_sites() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    assert!(!resume_explore_favorites(&db).await);
+    db.call(|c| set_pending(c, "removed-site", "7", true))
+        .await
+        .unwrap();
+
+    assert!(resume_explore_favorites(&db).await);
+    assert!(!is_pending(&db, "removed-site", "7").await.unwrap());
+    assert!(!resume_explore_favorites(&db).await);
 }

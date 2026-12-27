@@ -20,6 +20,8 @@ pub(super) fn number(q: &QueryMap, key: &str, default: usize, max: usize) -> Res
         .transpose()
         .map(|n| n.unwrap_or(default))
 }
+pub(super) const MAX_PAGE: usize = 1000;
+
 pub(super) fn options(q: &QueryMap) -> Result<Search> {
     let mut s = Search::default();
     s.tags = query_text(q, "tags", 500)?
@@ -39,7 +41,7 @@ pub(super) fn options(q: &QueryMap) -> Result<Search> {
     if let Some(d) = q.get("date") {
         s.date = booru_engines::date(d)?;
     }
-    s.page = number(q, "page", 1, 1000)?;
+    s.page = number(q, "page", 1, MAX_PAGE)?;
     s.limit = number(q, "limit", 40, 100)?;
     Ok(s)
 }

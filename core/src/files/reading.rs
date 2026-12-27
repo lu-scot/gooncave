@@ -38,13 +38,63 @@ pub(super) async fn mark_read(
             ))
         }
     };
+    let marked = write_read_marks(&database, scope, keys, posts, false).await?;
+    Ok(Json(json!({"marked": marked})))
+}
+
+/// Marks one batch using the same read marks and post snapshots as the HTTP API.
+pub async fn mark_explore_posts_read(db: &Database, posts: &[crate::ExplorePost]) -> Result<usize> {
+    if !(1..=MAX_READ_KEYS).contains(&posts.len()) {
+        return Err(Error::Invalid(format!(
+            "Mark 1 through {MAX_READ_KEYS} posts at a time."
+        )));
+    }
+    let mut snapshots = serde_json::Map::new();
+    for post in posts {
+        let key = format!("{}:{}", post.site_id, post.remote_id);
+        if post.site_id == crate::read_history::LIBRARY_SITE
+            || post.site_id.is_empty()
+            || post.site_id.contains(':')
+            || post.remote_id.is_empty()
+            || key.len() > MAX_READ_KEY_LENGTH
+        {
+            return Err(Error::Invalid("Supply valid Explore post keys.".into()));
+        }
+        let value = serde_json::to_value(post)
+            .map_err(|_| Error::Storage("Cannot keep an Explore post in History.".into()))?;
+        snapshots.insert(key, value);
+    }
+    let keys = snapshots.keys().cloned().collect();
+    write_read_marks(db, "post", keys, Some(snapshots), true).await
+}
+
+/// Records opening a Library file, for History's mixed post and file feed.
+pub async fn mark_library_opened(db: &Database, file_id: &str) -> Result<()> {
+    if !(1..=MAX_READ_KEY_LENGTH).contains(&file_id.len()) {
+        return Err(Error::Invalid("Supply a Library file ID.".into()));
+    }
+    write_read_marks(db, "opened", vec![file_id.to_owned()], None, true)
+        .await
+        .map(|_| ())
+}
+
+async fn write_read_marks(
+    database: &Database,
+    scope: &'static str,
+    keys: Vec<String>,
+    posts: Option<serde_json::Map<String, Value>>,
+    require_tracking: bool,
+) -> Result<usize> {
     let media_key = match posts {
-        Some(_) => Some(crate::explore::media_key(&database).await?),
+        Some(_) => Some(crate::explore::media_key(database).await?),
         None => None,
     };
     database
         .call(move |connection| {
             let transaction = connection.transaction()?;
+            if require_tracking && !crate::settings::read_tracking_enabled(&transaction)? {
+                return Ok(0);
+            }
             let mut unique = keys;
             unique.sort();
             unique.dedup();
@@ -58,18 +108,21 @@ pub(super) async fn mark_read(
                     }
                     kept
                 });
+                // Showing a History entry omits its tags. Reopening it must keep the saved search data.
                 transaction.execute(
                     &format!("INSERT INTO read_marks (scope, item_key, user_id, read_at, post) VALUES (?1, ?2, ?3, {NOW}, ?4)
                      ON CONFLICT(scope, item_key, user_id) DO UPDATE SET read_at = excluded.read_at,
-                       post = COALESCE(excluded.post, read_marks.post)"),
-                    params![scope, key, OWNER_ID, post],
+                       post = CASE WHEN ?5 AND COALESCE(json_array_length(excluded.post, '$.tagNames'), 0) = 0
+                                   THEN COALESCE(read_marks.post, excluded.post)
+                                   ELSE COALESCE(excluded.post, read_marks.post) END"),
+                    params![scope, key, OWNER_ID, post, require_tracking],
                 )?;
             }
             if unusable > 0 {
                 eprintln!("Read marks: kept {unusable} post(s) out of History; their copy was not a post of that key.");
             }
             transaction.commit()?;
-            Ok(Json(json!({"marked": unique.len()})))
+            Ok(unique.len())
         })
         .await
 }

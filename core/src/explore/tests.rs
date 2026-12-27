@@ -305,3 +305,277 @@ async fn a_kept_group_shows_favorites_made_and_removed_here_since() {
     let favorited: Vec<_> = posts.iter().map(|p| p["favorited"].clone()).collect();
     assert_eq!(favorited, [json!(true), json!(false), json!(false)]);
 }
+
+#[test]
+fn explore_search_continues_full_pages_and_accounts_for_furaffinity_own_page_size() {
+    assert!(handlers::can_continue(1, 40, "e621", 40));
+    assert!(!handlers::can_continue(1, 40, "e621", 39));
+    assert!(handlers::can_continue(9, 40, "furaffinity", 4));
+    assert!(!handlers::can_continue(9, 40, "furaffinity", 0));
+    assert!(!handlers::can_continue(1000, 40, "e621", 40));
+}
+
+#[tokio::test]
+async fn native_explore_search_returns_provider_pages_and_loads_signed_previews() {
+    if !booru_http::allows_local_sites(
+        "explore::tests::native_explore_search_returns_provider_pages_and_loads_signed_previews",
+    ) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let video = format!("{base}/sample.mp4");
+    let image = format!("{base}/preview.png");
+    let fixture = Router::new()
+        .route(
+            "/posts.json",
+            get(move |Query(q): Query<QueryMap>| {
+                let image = image.clone();
+                let video = video.clone();
+                async move {
+                    assert_eq!(q["tags"], "blue_sky");
+                    assert_eq!(q["limit"], "1");
+                    if q["page"] == "1" {
+                        Json(json!({"posts":[{
+                            "id":7, "file":{"url":video,"width":200,"height":120},
+                            "preview":{"url":image}, "tags":{"general":["blue_sky"]},
+                            "rating":"s"
+                        }]}))
+                    } else {
+                        Json(json!({"posts":[]}))
+                    }
+                }
+            }),
+        )
+        .route(
+            "/sample.mp4",
+            get(|| async { ([(header::CONTENT_TYPE, "video/mp4")], "fixture video bytes") }),
+        )
+        .route(
+            "/offline/posts.json",
+            get(|| async { StatusCode::SERVICE_UNAVAILABLE }),
+        )
+        .route(
+            "/preview.png",
+            get(|| async { ([(header::CONTENT_TYPE, "image/png")], "fixture image bytes") }),
+        );
+    let server = tokio::spawn(async move { axum::serve(listener, fixture).await.unwrap() });
+    db.call(move |conn| {
+        let add = "INSERT INTO user_booru_sites
+            (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
+            VALUES (?1,?2,?1,'e621',?3,0,?4,0,'now','now')";
+        conn.execute(add, rusqlite::params!["Fixture", OWNER_ID, base, true])?;
+        conn.execute(
+            add,
+            rusqlite::params!["Disabled", OWNER_ID, format!("{base}/disabled"), false],
+        )?;
+        conn.execute(
+            add,
+            rusqlite::params!["Offline", OWNER_ID, format!("{base}/offline"), true],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let sites = explore_sites(&db).await.unwrap();
+    assert_eq!(sites.len(), 3);
+    assert!(!sites[0].enabled);
+    let mut query = ExploreQuery {
+        tags: "blue_sky".into(),
+        limit: 1,
+        ..Default::default()
+    };
+    let page = explore_search(&db, &query).await.unwrap();
+    assert_eq!(page.sites, ["Fixture", "Offline"]);
+    assert_eq!(page.next_site_ids, ["Fixture"]);
+    let [error] = page.site_errors.as_slice() else {
+        panic!("Expected an offline site error")
+    };
+    assert_eq!(error.site_id, "Offline");
+    assert_eq!(error.code.as_deref(), Some("SITE_OFFLINE"));
+    let [post] = page.posts.as_slice() else {
+        panic!("Expected the post from Fixture")
+    };
+    assert_eq!(post.remote_id, "7");
+    assert_eq!(post.width, Some(200.));
+    assert_eq!(post.tags[0].tag, "blue_sky");
+    let image = explore_image(&db, post.preview_url.as_deref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(image, b"fixture image bytes");
+    let link = post.file_url.as_deref().unwrap();
+    let path = explore_video(&db, link).await.unwrap();
+    let original = path.to_path_buf();
+    assert_eq!(std::fs::read(&path).unwrap(), b"fixture video bytes");
+    assert_eq!(path.extension().unwrap(), "mp4");
+    drop(path);
+    assert!(!original.exists());
+    assert!(explore_video(&db, post.preview_url.as_deref().unwrap())
+        .await
+        .is_err());
+    assert!(explore_video(&db, "https://example.invalid/a.mp4")
+        .await
+        .is_err());
+    assert!(explore_image(&db, link).await.is_err());
+    query.page = 2;
+    query.site_ids = Some(page.next_site_ids);
+    let exhausted = explore_search(&db, &query).await.unwrap();
+    assert!(exhausted.posts.is_empty());
+    assert!(exhausted.next_site_ids.is_empty());
+    query.site_ids = Some(vec![]);
+    let empty = explore_search(&db, &query).await.unwrap();
+    assert!(empty.sites.is_empty());
+    server.abort();
+}
+
+#[tokio::test]
+async fn native_explore_site_actions_follow_account_write_requirements() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|conn| {
+        let add = "INSERT INTO user_booru_sites
+            (id,user_id,name,engine,base_url,username,api_key,session_cookie,
+             is_preset,enabled,sort_order,created_at,updated_at)
+            VALUES (?1,?2,?1,?3,?4,?5,?6,?7,0,?8,0,'now','now')";
+        for (id, engine, user, key, cookie, enabled) in [
+            (
+                "e621",
+                "e621",
+                Some("fake-user"),
+                Some("fake-key"),
+                None,
+                true,
+            ),
+            ("browse-only", "e621", None, None, None, true),
+            (
+                "disabled",
+                "e621",
+                Some("fake-user"),
+                Some("fake-key"),
+                None,
+                false,
+            ),
+            (
+                "gelbooru-read",
+                "gelbooru",
+                Some("1"),
+                Some("fake-key"),
+                None,
+                true,
+            ),
+            (
+                "gelbooru-write",
+                "gelbooru",
+                Some("1"),
+                Some("fake-key"),
+                Some("fake=session"),
+                true,
+            ),
+        ] {
+            conn.execute(
+                add,
+                rusqlite::params![
+                    id,
+                    OWNER_ID,
+                    engine,
+                    format!("https://{id}.example.invalid"),
+                    user,
+                    key,
+                    cookie,
+                    enabled
+                ],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let sites = explore_sites(&db).await.unwrap();
+    let actions: HashMap<_, _> = sites
+        .iter()
+        .map(|site| {
+            (
+                site.id.as_str(),
+                (site.can_favorite, site.can_vote, site.supports_vote),
+            )
+        })
+        .collect();
+    assert_eq!(
+        actions,
+        HashMap::from([
+            ("e621", (true, true, true)),
+            ("browse-only", (false, false, true)),
+            ("disabled", (false, false, true)),
+            ("gelbooru-read", (false, false, false)),
+            ("gelbooru-write", (true, false, false)),
+        ])
+    );
+}
+
+#[tokio::test]
+async fn native_explore_comments_read_the_shared_cache() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|conn| {
+        let add = "INSERT INTO user_booru_sites
+            (id,user_id,name,base_url,engine,enabled,is_preset,sort_order,created_at,updated_at)
+            VALUES (?1,?2,?1,'https://' || ?1 || '.invalid',?3,1,0,0,'now','now')";
+        conn.execute(add, rusqlite::params!["comment-fixture", OWNER_ID, "e621"])?;
+        conn.execute(
+            add,
+            rusqlite::params!["unsupported-fixture", OWNER_ID, "szurubooru"],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let cached = json!([
+        {"id":"7","author":"Fixture","body":"**First**","score":-1,"createdAt":"2026-03-01T10:00:00Z"},
+        {"id":"10","author":"Anonymous","body":"Second","score":null,"createdAt":null}
+    ]);
+    cache::put(
+        &db,
+        "comments:comment-fixture:5",
+        "comments",
+        "application/json",
+        &serde_json::to_vec(&cached).unwrap(),
+    )
+    .await
+    .unwrap();
+
+    let comments = explore_post_comments(&db, "comment-fixture", "5")
+        .await
+        .unwrap();
+    let [first, second] = comments.as_slice() else {
+        panic!("Expected two cached comments in their original order");
+    };
+    assert_eq!(
+        (&*first.id, &*first.author, &*first.body),
+        ("7", "Fixture", "**First**")
+    );
+    assert_eq!(first.score, Some(-1));
+    assert_eq!(first.created_at.as_deref(), Some("2026-03-01T10:00:00Z"));
+    assert_eq!(
+        (&*second.id, &*second.author, &*second.body),
+        ("10", "Anonymous", "Second")
+    );
+    assert!(second.score.is_none() && second.created_at.is_none());
+
+    assert!(explore_post_comments(&db, "unsupported-fixture", "5")
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(matches!(
+        explore_post_comments(&db, "comment-fixture", "../5").await,
+        Err(Error::Invalid(message)) if message == "Supply a valid remoteId."
+    ));
+    assert!(matches!(
+        explore_post_comments(&db, "removed-fixture", "5").await,
+        Err(Error::Invalid(message)) if message == "This site is no longer configured."
+    ));
+}

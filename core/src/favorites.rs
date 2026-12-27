@@ -22,7 +22,13 @@ use tokio::sync::{watch, Notify};
 use crate::favorite_library::{import, remove_local, Imported};
 
 mod actions;
+mod native;
 mod site_sync;
+pub use actions::{
+    favorite_explore_post, resume_explore_favorites, unfavorite_explore_post, ExploreFavorite,
+    ExploreUnfavorite,
+};
+pub use native::*;
 pub(crate) use {actions::*, site_sync::*};
 /// How far a sync reads each site's favorites.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -32,6 +38,7 @@ pub(crate) enum Mode {
     /// Stops at the first page whose posts are all already in the library.
     Short,
 }
+const CANCELLED_MESSAGE: &str = "Favorites sync cancelled. Imported files were kept.";
 const FIRST_FULL_SYNC: Duration = Duration::from_secs(30);
 const FULL_SYNC_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 const SHORT_SYNC_INTERVAL: Duration = Duration::from_secs(15 * 60);
@@ -202,9 +209,11 @@ async fn import_pending<'a>(
     import(db, t, site, id, None, || is_pending(db, &site.id, id)).await
 }
 pub(crate) struct Job {
+    runner: tokio::sync::Mutex<()>,
     state: Mutex<Value>,
     pending: Mutex<Option<(Vec<Site>, Mode)>>,
     ready: Notify,
+    native_started: Notify,
     /// Notified when the person starts a sync, not when an automatic one does.
     pub(crate) started: Notify,
     cancel: watch::Sender<bool>,
@@ -214,11 +223,13 @@ pub(crate) struct Job {
 impl Default for Job {
     fn default() -> Self {
         Self {
+            runner: tokio::sync::Mutex::new(()),
             state: Mutex::new(
                 json!({"status":"idle","message":"Idle","startedAt":null,"updatedAt":now(),"progress":null,"results":[]}),
             ),
             pending: Mutex::new(None),
             ready: Notify::new(),
+            native_started: Notify::new(),
             started: Notify::new(),
             cancel: watch::channel(false).0,
             changes: Mutex::new(HashMap::new()),
@@ -340,22 +351,32 @@ async fn start(
         ));
     }
     let wanted = wanted_providers(v.get("providers"))?;
-    let sites = chosen_sites(boorus::sites(&db).await?, wanted.as_ref())?;
+    Ok(Json(
+        request_sync(
+            &db,
+            wanted.as_ref(),
+            v["deleteMissing"].as_bool().unwrap_or(false),
+        )
+        .await?,
+    ))
+}
+
+async fn request_sync(
+    db: &Database,
+    wanted: Option<&HashSet<String>>,
+    delete_missing: bool,
+) -> Result<Value> {
+    let sites = chosen_sites(boorus::sites(db).await?, wanted)?;
     for site in &sites {
         remote::require(site, false)?;
     }
-    let begun = begin(
-        &db,
-        sites,
-        Mode::Full {
-            delete_missing: v["deleteMissing"].as_bool().unwrap_or(false),
-        },
-    )?;
+    let begun = begin(db, sites, Mode::Full { delete_missing })?;
     if begun["status"] == "started" {
         db.favorites.started.notify_one();
     }
-    Ok(Json(begun))
+    Ok(begun)
 }
+
 fn begin(db: &Database, sites: Vec<Site>, mode: Mode) -> Result<Value> {
     let mut pending = db
         .favorites
@@ -373,6 +394,7 @@ fn begin(db: &Database, sites: Vec<Site>, mode: Mode) -> Result<Value> {
         .clear();
     db.favorites.update(|s|*s=json!({"status":"running","message":"Fetching favorites","startedAt":now(),"updatedAt":now(),"progress":{"providers":[]},"results":[]}))?;
     *pending = Some((sites, mode));
+    db.favorites.native_started.notify_one();
     db.favorites.ready.notify_one();
     Ok(json!({"status":"started","state":db.favorites.state()?}))
 }
@@ -391,11 +413,9 @@ async fn cancel(State(db): State<Database>) -> Result<Json<Value>> {
     ))
 }
 pub(crate) async fn watch(db: Database) {
-    let transport = Transport::default();
     tokio::join!(
-        resume_pending(&db, &transport),
-        queue(db.clone()),
-        schedule(db.clone())
+        resume_explore_favorites(&db),
+        run_favorites_sync(db.clone())
     );
 }
 #[cfg(test)]

@@ -18,9 +18,15 @@ mod booru_engines;
 mod booru_favorites;
 mod booru_http;
 mod booru_votes;
+pub use booru_votes::vote_explore_post;
 mod boorus;
+pub use boorus::{
+    account_catalog, account_create, account_detect, account_removal, account_remove,
+    account_sites, account_test, account_update, AccountDetection, AccountRemoval, AccountWrite,
+};
 pub mod browser;
 mod cache;
+pub use cache::{used as cache_usage_bytes, LIMITS_GB as CACHE_LIMITS_GB};
 pub mod credentials;
 pub mod db;
 pub mod decoder;
@@ -28,10 +34,24 @@ mod drive;
 mod duplicate_policy;
 mod duplicates;
 mod explore;
+pub use explore::{
+    explore_image, explore_pool_page, explore_post, explore_post_comments, explore_post_pools,
+    explore_post_relations, explore_post_tags, explore_post_text, explore_search, explore_sites,
+    explore_video, ExploreComment, ExplorePage, ExplorePoolNavigator, ExplorePoolPage,
+    ExplorePoolPost, ExplorePost, ExplorePostTags, ExplorePostText, ExploreQuery,
+    ExploreReadPreferences, ExploreRelatedPost, ExploreSite, ExploreSiteError, ExploreSort,
+    ExploreTag, ExploreWindow,
+};
 mod explore_copies;
 mod favorite_library;
 mod favorite_links;
 mod favorites;
+pub use favorites::{
+    cancel_favorites_sync, favorite_explore_post, favorites_sync_status, resume_explore_favorites,
+    run_favorites_sync, start_favorites_sync, unfavorite_explore_post, wait_for_favorites_start,
+    ExploreFavorite, ExploreUnfavorite, FavoritesSyncPhase, FavoritesSyncProgress,
+    FavoritesSyncProvider, FavoritesSyncStage, FavoritesSyncStart, FavoritesSyncStatus,
+};
 pub mod files;
 mod gallery_matches;
 pub mod google;
@@ -41,27 +61,60 @@ mod library_move;
 pub mod media;
 pub mod native_share;
 mod originals;
+pub use originals::{
+    delete_checked, empty_trash, restore_file, set_trash_enabled, trash_enabled, trash_page,
+    watch_trash, TRASH_DAYS,
+};
 pub mod photos;
 mod post_comments;
 mod post_text;
 mod read_history;
+pub use files::{mark_explore_posts_read, mark_library_opened};
+pub use read_history::{
+    explore_history, remove_explore_history, set_explore_history_enabled, ExploreHistoryEntry,
+    ExploreHistoryPage, ExploreHistoryQuery, MAX_HISTORY_REMOVALS,
+};
 mod remote_folder;
 mod search;
 mod settings;
+pub use settings::{
+    apply_settings, read as read_settings, recent_searches, update as update_settings,
+};
 mod site_removal;
 mod site_tags;
+pub use site_tags::{
+    cancel_site_tag_refresh, site_tag_refresh_progress, start_site_tag_refresh,
+    SiteTagRefreshPhase, SiteTagRefreshProgress, SiteTagRefreshStart,
+};
 mod source_jobs;
+pub use source_jobs::refresh_file as refresh_file_tags;
 mod source_matches;
 mod source_remote;
 mod source_routes;
 mod source_store;
 mod subscription_feed;
+pub use subscription_feed::{
+    explore_subscriptions, explore_subscriptions_new, explore_subscriptions_progress,
+    watch as run_explore_subscriptions, ExploreSubscriptionsPage, ExploreSubscriptionsProgress,
+    ExploreSubscriptionsQuery,
+};
 mod subscription_remote;
 mod subscription_store;
+pub use subscription_store::PoolSubscription;
 mod subscriptions;
+pub use subscriptions::{
+    pool_followed, remove_subscription_search, restore_subscription_search,
+    save_subscription_searches, set_pool_followed, set_subscription_artist, set_tag_subscription,
+    subscribe_search, subscription_searches, subscription_settings, subscription_tags,
+    SubscriptionSettings,
+};
 mod sync;
 pub use sync::limit_memory_arenas;
 mod tags;
+pub use tags::{
+    add_manual_tag, file_tags, normalize as normalize_tag, suggest_tags, suppress_file_tags,
+    MANUAL_CATEGORIES,
+};
 pub mod transfers;
 mod wd14;
 pub mod wd14_inference;

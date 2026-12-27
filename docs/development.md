@@ -106,3 +106,115 @@ npm run test:desktop # needs the desktop window installed
 [What the tests cover](testing.md) lists each suite and the checks to make
 by hand. Enable the pre-commit hook with `npm run prepare`. New features go into
 `core/`: see [core architecture, API and verification](core.md).
+
+**Experimental native Library on Linux**
+
+Install the Makepad Linux build dependencies, including the development
+packages for ALSA, PulseAudio, libdrm, X11, Xcursor, xkbcommon, Wayland
+and OpenSSL. Install the GStreamer playback,
+VP9 and H.264 plugins for video. Check that `gst-inspect-1.0 h264parse`
+and `gst-inspect-1.0 avdec_h264` find the H.264 parser and software decoder.
+The first Cargo build downloads the pinned Makepad Git revision.
+Put test images and videos in
+`storage/native/library/` and run `cargo run -p gooncave-native`.
+To isolate multiple test libraries, pass a dedicated directory after
+`--`. The client scans its `library/` subdirectory and keeps its database
+and thumbnails under `data/`. Use test directories only. The client
+does not yet implement the existing app's lock or startup flow.
+
+The worker scans, reads pages and decodes thumbnails outside the UI
+thread. Pending decodes are limited by the number of visible tiles. The
+window releases textures when tiles scroll out of view.
+
+**Native mobile development**
+
+The same Rust library exports the Android entry point and runs the desktop
+binary. Use a separate package identifier (`app.gooncave.nativepreview`)
+for Android test builds. On mobile the client uses the platform's private
+data directory with a `native/` suffix and ignores command-line paths.
+Missing private storage stops the scan. Use synthetic media only.
+Android Back closes the viewer after child controls have handled the event.
+At the gallery root the system handles Back. Open a file and run
+`adb shell input keyevent BACK`. Verify that the grid returns. Repeat with
+the navigation drawer open and with multiple tiles selected. Each action
+must leave the grid visible. Another Back at the root returns to Android.
+
+In a narrow portrait window, hold a tile for half a second and tap two
+neighbors to form an L. Check the continuous border around the three tiles
+and the gap around the unselected corner. Open Actions and press Back.
+The menu should close with three tiles still selected. Scroll across the top
+edge of the grid, reopen Actions and choose Select all. Verify the count
+against the loaded files. Back should clear the checks and borders without
+changing the scroll position.
+
+Select two test files and add a new tag. Select both again, choose Remove tag
+and type the prefix. Check that the suggestion leaves the title and close
+button visible. Pick the suggestion and press Back. Verify that the keyboard
+stays hidden and the dialog still contains the tag. Cancel should retain both
+selected files. Repeat and confirm removal to check the tag disappears.
+
+For the Android suggestion list, add ten tags with a shared prefix to
+two test files. Choose Remove tag, type the prefix and drag the list up.
+The last option should appear without moving the editor, closing the
+keyboard or picking a tag. Tap the last row and check the full tag in the
+field. Back should still hide the keyboard without clearing the field.
+
+For the Android preview on Linux x86-64, use JDK 21, Python 3, curl, unzip, zip and
+the SDK, NDK and Rust targets listed in the Android build instructions above.
+Export `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`. Run from the repository root.
+
+```sh
+bash native/android/build.sh x86_64
+bash native/android/build.sh aarch64
+```
+
+The script finds the Makepad sources through locked Cargo metadata and builds
+the Rust library for Android API 28. It compiles the preview Activity with
+Makepad's Java sources because the standard APK command generates an Activity
+without the combined file and folder chooser. The manifest disables automatic
+backups and requests no device permissions. The preview reuses the app icon
+and adaptive icon resources. Output is `gooncave-native-x86_64.apk` or
+`gooncave-native-arm64-v8a.apk` in Cargo's target directory. Both use Makepad's
+public debug key. Never distribute them or use them with personal data.
+
+The default debug APK links a separate Rust standard library whose load
+segments on the tested x86_64 toolchain have 4 KiB alignment. The mobile
+profile links it into the app library instead. Check the ELF load segments
+with `llvm-readelf -lW` and launch on a 16 KiB emulator. Verify that Android
+shows no compatibility warning. Check permissions with `aapt dump permissions`
+before installing. The preview requests INTERNET for manual tag refresh from saved sources.
+Android previews use the Rust image reader for stills
+because the system cannot execute the desktop FFmpeg tools. Android reads video metadata and posters with MediaMetadataRetriever.
+Check the APK with `unzip -l` for
+`assets/makepad/gooncave_native/resources/gallery/bricolage.ttf`.
+The script packages widget, script and gallery resources from the same source trees as the compiled code.
+Verify both Library and GoonCave appear. With the emulator's on-screen
+keyboard enabled, swipe up from the lens. Verify `mInputShown=false` in
+`adb shell dumpsys input_method`, tap Search and type a term. The field
+must remain visible above the keyboard. Press Back once and wait for
+`ImeTracker` to report `onHidden`. The keyboard must remain hidden while
+the filters stay open. Press Back again to return to the grid.
+
+Test Add files with a multi-selection and a folder containing two media
+files, a text file and a nested image. Only the two direct media files
+should be copied. Confirm that the originals still match, then reopen the
+picker. Cancel and select another folder. Check `adb shell dumpsys activity
+permissions` for one persisted read grant on the last folder only.
+
+Check MP4 and WebM files in the emulator. The video session sends decoded
+frames to the widget without using an Android SurfaceTexture. Use a clip with a visible timestamp and an AAC track.
+Check that a paused seek updates the picture, the clip loops, and Home
+pauses the audio. On a headless emulator check the playback state with
+`adb shell dumpsys audio`. This does not verify audible output.
+
+
+### Native Library reference assets
+
+The Explore welcome strip combines the three site logos from the frontend.
+The font and icons under `native/resources/gallery` come from the frontend lockfile.
+The SVGs are the corresponding lucide-react components rendered with
+React's static markup renderer at 24 units with a white stroke for tinting.
+The TTF is the Latin standard WOFF2 from @fontsource-variable/bricolage-grotesque
+instantiated with fontTools at wght 800, wdth 85, opsz 28. Keep the two
+license files with the assets. Compare the same indexed files in Electron
+and Rust after scanning completes, using the same viewport and ordering.

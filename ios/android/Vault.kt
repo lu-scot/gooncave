@@ -12,11 +12,9 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
-import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.Mac
 import javax.crypto.SecretKey
-import javax.crypto.spec.GCMParameterSpec
 
 object Vault {
     private val prefs get() = Device.context.getSharedPreferences("lock", 0)
@@ -25,35 +23,22 @@ object Vault {
     private var biometricUntil = 0L
 
     private val keys = Any()
-    private fun key(pin: Boolean): SecretKey = synchronized(keys) {
-        val alias = if (pin) "gooncave.pin" else "gooncave.credentials"
+    private fun pinKey(): SecretKey = synchronized(keys) {
+        val alias = "gooncave.pin"
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        val builder = if (pin) {
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
-        } else {
-            KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-        }
-        return KeyGenerator.getInstance(if (pin) "HmacSHA256" else "AES", "AndroidKeyStore").run {
+        val builder = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY)
+        return KeyGenerator.getInstance("HmacSHA256", "AndroidKeyStore").run {
             init(builder.setKeySize(256).build())
             generateKey()
         }
     }
 
-    fun credential(action: String, value: String): String {
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        if (action == "seal") {
-            cipher.init(Cipher.ENCRYPT_MODE, key(false))
-            return Base64.encodeToString(cipher.iv + cipher.doFinal(value.toByteArray()), Base64.NO_WRAP)
-        }
-        val bytes = Base64.decode(value, Base64.NO_WRAP)
-        cipher.init(Cipher.DECRYPT_MODE, key(false), GCMParameterSpec(128, bytes, 0, 12))
-        return String(cipher.doFinal(bytes, 12, bytes.size - 12), Charsets.UTF_8)
-    }
+    fun credential(action: String, value: String): String =
+        CredentialVault.transform(action == "seal", value)
 
     private fun pin(input: JSONObject): ByteArray = Mac.getInstance("HmacSHA256").run {
-        init(key(true))
+        init(pinKey())
         doFinal(input.getString("code").toByteArray())
     }
 

@@ -16,11 +16,13 @@ pub(super) async fn feed(
     State(db): State<Database>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
-    let q = feed_query(&q)?;
-    let sites = chosen_sites(&db, &q.sites).await?;
-    let t = Transport::default();
-    let page = page(&db, &t, sites, q).await?;
-    Ok(Json(page))
+    feed_page(&db, &q).await.map(Json)
+}
+
+pub(super) async fn feed_page(db: &Database, params: &HashMap<String, String>) -> Result<Value> {
+    let q = feed_query(params)?;
+    let sites = chosen_sites(db, &q.sites).await?;
+    page(db, &Transport::default(), sites, q).await
 }
 /// One feed page from the saved posts. The first page reads the searches never read before; when
 /// the saved posts do not fill it, it syncs before it reads older pages. Once it has its posts it
@@ -193,23 +195,7 @@ pub(super) async fn page(
 /// `slowSites` take over twice their usual time; `slowConnection` says every site measured does,
 /// two at least, so the network rather than one site is slow.
 pub(super) async fn progress(State(db): State<Database>) -> Json<Value> {
-    let progress = db
-        .subscription_progress
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .clone();
-    Json(match progress {
-        Some(p) => json!({
-            "read": p.read,
-            "total": p.total,
-            "sites": p.sites,
-            "slowSites": p.slow,
-            "slowConnection": p.measured.len() >= 2 && p.slow.len() == p.measured.len(),
-        }),
-        None => {
-            json!({"read": null, "total": null, "sites": null, "slowSites": [], "slowConnection": false})
-        }
-    })
+    Json(json!(explore_subscriptions_progress(&db)))
 }
 /// How many saved posts are newer than `after` (a feed's `newestAt`): what a sync found while
 /// the feed was open.
@@ -221,41 +207,44 @@ pub(super) async fn new_posts(
         .get("after")
         .and_then(|s| s.parse::<i64>().ok())
         .ok_or_else(|| Error::Invalid("Supply after as seconds since 1970.".into()))?;
-    let options = feed_query(&q)?;
-    let ids = chosen_sites(&db, &options.sites)
+    let count = new_post_count(&db, feed_query(&q)?, after).await?;
+    Ok(Json(json!({ "count": count })))
+}
+
+pub(super) async fn new_post_count(db: &Database, options: FeedQuery, after: i64) -> Result<usize> {
+    let ids = chosen_sites(db, &options.sites)
         .await?
         .into_iter()
         .map(|s| s.id)
         .collect::<Vec<_>>();
-    let count = db
-        .call(move |c| {
-            if ids.is_empty() {
-                return Ok(0);
-            }
-            let unread = if options.unread {
-                "AND NOT EXISTS(SELECT 1 FROM read_marks m WHERE m.scope='post' AND m.user_id=?
+    db.call(move |c| {
+        if ids.is_empty() {
+            return Ok(0);
+        }
+        let unread = if options.unread {
+            "AND NOT EXISTS(SELECT 1 FROM read_marks m WHERE m.scope='post' AND m.user_id=?
                     AND m.item_key=p.site_id||':'||p.remote_id)"
-            } else {
-                ""
-            };
-            let mut args: Vec<rusqlite::types::Value> =
-                ids.iter().cloned().map(Into::into).collect();
-            args.push(after.into());
-            if options.unread {
-                args.push(OWNER_ID.to_owned().into());
-            }
-            Ok(c.query_row(
-                &format!(
-                    "SELECT count(*) FROM subscription_posts p
+        } else {
+            ""
+        };
+        let mut args: Vec<rusqlite::types::Value> = ids.iter().cloned().map(Into::into).collect();
+        args.push(after.into());
+        if options.unread {
+            args.push(OWNER_ID.to_owned().into());
+        }
+        let count: i64 = c.query_row(
+            &format!(
+                "SELECT count(*) FROM subscription_posts p
                      WHERE site_id IN ({}) AND sort_at>? {unread}",
-                    placeholders(ids.len())
-                ),
-                params_from_iter(args),
-                |r| r.get::<_, i64>(0),
-            )?)
-        })
-        .await?;
-    Ok(Json(json!({ "count": count })))
+                placeholders(ids.len())
+            ),
+            params_from_iter(args),
+            |r| r.get(0),
+        )?;
+        usize::try_from(count)
+            .map_err(|_| crate::Error::Storage("Invalid subscription post count".into()))
+    })
+    .await
 }
 
 /// Keeps a saved post's favorite as the person set it, until the next sync reads it again.

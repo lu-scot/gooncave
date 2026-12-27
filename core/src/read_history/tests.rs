@@ -210,3 +210,167 @@ fn a_proxied_link_is_kept_as_the_site_address_only_for_its_own_site() {
     assert_eq!(snapshot(b"key", "other", "1", &post), None);
     assert_eq!(snapshot(b"other key", "fa", "1", &post), None);
 }
+
+#[tokio::test]
+async fn native_history_pages_through_reads_and_signs_remote_media() {
+    let (_dir, db) = history_db().await;
+    let key = explore::media_key(&db).await.unwrap();
+    let preview = "https://cdn.example.invalid/7-preview.jpg";
+    let original = format!(
+        "https://cdn.example.invalid/7.png?token={}",
+        "x".repeat(1960)
+    );
+    let signed_original = explore::signed(&key, "fixture", &json!(original));
+    assert!(original.len() < MAX_URL_LENGTH);
+    assert!(signed_original.as_str().unwrap().len() > MAX_URL_LENGTH);
+    let post: crate::ExplorePost = serde_json::from_value(json!({
+        "remoteId":"7", "siteId":"fixture", "siteName":"Fixture", "engine":"e621",
+        "sourceUrl":"https://e621.net/posts/7", "previewUrl":explore::signed(&key, "fixture", &json!(preview)),
+        "fileUrl":signed_original, "tags":[{"tag":"fox", "category":"general"}],
+        "read":false, "favorited":false, "favoriteDeclined":false
+    }))
+    .unwrap();
+    assert_eq!(
+        crate::mark_explore_posts_read(&db, &[post.clone(), post])
+            .await
+            .unwrap(),
+        1
+    );
+
+    let mut query = ExploreHistoryQuery {
+        tags: "FOX, fox".into(),
+        limit: 1,
+        ..Default::default()
+    };
+    let first = explore_history(&db, &query).await.unwrap();
+    let [entry] = first.entries.as_slice() else {
+        panic!("Expected one post on the first page");
+    };
+    assert_eq!(entry.post.remote_id, "7");
+    assert!(entry.post.read);
+    assert!(entry.post.tags.is_empty());
+    assert_eq!(
+        explore::verified_media(&key, entry.post.preview_url.as_deref().unwrap()),
+        Some(("fixture".into(), preview.into()))
+    );
+    assert_eq!(
+        explore::verified_media(&key, entry.post.file_url.as_deref().unwrap()),
+        Some(("fixture".into(), original))
+    );
+
+    assert_eq!(
+        crate::mark_explore_posts_read(&db, std::slice::from_ref(&entry.post))
+            .await
+            .unwrap(),
+        1
+    );
+    let reopened = explore_history(&db, &query).await.unwrap();
+    assert_eq!(reopened.entries[0].post.remote_id, "7");
+
+    query.cursor = reopened.next_cursor;
+    assert!(query.cursor.is_some());
+    let second = explore_history(&db, &query).await.unwrap();
+    let [entry] = second.entries.as_slice() else {
+        panic!("Expected one file on the second page");
+    };
+    assert_eq!(entry.post.site_id, LIBRARY_SITE);
+    assert_eq!(entry.post.library_file_id.as_deref(), Some("fox-file"));
+    assert_eq!(entry.library_location.as_deref(), Some("LOCAL"));
+    assert_eq!(entry.read_at, "2026-01-03T00:00:00.000Z");
+
+    query.cursor = None;
+    query.site_ids = Some(Vec::new());
+    let files_only = explore_history(&db, &query).await.unwrap();
+    assert_eq!(files_only.entries.len(), 1);
+    assert_eq!(files_only.entries[0].post.site_id, LIBRARY_SITE);
+    assert!(files_only.next_cursor.is_none());
+}
+
+#[tokio::test]
+async fn native_history_mixed_removal_keeps_the_library_file() {
+    let (_dir, db) = history_db().await;
+    let keys = ["library:fox-file".into(), "fixture:2".into()];
+    assert_eq!(remove_explore_history(&db, &keys).await.unwrap(), 3);
+    assert_eq!(remove_explore_history(&db, &keys).await.unwrap(), 0);
+
+    let page = explore_history(&db, &ExploreHistoryQuery::default())
+        .await
+        .unwrap();
+    let [entry] = page.entries.as_slice() else {
+        panic!("Expected the unselected post");
+    };
+    assert_eq!(entry.post.remote_id, "1");
+
+    assert_eq!(
+        db.call(|conn| {
+            Ok(conn.query_row(
+                "SELECT count(*) FROM files WHERE id = 'fox-file'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn native_history_disable_erases_history_and_unread_removal_is_scoped() {
+    let (_dir, db) = history_db().await;
+    assert_eq!(
+        remove_explore_history(&db, &["fixture:2".into()])
+            .await
+            .unwrap(),
+        1
+    );
+    assert!(remove_explore_history(&db, &["no-colon".into()])
+        .await
+        .is_err());
+    let query = ExploreHistoryQuery::default();
+    let page = explore_history(&db, &query).await.unwrap();
+    assert_eq!(page.entries.len(), 2);
+
+    let entry = page
+        .entries
+        .into_iter()
+        .find(|e| e.post.site_id == "fixture")
+        .unwrap();
+    set_explore_history_enabled(&db, false).await.unwrap();
+    assert_eq!(
+        crate::mark_explore_posts_read(&db, std::slice::from_ref(&entry.post))
+            .await
+            .unwrap(),
+        0
+    );
+    crate::mark_library_opened(&db, "fox-file").await.unwrap();
+    assert!(explore_history(&db, &query)
+        .await
+        .unwrap()
+        .entries
+        .is_empty());
+    db.call(|c| {
+        let mut query = c.prepare("SELECT DISTINCT scope FROM read_marks")?;
+        let scopes = query
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        assert_eq!(scopes, ["file"]);
+        assert_eq!(
+            crate::settings::read(c, "extra")?["readTrackingEnabled"],
+            false
+        );
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    set_explore_history_enabled(&db, true).await.unwrap();
+    assert_eq!(
+        crate::mark_explore_posts_read(&db, &[entry.post])
+            .await
+            .unwrap(),
+        1
+    );
+    crate::mark_library_opened(&db, "fox-file").await.unwrap();
+    assert_eq!(explore_history(&db, &query).await.unwrap().entries.len(), 2);
+}

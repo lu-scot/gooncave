@@ -59,6 +59,56 @@ work with either answer. See [daily statistics](core.md#optional-daily-statistic
 
 ## Screens
 
+The experimental [native Library](core.md#native-library-development) scans an isolated library, pages through files, draws visible thumbnails and opens local still images, GIFs and animated WebP with zoom and navigation. It plays local videos in the same window. The shipped screens below remain the reference.
+The gallery shows indexed files during a scan. Refresh library applies a changed order without moving tiles while the user is browsing. The image detail shows grouped tags, sources and file information below the photo. Enter one tag, select its category and press Enter or Add. Sources shows local site names and labels missing synced sites as unknown site. Refresh tags checks the saved sources for this file. Tap a tag to copy its name, search in Library or change the blacklist. Use the pencil and × to review all spellings before removing a tag from that file. Use the lower-right control on the picture or press F to toggle fullscreen. Escape or Android Back leaves fullscreen first, then returns to the grid. The Android preview reads still images, extracts video posters and plays MP4 and WebM video. On Android the player follows the audio position, displays the first frame after a paused seek, loops playing clips and pauses on backgrounding. The iOS client registers the existing ImageIO and AVFoundation decoder before scanning.
+On desktop and Android, the import button beside the lens accepts multiple files. Android copies selected documents without altering the originals. Choose Folder on Android to add pictures and videos directly inside a directory. Subfolders are skipped. The next folder selection starts at the last authorized location. On desktop, dropping local files into the grid uses the same importer. Search → Open folder opens the managed library directory. A successful import in the Library switches to Newest and reloads the grid. A confirmation shows the saved name or the number of files added. Refusals include the reason.
+Hold a native Library tile or click with Ctrl, Command or Shift to select it. Tap to toggle more files, select all loaded files or leave selection with Cancel, Escape or Back.
+
+Selected tiles share a gold border and each shows a check mark. When the actions no longer fit, open the three-dot menu. Escape or Back closes the menu first and keeps the selection. The selection bar adds or removes space-separated tags and offers Give a star when stars are enabled. Add and Remove become available after entering a tag. Cancel or close the dialog to keep the selection. Tag suggestions in the editor leave the Library search unchanged. Scroll the list or use the arrow keys to reach more tags. Escape hides the list and Down brings it back. A confirmation shows how many files changed. If any failed, the first error appears for ten seconds. Retry failed repeats the action on failed files only.
+
+The native Library shows the item count, order chip and floating search and import buttons. The X inside the search field clears the text and keeps the other filters. On wide screens the menu stays on the left. On narrower screens the panel icon opens a drawer that shifts and dims the gallery. Tap outside, use the close button or press Escape to return. Expanding to desktop width resets the drawer. Explore opens from the menu or from a Library tag. Back returns to the previous view. Search by tag, toggle unread posts and scroll for more results. Use the search panel to select sites, change the order to Hot, Score or New, step between Score periods and subscribe to the full search. Open a post to zoom, browse adjacent posts, inspect tags and metadata or copy the source link. Remote videos download to private temporary storage before playback. Use the heart or Enter on an open post to add or remove a favorite on the site. Adding saves its managed copy locally. Upvote on favorite in explore follows the saved setting. On sites that support voting, open More to vote up or down. Tap the active vote again to remove it. Share opens the Android share sheet or copies the post link on desktop. Open a pool by name, follow or unfollow it, and browse pages in the site’s reading order. Close a page to return to the pool. Read the uploader’s description and open related posts. Previous and Next continue from the original search position. Retry a missing FurAffinity original or a failed description separately. Tap a tag to copy it, subscribe, change the blacklist or add it to the current Explore search. Use Show more to expand long tag lists. Read comments below the tags, tap a spoiler to reveal it, or use Show more and Show less on long threads. If a site fails to respond, use Retry. On desktop, drag the scrollbar to move through a long post. Use the heart and vote controls directly on post thumbnails. Open Subscriptions to browse saved results from followed searches, artists and pools. The label on a thumbnail shows why it was included. Filter by site or show only unread posts. When new posts arrive, choose Show new posts to return to the top.
+
+Double-tap a picture to enter fullscreen. In Settings → Extra, choose whether another double tap zooms in or leaves fullscreen. Double-tapping a zoomed picture resets its size first.
+
+In Settings → Extra, set Cache size to 1, 3, 5 or 10 GB, or choose Unlimited. A smaller limit frees space when you release the slider. It affects cached site data and leaves Library originals intact. Turn on Debug info to see how much space the cache uses.
+
+In Settings → Extra, choose a video skip interval of 5, 10, 15 or 30 seconds. Double-tap the left or right third of a video to move backward or forward.
+
+Tap the empty search field in Explore to see recent searches. Choose one to run the whole query again. With a keyboard, use Down to open the list, the arrow keys to select a search and Enter to run it.
+
+In Settings → Subscriptions, add a search or artist, filter by name and site, open a saved search in Explore, or open a followed pool. Choose Show as text to edit searches one per line. Removing an entry offers Undo.
+
+In Settings → Blacklist, type a tag or paste several separated by spaces, commas or line breaks. Choose where to hide matching posts independently in Explore, Subscriptions and Library. Use the pencil to remove a tag and Undo to put it back.
+
+History lists opened Library files alongside Explore posts you opened or scrolled past, newest first. Filter by site, tags or reading period. Long press to select visits, then confirm Remove from History to clear those visits while keeping Library files. Turn off History in Settings to stop recording on this device. Confirming deletes saved visits, including on devices that receive the deletion through sync. Cancelling leaves the visits and setting unchanged.
+
+The tag menu subscribes to an artist or saves a tag search. The person icon marks active subscriptions. On a still image, undo a star within five seconds or a deletion within eight seconds. Changing images commits the pending star. A pending deletion hides all copies with the same hash from navigation and selection.
+
+Settings in the native client offers automatic columns or a cap of 2 to 12, Library stars and Trash. Turning off Trash makes future deletions permanent. It leaves files already in Trash alone.
+
+In the native preview, open Settings → Accounts or choose Connect an account in Explore. Add a suggested site or type another site's address. Choose an engine when detection does not recognize it. Open an account to see its access status, enter or clear its credentials, run an access check or change whether it appears in Explore. Delete site shows how many posts are affected and lets you keep local downloads when any are linked only to the site. Sync favorites checks enabled accounts with saved credentials. It keeps downloads missing from the latest list. Cancel sync keeps files already imported. Accounts shows progress, the last totals and errors by site. Show more expands lists longer than six errors. Under Options, Automatic sync checks for new favorites every 15 minutes while the app runs and checks the full list shortly after launch and daily. Delete locally also unfavorites remotely asks the site to remove the favorite before deleting the file. If the site refuses, the file stays in the library. Choose Re-fetch tags and confirm Start to check posts whose tag categories are incomplete. The site page shows how many posts were checked, updated or failed. Stop keeps completed updates and lets the current request finish. Browser sign-in is unavailable in the native preview.
+
+In the native Library, Delete asks for confirmation and explains whether deletion is permanent and how it affects identical copies and synced favorites. The count covers selected files. Deleting a file also affects identical copies outside the selection. Cancel the confirmation to keep the selection. Enter confirms deletion. Open Settings → Trash to see thumbnails and remaining days. Select a row and choose Restore, or confirm Empty trash to remove all entries permanently.
+
+On a narrow touchscreen swipe right across the Library to open the menu
+and left to close it. Drag up from the lens to open filters and down to
+dismiss them. A short, slow drag returns to the starting position. Android
+Back hides the keyboard before closing the panel.
+
+In the native Library, use Tab or Shift+Tab to move between controls and
+files. Enter or Space activates the focused control or opens the focused file.
+Escape closes the menu or search panel and returns keyboard focus to the
+menu button or lens. When tag suggestions are visible, Escape dismisses them
+first. On touchscreens tap the search field to bring up the keyboard.
+
+When both media types are off, Show photos and videos restores both without
+changing tags, download filters or order. When a search has no matches,
+Clear filters removes restrictions and keeps the selected order. A loading
+indicator and a library read error have separate states. The empty native
+desktop library offers Add files. Connecting an account is still pending.
+
+The lens and filter chips open a bottom sheet on narrow screens and a floating panel on desktop. Each distinct search term, including its operator, gets a chip. Select its × to remove it. The lens counts removable chips. Clear all appears beside the chips when two or more can be removed. Reset all clears the search and restores both media types and newest-first ordering. The native search controls suggest tags from the Library, filter photos, videos and downloaded files, and remember the selected order locally. The viewer hides them until the user returns to the Library.
+
 | Area | Frontend route and code | Backend routes | Acceptance check |
 | --- | --- | --- | --- |
 | Contextual setup | `frontend/src/features/shell/SetupTip.tsx`, Library, Explore and the sidebar | Local preferences and existing settings reads | [Setup hints](styles.md#setup-hints) offer actions when their prerequisites are available. |

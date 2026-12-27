@@ -21,9 +21,14 @@ use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
+mod native;
 mod reading;
 mod saved;
 mod syncing;
+pub use native::{
+    explore_subscriptions, explore_subscriptions_new, explore_subscriptions_progress,
+    ExploreSubscriptionsPage, ExploreSubscriptionsProgress, ExploreSubscriptionsQuery,
+};
 pub(crate) use reading::*;
 use {saved::*, syncing::*};
 
@@ -106,7 +111,10 @@ pub(crate) async fn sync(db: &Database, t: &Transport, background: bool) {
             match subs::sync_artists(db, t, &sites).await {
                 Ok(errors) => {
                     for error in errors {
-                        eprintln!("[developer] FurAffinity watchlist sync failed: {error}");
+                        eprintln!(
+                            "[developer] FurAffinity watchlist sync failed for {}: {}",
+                            error.site_name, error.error
+                        );
                     }
                 }
                 Err(e) => eprintln!("[developer] FurAffinity watchlist sync failed: {e}"),
@@ -240,7 +248,7 @@ fn sync_schedule() -> tokio::time::Interval {
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     interval
 }
-pub(crate) async fn watch(db: Database) {
+pub async fn watch(db: Database) {
     let mut interval = sync_schedule();
     loop {
         interval.tick().await;

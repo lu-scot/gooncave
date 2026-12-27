@@ -18,7 +18,11 @@ pub(crate) mod access;
 mod handlers;
 mod site_keys;
 mod validation;
-use handlers::*;
+pub use handlers::{
+    account_create, account_detect, account_removal, account_remove, account_test, account_update,
+    AccountDetection, AccountRemoval, AccountWrite,
+};
+use handlers::{create, detect, removal, remove, sign_in, test, update};
 pub(crate) use {site_keys::*, validation::*};
 
 pub(crate) const ENGINES: &[&str] = &[
@@ -163,13 +167,16 @@ pub(crate) fn routes() -> Router<Database> {
         .route("/booru-sites/{id}/sign-in", post(sign_in))
         .merge(crate::site_tags::routes())
 }
-async fn list(State(db): State<Database>) -> Result<Json<Value>> {
-    let mut found = sites(&db).await?;
-    access::known(&db, &mut found).await?;
-    Ok(Json(
-        json!({"sites":found.into_iter().map(|s|s.public).collect::<Vec<_>>()}),
-    ))
+pub async fn account_sites(db: &Database) -> Result<Vec<Value>> {
+    let mut found = sites(db).await?;
+    access::known(db, &mut found).await?;
+    Ok(found.into_iter().map(|s| s.public).collect())
 }
+
+async fn list(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(json!({"sites":account_sites(&db).await?})))
+}
+
 fn presets() -> Value {
     json!([
      {"key":"E621","name":"e621","engine":"e621","baseUrl":"https://e621.net"},
@@ -189,15 +196,17 @@ fn presets() -> Value {
 fn capabilities(engine: &str) -> Value {
     json!({"favorites":crate::booru_favorites::supported(engine),"tags":true,"sourceMatch":true,"search":true,"vote":crate::booru_votes::supported(engine)})
 }
-async fn catalog() -> Json<Value> {
-    Json(
-        json!({"engines":ENGINES.iter().map(|e|json!({"type":e,"credentialSchema":schema(e),
+pub fn account_catalog() -> Value {
+    json!({"engines":ENGINES.iter().map(|e|json!({"type":e,"credentialSchema":schema(e),
  "defaultCapabilities":capabilities(e),
  "supportedExploreSorts":if matches!(*e,"furaffinity"|"shimmie"){vec!["new"]}else{vec!["new","hot","popular"]},
  "supportsExploreTagSearch":*e!="furaffinity","supportsSessionCookie":matches!(*e,"gelbooru"|"furaffinity"),
  "supportsRelations":matches!(*e,"e621"|"danbooru"|"gelbooru"|"moebooru"|"sankaku"),"supportsPools":matches!(*e,"e621"|"danbooru")
- })).collect::<Vec<_>>(),"presets":presets()}),
-    )
+ })).collect::<Vec<_>>(),"presets":presets()})
+}
+
+async fn catalog() -> Json<Value> {
+    Json(account_catalog())
 }
 #[cfg(test)]
 mod tests;

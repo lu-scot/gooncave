@@ -1,8 +1,14 @@
 [workspace]
-members = ["core", "desktop/shell", "ios/src-tauri"]
+members = ["core", "desktop/shell", "native", "ios/src-tauri"]
 default-members = ["core"]
 resolver = "2"
 
 # Database tests spend most of their time inside SQLite, which is C code built unoptimized by default.
 [profile.dev.package.libsqlite3-sys]
 opt-level = 3
+
+# Makepad links libstd dynamically for the default debug profile.
+# Its Android shared library only supports 4 KiB pages.
+[profile.mobile]
+inherits = "dev"
+debug = 0

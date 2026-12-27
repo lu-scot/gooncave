@@ -86,7 +86,7 @@ fn matching(terms: &[String]) -> (String, Vec<Value>) {
         terms.iter().chain(terms).cloned().map(Value::from).collect())
 }
 
-pub(crate) fn filter(connection: &Connection, input: &str) -> Result<Filter> {
+pub(crate) fn filter(connection: &Connection, input: &str, blocked: &[String]) -> Result<Filter> {
     if input.len() > 16 * 1024 {
         return Err(Error::Invalid(
             "The tag search is too long. Use fewer terms.".into(),
@@ -123,8 +123,13 @@ pub(crate) fn filter(connection: &Connection, input: &str) -> Result<Filter> {
         filter.joins.push_str(&format!(" JOIN (SELECT DISTINCT ft.file_id FROM file_tags ft WHERE {sql}) tag_{i} ON tag_{i}.file_id=f.id"));
         filter.join_values.extend(values);
     }
-    for term in query.none {
-        let (sql, values) = matching(&[term]);
+    if !blocked.is_empty() {
+        for tag in blocked {
+            query.none.push(tags::canonical(connection, tag)?);
+        }
+    }
+    if !query.none.is_empty() {
+        let (sql, values) = matching(&query.none);
         filter.conditions.push(format!(
             "NOT EXISTS (SELECT 1 FROM file_tags ft WHERE ft.file_id=f.id AND {sql})"
         ));

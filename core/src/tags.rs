@@ -20,7 +20,7 @@ use std::{
     },
 };
 
-pub(crate) fn normalize(value: &str) -> String {
+pub fn normalize(value: &str) -> String {
     value
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -146,14 +146,21 @@ pub(crate) fn view(connection: &Connection, id: &str) -> Result<Value> {
     Ok(json!({"tags":tags,"implied":implied,"favoriteSources":sources,"favoriteSourceLinks":links}))
 }
 
-async fn read(State(db): State<Database>, Path(id): Path<String>) -> Result<Response> {
+pub async fn file_tags(db: &Database, id: String) -> Result<Option<Value>> {
     db.call(move |c| {
         if !file_exists(c, &id)? {
-            return Ok(not_found("File"));
+            return Ok(None);
         }
-        Ok(Json(view(c, &id)?).into_response())
+        view(c, &id).map(Some)
     })
     .await
+}
+
+async fn read(State(db): State<Database>, Path(id): Path<String>) -> Result<Response> {
+    Ok(match file_tags(&db, id).await? {
+        Some(data) => Json(data).into_response(),
+        None => not_found("File"),
+    })
 }
 
 async fn clear(State(db): State<Database>, Path(id): Path<String>) -> Result<Response> {
@@ -180,43 +187,51 @@ async fn manual(
     payload: Payload,
 ) -> Result<Response> {
     let body = body(payload)?;
-    let raw = body
-        .get("tag")
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty() && t.len() <= 1024)
-        .ok_or_else(|| Error::Invalid("Enter a tag of 1 through 1024 characters.".into()))?;
+    let raw = body.get("tag").and_then(Value::as_str).unwrap_or_default();
+    let category = match body.get("category") {
+        None => "general",
+        Some(v) => v
+            .as_str()
+            .ok_or_else(|| Error::Invalid("Choose a tag category.".into()))?,
+    };
+    if add_manual_tag(&db, id, raw, category).await? {
+        Ok(Json(json!({"status":"ok"})).into_response())
+    } else {
+        Ok(not_found("File"))
+    }
+}
+
+pub const MANUAL_CATEGORIES: &[&str] = &[
+    "general",
+    "artist",
+    "character",
+    "copyright",
+    "species",
+    "meta",
+    "lore",
+    "invalid",
+];
+
+pub async fn add_manual_tag(db: &Database, id: String, raw: &str, category: &str) -> Result<bool> {
+    if raw.is_empty() || raw.len() > 1024 {
+        return Err(Error::Invalid(
+            "Enter a tag of 1 through 1024 characters.".into(),
+        ));
+    }
     let tag = normalize(raw);
     if tag.is_empty() {
         return Err(Error::Invalid(
             "The tag contains no letters or numbers. Enter a tag name.".into(),
         ));
     }
-    let category = match body.get("category") {
-        None => "general".to_owned(),
-        Some(v) => v
-            .as_str()
-            .ok_or_else(|| Error::Invalid("Choose a tag category.".into()))?
-            .trim()
-            .to_ascii_lowercase(),
-    };
-    if ![
-        "general",
-        "artist",
-        "character",
-        "copyright",
-        "species",
-        "meta",
-        "lore",
-        "invalid",
-    ]
-    .contains(&category.as_str())
-    {
+    let category = category.trim().to_ascii_lowercase();
+    if !MANUAL_CATEGORIES.contains(&category.as_str()) {
         return Err(Error::Invalid(
             "Choose one of the available tag categories.".into(),
         ));
     }
     db.call(move |c| {
-        if !file_exists(c,&id)? {return Ok(not_found("File"));}
+        if !file_exists(c,&id)? {return Ok(false);}
         let tx = c.transaction()?;
         let canonical = canonical(&tx,&tag)?;
         tx.execute(&format!("INSERT INTO file_tags (file_id,tag,canonical_tag,category,source,created_at,updated_at)
@@ -225,7 +240,7 @@ async fn manual(
         // A deliberate re-add must become visible even if the same provider spelling was removed.
         tx.execute("DELETE FROM file_tag_suppressions WHERE file_id=?1 AND tag=?2",params![id,tag])?;
         tx.commit()?;
-        Ok(Json(json!({"status":"ok"})).into_response())
+        Ok(true)
     }).await
 }
 
@@ -235,23 +250,36 @@ async fn suppress(
     payload: Payload,
 ) -> Result<Response> {
     let body = body(payload)?;
-    let wanted = body
+    let names = body
         .get("tags")
         .and_then(Value::as_array)
-        .filter(|t| (1..=64).contains(&t.len()))
-        .and_then(|tags| {
-            tags.iter()
-                .map(|t| {
-                    t.as_str()
-                        .filter(|s| !s.is_empty() && s.len() <= 1024)
-                        .map(normalize)
-                })
-                .collect::<Option<Vec<_>>>()
-        })
-        .filter(|tags| tags.iter().all(|t| !t.is_empty()))
-        .ok_or_else(|| Error::Invalid("Send 1 through 64 tag names to remove.".into()))?;
+        .filter(|tags| (1..=64).contains(&tags.len()))
+        .and_then(|tags| tags.iter().map(Value::as_str).collect::<Option<Vec<_>>>())
+        .ok_or_else(invalid_removal)?;
+    match suppress_file_tags(&db, id, &names).await? {
+        Some(view) => Ok(Json(view).into_response()),
+        None => Ok(not_found("File")),
+    }
+}
+
+fn invalid_removal() -> Error {
+    Error::Invalid("Send 1 through 64 tag names to remove.".into())
+}
+
+pub async fn suppress_file_tags(
+    db: &Database,
+    id: String,
+    names: &[&str],
+) -> Result<Option<Value>> {
+    if !(1..=64).contains(&names.len()) || names.iter().any(|name| name.len() > 1024) {
+        return Err(invalid_removal());
+    }
+    let wanted: Vec<_> = names.iter().map(|name| normalize(name)).collect();
+    if wanted.iter().any(String::is_empty) {
+        return Err(invalid_removal());
+    }
     db.call(move |c| {
-        if !file_exists(c,&id)? {return Ok(not_found("File"));}
+        if !file_exists(c,&id)? {return Ok(None);}
         let tx = c.transaction()?;
         for tag in wanted {
             let canonical = canonical(&tx,&tag)?;
@@ -261,7 +289,7 @@ async fn suppress(
             tx.execute("DELETE FROM file_tags WHERE file_id=?1 AND canonical_tag=?2 AND source='MANUAL'",params![id,canonical])?;
         }
         tx.commit()?;
-        Ok(Json(view(c,&id)?).into_response())
+        Ok(Some(view(c,&id)?))
     }).await
 }
 
@@ -299,6 +327,10 @@ async fn suggest(
     State(db): State<Database>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
+    suggest_tags(&db, query).await.map(Json)
+}
+
+pub async fn suggest_tags(db: &Database, query: HashMap<String, String>) -> Result<Value> {
     let limit: i64 = query
         .get("limit")
         .map(|v| v.parse())
@@ -325,7 +357,7 @@ async fn suggest(
     }
     let prefix = normalize(raw);
     if prefix.is_empty() {
-        return Ok(Json(json!({"suggestions":[]})));
+        return Ok(json!({"suggestions":[]}));
     }
     let escaped = prefix
         .replace('\\', "\\\\")
@@ -336,7 +368,7 @@ async fn suggest(
     let version = db.library_version.load(Ordering::Relaxed);
     db.read(move |c| {
         if LATEST_SUGGESTION.load(Ordering::SeqCst) != request {
-            return Ok(Json(json!({"suggestions":[]})));
+            return Ok(json!({"suggestions":[]}));
         }
         // Ranks matching tags by their rows alone first, from a list read once per library
         // version: scanning every row for each keystroke took 0.3 to 2 seconds on a phone.
@@ -384,7 +416,7 @@ async fn suggest(
             for tag in rows {if suggestions.len()>=limit as usize {break;}
                 if !suggestions.iter().any(|s| s["tag"]==tag) {suggestions.push(json!({"tag":tag,"files":0}));}}
         }
-        Ok(Json(json!({"suggestions":suggestions})))
+        Ok(json!({"suggestions":suggestions}))
     }).await
 }
 

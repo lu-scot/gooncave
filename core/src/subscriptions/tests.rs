@@ -465,8 +465,8 @@ async fn an_artist_furaffinity_does_not_know_is_reported_and_does_not_stop_the_o
     save_local(&db, &["ghost", "real"]).await;
     let errors = sync_artists(&db, &t, &[site]).await.unwrap();
     assert_eq!(errors.len(), 1);
-    assert_eq!(errors[0]["siteId"], "fixture");
-    assert!(errors[0]["error"].as_str().unwrap().starts_with("ghost: "));
+    assert_eq!(errors[0].site_id, "fixture");
+    assert!(errors[0].error.starts_with("ghost: "));
     assert_eq!(watching(&fa), ["existing", "real"]);
     let (local, seen) = local_and_seen(&db).await;
     assert_eq!(local, ["ghost", "real", "existing"]);
@@ -634,4 +634,166 @@ async fn a_list_replaced_during_the_sync_is_kept_and_the_next_sync_follows_it() 
     assert_eq!(watching(&fa), ["replaced"]);
     assert_eq!(local_and_seen(&db).await.0, ["replaced"]);
     task.abort();
+}
+
+#[tokio::test]
+async fn pill_subscriptions_keep_searches_and_artists_separate_across_reopens() {
+    let root = tempfile::tempdir().unwrap();
+    let open = || Database::open(&root.path().join("data"), &root.path().join("library")).unwrap();
+    let db = open();
+    set_tag_subscription(&db, "blue sky", false, true)
+        .await
+        .unwrap();
+    set_tag_subscription(&db, "test_artist", true, true)
+        .await
+        .unwrap();
+    db.call(|c| {
+        assert_eq!(store::artists(c)?, ["test_artist"]);
+        assert_eq!(store::searches(c)?, ["blue_sky"]);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    drop(db);
+    let db = open();
+    assert_eq!(subscription_tags(&db).await.unwrap().len(), 2);
+    assert_eq!(
+        set_tag_subscription(&db, "BLUE SKY", false, false)
+            .await
+            .unwrap(),
+        HashSet::from(["test_artist".into()])
+    );
+    assert!(set_tag_subscription(&db, "test_artist", false, false)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(set_tag_subscription(&db, "", false, true).await.is_err());
+}
+
+#[tokio::test]
+async fn subscribing_to_a_search_preserves_its_terms_and_does_not_subscribe_to_a_pill() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(&root.path().join("data"), &root.path().join("library")).unwrap();
+
+    for search in [" Blue    Sky ", "~Blue_Sky", "sky -cloud  score:>5"] {
+        assert!(subscribe_search(&db, search).await.unwrap().is_empty());
+    }
+    assert!(subscription_tags(&db).await.unwrap().is_empty());
+    assert_eq!(
+        set_tag_subscription(&db, "blue_sky", false, true)
+            .await
+            .unwrap(),
+        HashSet::from(["blue_sky".into()]),
+    );
+    assert!(set_tag_subscription(&db, "blue_sky", false, false)
+        .await
+        .unwrap()
+        .is_empty());
+
+    assert_eq!(
+        subscription_searches(&db).await.unwrap(),
+        HashSet::from([
+            "blue sky".into(),
+            "~blue_sky".into(),
+            "sky -cloud score:>5".into()
+        ])
+    );
+    assert!(subscribe_search(&db, " ").await.is_err());
+}
+
+#[tokio::test]
+async fn native_settings_lists_search_matches_artists_and_signed_pool_covers() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(dir.path(), &dir.path().join("library")).unwrap();
+    let raw_cover = "https://fixture.invalid/cover.png";
+    db.call(move |c| {
+        c.execute(
+            "INSERT INTO user_booru_sites(id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
+             VALUES ('fixture',?1,'Test Site','e621','https://fixture.invalid',0,1,0,'now','now'),
+                    ('off',?1,'Off Site','e621','https://off.invalid',0,0,1,'now','now')",
+            [crate::db::OWNER_ID],
+        )?;
+        c.execute("INSERT INTO tag_categories(tag,category) VALUES ('fox','species')", [])?;
+        store::save_site_hits(
+            c,
+            &HashMap::from([("fox".into(), vec!["fixture".into(), "off".into()])]),
+        )?;
+        let pool = store::PoolSubscription {
+            site_id: "fixture".into(),
+            site_name: "Test Site".into(),
+            pool_id: "7".into(),
+            name: "Test Pool".into(),
+            post_count: 2,
+            cover_url: Some(raw_cover.into()),
+        };
+        let removed_site = store::PoolSubscription {
+            site_id: "removed".into(),
+            ..pool.clone()
+        };
+        store::save_pools(c, &[pool, removed_site])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    save_subscription_searches(&db, &["FOX", "  fox  ", "An_Artist"].map(String::from))
+        .await
+        .unwrap();
+    set_subscription_artist(&db, "FollowedArtist", true)
+        .await
+        .unwrap();
+    let settings = subscription_settings(&db, false).await.unwrap();
+    assert_eq!(settings.tags, ["fox", "an_artist"]);
+    assert_eq!(settings.artists, ["followedartist"]);
+    assert_eq!(settings.artist_searches, ["an_artist"]);
+    assert_eq!(settings.site_hits["fox"], ["fixture"]);
+    assert!(settings.artist_errors.is_empty());
+    let [pool] = settings.pools.as_slice() else {
+        panic!("one pool from an existing site should be displayed");
+    };
+    assert_eq!((pool.name.as_str(), pool.post_count), ("Test Pool", 2));
+    let key = explore::media_key(&db).await.unwrap();
+    assert_eq!(
+        explore::verified_media(&key, pool.cover_url.as_deref().unwrap()),
+        Some(("fixture".into(), raw_cover.into()))
+    );
+    let saved = db.call(|c| store::pools(c)).await.unwrap();
+    assert_eq!(saved[0].cover_url.as_deref(), Some(raw_cover));
+    set_subscription_artist(&db, "FollowedArtist", false)
+        .await
+        .unwrap();
+    assert!(subscription_settings(&db, false)
+        .await
+        .unwrap()
+        .artists
+        .is_empty());
+}
+
+#[tokio::test]
+async fn native_search_undo_uses_the_first_surviving_successor_and_keeps_edits() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(dir.path(), &dir.path().join("library")).unwrap();
+    save_subscription_searches(
+        &db,
+        &["first", "fox score:>5", "fox", "survives"].map(String::from),
+    )
+    .await
+    .unwrap();
+    let following = remove_subscription_search(&db, " FOX  score:>5 ")
+        .await
+        .unwrap();
+    assert_eq!(following, ["fox", "survives"]);
+    assert!(remove_subscription_search(&db, "fox score:>5")
+        .await
+        .is_err());
+    remove_subscription_search(&db, "fox").await.unwrap();
+    subscribe_search(&db, "-other score:>0").await.unwrap();
+    for _ in 0..2 {
+        restore_subscription_search(&db, "fox score:>5", &following)
+            .await
+            .unwrap();
+    }
+    assert_eq!(
+        subscription_settings(&db, false).await.unwrap().tags,
+        ["first", "fox score:>5", "survives", "-other score:>0"]
+    );
 }

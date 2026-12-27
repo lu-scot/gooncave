@@ -40,6 +40,7 @@ jobs:
     # Consumers skip only on an explicit 'false', so a failed or skipped
     # detection runs every check instead of passing them unseen.
     outputs:
+      native: ${{ steps.filter.outputs.native }}
       relevant: ${{ steps.filter.outputs.relevant }}
       website: ${{ steps.filter.outputs.website }}
       flatpak: ${{ steps.filter.outputs.flatpak }}
@@ -55,6 +56,14 @@ jobs:
           filters: |
             website:
               - website/**
+            native:
+              - .github/workflows/ci.yml
+              - native/**
+              - frontend/public/site-logos/**
+              - core/**
+              - Cargo.toml
+              - Cargo.lock
+              - rust-toolchain.toml
             relevant:
               - activity/**
               - .github/workflows/ci.yml
@@ -131,6 +140,35 @@ jobs:
               - Cargo.toml
               - Cargo.lock
               - rust-toolchain.toml
+
+  native:
+    name: Native client tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native != 'false' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install native linker dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libasound2-dev libpulse-dev libdrm-dev libx11-dev libxcursor-dev libxkbcommon-dev libwayland-dev libssl-dev
+
+      - name: Install Rust toolchain
+        run: rustup show
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: native
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check native formatting and tests
+        run: |
+          cargo fmt -p gooncave-native --check
+          cargo test --locked -p gooncave-native
 
   core:
     name: Rust core tests and desktop build

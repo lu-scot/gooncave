@@ -384,33 +384,56 @@ pub(super) async fn release_opened(
 }
 
 pub(super) async fn trash(State(db): State<Database>) -> Result<Json<Value>> {
-    db.call(|c| {
+    Ok(Json(trash_page(&db, None, 0).await?))
+}
+
+pub async fn trash_page(db: &Database, limit: Option<u32>, offset: usize) -> Result<Value> {
+    let offset =
+        i64::try_from(offset).map_err(|_| Error::Invalid("Invalid trash offset.".into()))?;
+    db.call(move |c| {
         let mut s = c.prepare(&format!(
             "SELECT f.*, NULL AS vote_score, NULL AS next_vote_at, '[]' AS favorite_providers, 0 AS has_relations, 0 AS provider_gif,
+               COUNT(*) OVER () AS total,
+               julianday(t.trashed_at, '+{TRASH_DAYS} days') - julianday('now') AS days_left,
                t.trashed_at, strftime('%Y-%m-%dT%H:%M:%fZ', t.trashed_at, '+{TRASH_DAYS} days') AS purge_at
              FROM trash t JOIN files f ON f.id = (SELECT id FROM files WHERE sha256 = t.sha256 ORDER BY location_type, created_at LIMIT 1)
-             ORDER BY t.trashed_at DESC"
+             ORDER BY t.trashed_at DESC, t.sha256 LIMIT ?1 OFFSET ?2"
         ))?;
+        let mut total = 0_i64;
         let files = s
-            .query_map([], |r| {
+            .query_map(params![limit.map(i64::from).unwrap_or(-1), offset], |r| {
+                total = r.get("total")?;
                 let mut file = crate::files::file_json(r)?;
+                if limit.is_some() {
+                    file["daysLeft"] = json!(r.get::<_, f64>("days_left")?.ceil() as i64);
+                }
                 file["trashedAt"] = json!(r.get::<_, String>("trashed_at")?);
                 file["purgeAt"] = json!(r.get::<_, String>("purge_at")?);
                 Ok(file)
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(Json(json!({"files": files, "days": TRASH_DAYS})))
+        Ok(if limit.is_some(){
+            json!({"files":files,"total":total})
+        }else{
+            json!({"files":files,"days":TRASH_DAYS})
+        })
     })
     .await
 }
 
 pub(super) async fn get_trash(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(
+        json!({"enabled":trash_enabled(&db).await?,"days":TRASH_DAYS}),
+    ))
+}
+
+pub async fn trash_enabled(db: &Database) -> Result<bool> {
     let enabled = db
         .call(|c| read_setting(c, TRASH_KEY, &json!(true)))
         .await?
         .as_bool()
         != Some(false);
-    Ok(Json(json!({"enabled": enabled, "days": TRASH_DAYS})))
+    Ok(enabled)
 }
 
 pub(super) async fn put_trash(
@@ -422,15 +445,24 @@ pub(super) async fn put_trash(
     let enabled = body["enabled"]
         .as_bool()
         .ok_or_else(|| Error::Invalid("Send enabled as true or false.".into()))?;
-    db.call(move |c| write_setting(c, TRASH_KEY, &json!(enabled)))
-        .await?;
+    set_trash_enabled(&db, enabled).await?;
     get_trash(State(db)).await
+}
+
+pub async fn set_trash_enabled(db: &Database, enabled: bool) -> Result<()> {
+    db.call(move |c| write_setting(c, TRASH_KEY, &json!(enabled)))
+        .await
 }
 
 pub(super) async fn restore(
     State(db): State<Database>,
     UrlPath(sha): UrlPath<String>,
 ) -> Result<Json<Value>> {
+    restore_file(&db, sha).await?;
+    Ok(Json(json!({"status":"restored"})))
+}
+
+pub async fn restore_file(db: &Database, sha: String) -> Result<()> {
     let restored = db
         .call(move |c| {
             Ok(c.execute(
@@ -447,10 +479,15 @@ pub(super) async fn restore(
             "This file is no longer in the trash: it was deleted for good.".into(),
         ));
     }
-    Ok(Json(json!({"status": "restored"})))
+    Ok(())
 }
 
 pub(super) async fn empty(State(db): State<Database>) -> Result<Json<Value>> {
+    empty_trash(&db).await?;
+    Ok(Json(json!({"status":"emptied"})))
+}
+
+pub async fn empty_trash(db: &Database) -> Result<()> {
     let at = purge_before();
     db.call(move |c| {
         c.execute(
@@ -460,7 +497,13 @@ pub(super) async fn empty(State(db): State<Database>) -> Result<Json<Value>> {
         Ok(())
     })
     .await?;
-    let folder = sync::connected_folder(&db).await?;
-    purge(&db, folder.as_ref()).await?;
-    Ok(Json(json!({"status": "emptied"})))
+    let folder = sync::connected_folder(db).await?;
+    purge(db, folder.as_ref()).await?;
+    db.call(|c|{
+        let pending:bool=c.query_row(&format!("SELECT EXISTS(SELECT 1 FROM trash t JOIN files f ON f.sha256=t.sha256 WHERE t.trashed_at <= {})",purge_before()),[],|row|row.get(0))?;
+        if pending {
+            return Err(Error::Storage("Some files could not be deleted. Scan the Library and try again.".into()));
+        }
+        Ok(())
+    }).await
 }

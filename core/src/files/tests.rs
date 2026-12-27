@@ -48,6 +48,40 @@ fn seed_weights_are_stable() {
 }
 
 #[tokio::test]
+async fn library_blacklist_can_exclude_more_tags_than_a_single_search_accepts() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    database.call(|c| {
+        c.execute_batch(&format!(
+            "INSERT INTO folders (id, user_id, path, type, status, created_at, updated_at)
+             VALUES ('d', '{OWNER_ID}', '/library', 'LOCAL', 'ACTIVE', {NOW}, {NOW});
+             INSERT INTO active_library_folders (id) VALUES ('d');
+             INSERT INTO files (id, folder_id, path, size_bytes, mtime, sha256, media_type, location_type, created_at, updated_at)
+             VALUES ('visible', 'd', '/library/v.png', 1, {NOW}, 'a', 'IMAGE', 'LOCAL', {NOW}, {NOW}),
+                    ('hidden', 'd', '/library/h.png', 1, {NOW}, 'b', 'IMAGE', 'LOCAL', {NOW}, {NOW});
+             INSERT INTO file_tags (file_id, tag, canonical_tag, source, category, created_at, updated_at)
+             VALUES ('hidden', 'blocked_499', 'blocked_499', 'MANUAL', 'general', {NOW}, {NOW});"
+        ))?;
+        Ok(())
+    }).await.unwrap();
+    let blocked = (0..500).map(|i| format!("blocked_{i}")).collect();
+    let listed = list_files_with_blacklist(&database, HashMap::new(), blocked)
+        .await
+        .unwrap();
+    assert_eq!(listed["total"], 1);
+    assert_eq!(listed["files"][0]["id"], "visible");
+    let terms = (0..61)
+        .map(|i| format!("tag_{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    assert!(
+        list_files(&database, HashMap::from([("tags".into(), terms)]))
+            .await
+            .is_err()
+    );
+}
+
+#[tokio::test]
 async fn the_list_says_which_files_have_relatives_and_a_silent_page_changes_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let database = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();

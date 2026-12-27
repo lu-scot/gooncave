@@ -111,6 +111,23 @@ describe('TrashSettings', () => {
     await act(async () => vi.waitFor(() => expect(api.emptyTrash).toHaveBeenCalledOnce()));
   });
 
+  it('refreshes both lists and reports files that could not be purged', async () => {
+    const kept = file('kept', 0);
+    api.getTrash
+      .mockResolvedValueOnce({ days: 14, files: [kept, file('removed', 0)] })
+      .mockResolvedValue({ days: 14, files: [kept] });
+    api.emptyTrash.mockRejectedValue(new Error('Some files could not be deleted.'));
+    confirm.mockResolvedValue(true);
+    const host = await render(<TrashSettings />);
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+
+    await act(async () => button(host, 'Empty trash').click());
+    await act(async () => vi.waitFor(() => expect(host.textContent).not.toContain('removed.png')));
+    expect(host.textContent).toContain('kept.png');
+    expect(invalidate).toHaveBeenCalledTimes(2);
+    expect(toastError).toHaveBeenCalledWith('Some files could not be deleted.', undefined);
+  });
+
   it('shows a failed restore as a toast', async () => {
     api.getTrash.mockResolvedValue({ days: 14, files: [file('cat', 3)] });
     api.restoreFile.mockRejectedValue(new Error('disk full'));

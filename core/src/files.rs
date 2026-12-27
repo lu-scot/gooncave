@@ -29,12 +29,13 @@ mod posts;
 mod reading;
 pub use imports::import_paths;
 use reading::*;
+pub use reading::{mark_explore_posts_read, mark_library_opened};
 pub(crate) use {imports::*, posts::*};
 
 const MAX_PAGE: i64 = 1000;
 const MAX_READ_KEYS: usize = 500;
 const MAX_READ_KEY_LENGTH: usize = 256;
-const MAX_UPLOAD_BYTES: usize = 500 * 1024 * 1024;
+pub const MAX_UPLOAD_BYTES: usize = 500 * 1024 * 1024;
 const MAX_NAME_TRIES: u32 = 1000;
 /// The longest file name, in bytes, on the file systems the library lives on (ext4, APFS).
 const MAX_NAME_BYTES: usize = 255;
@@ -188,6 +189,21 @@ fn narrow_files(
     Ok(())
 }
 
+const GALLERY_ORDER: &str = "imagesearch.gallerySort";
+
+pub fn gallery_order(connection: &rusqlite::Connection) -> Result<String> {
+    let saved = crate::db::read_setting(connection, GALLERY_ORDER, &json!("mtime_desc"))?;
+    saved
+        .as_str()
+        .map(str::to_owned)
+        .ok_or_else(|| Error::Storage("Invalid Library order".into()))
+}
+
+pub fn save_gallery_order(connection: &rusqlite::Connection, order: &str) -> Result<()> {
+    list_order(&HashMap::from([("sort".to_owned(), order.to_owned())]))?;
+    crate::db::write_setting(connection, GALLERY_ORDER, &json!(order))
+}
+
 /// The listing's ORDER BY and the values its placeholders take.
 fn list_order(
     query: &HashMap<String, String>,
@@ -223,6 +239,29 @@ async fn list(
     State(database): State<Database>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
+    list_files(&database, query).await.map(Json)
+}
+
+/// Resolves only files already on this device. Does not start a download.
+pub async fn local_path(database: &Database, id: String) -> Result<Option<PathBuf>> {
+    let owner = database.clone();
+    database
+        .read(move |connection| {
+            Ok(crate::http::local_file(&owner, connection, &id)?.map(|(path, _, _)| path))
+        })
+        .await
+}
+
+pub async fn list_files(database: &Database, query: HashMap<String, String>) -> Result<Value> {
+    list_files_with_blacklist(database, query, Vec::new()).await
+}
+
+/// A saved Library blacklist is independent of the number of terms in an explicit search.
+pub async fn list_files_with_blacklist(
+    database: &Database,
+    query: HashMap<String, String>,
+    blocked: Vec<String>,
+) -> Result<Value> {
     database.read(move |connection| {
     let (limit, offset) = page_window(&query)?;
     let mut conditions = vec![
@@ -231,7 +270,7 @@ async fn list(
     ];
     let mut values: Vec<rusqlite::types::Value> = vec![OWNER_ID.to_owned().into()];
     narrow_files(&query, &mut conditions, &mut values)?;
-    let tags = crate::search::filter(connection,query.get("tags").map(String::as_str).unwrap_or(""))?;
+    let tags = crate::search::filter(connection,query.get("tags").map(String::as_str).unwrap_or(""), &blocked)?;
     conditions.extend(tags.conditions);
     values.extend(tags.values);
     let mut all_values = tags.join_values;
@@ -268,7 +307,7 @@ async fn list(
                 .query_map(params_from_iter(page_values), file_json)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             crate::source_store::attach_runs(connection,&mut files)?;
-            Ok(Json(json!({"files": files, "total": total})))
+            Ok(json!({"files": files, "total": total}))
         })
         .await
 }
@@ -291,12 +330,26 @@ async fn star(
     let delta = payload
         .ok()
         .and_then(|Json(body)| body.get("value").and_then(Value::as_i64))
-        .filter(|value| *value == 1 || *value == -1)
-        .ok_or_else(|| Error::Invalid("Send {\"value\": 1} or {\"value\": -1}.".into()))?;
+        .unwrap_or_default();
+    match change_star(&database, id, delta).await? {
+        None => Ok(not_found("File")),
+        Some(body) if body.get("error").is_some() => {
+            Ok((StatusCode::CONFLICT, Json(body)).into_response())
+        }
+        Some(body) => Ok(Json(body).into_response()),
+    }
+}
+
+pub async fn change_star(database: &Database, id: String, delta: i64) -> Result<Option<Value>> {
+    if !matches!(delta, 1 | -1) {
+        return Err(Error::Invalid(
+            r#"Send {"value": 1} or {"value": -1}."#.into(),
+        ));
+    }
     database
         .call(move |connection| {
             if !file_exists(connection, &id)? {
-                return Ok(not_found("File"));
+                return Ok(None);
             }
             let transaction = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
             let current: Option<(i64, bool, String)> = transaction
@@ -318,11 +371,7 @@ async fn star(
                 None
             };
             if let Some(message) = refusal {
-                return Ok((
-                    StatusCode::CONFLICT,
-                    Json(json!({"error": message, "stars": score, "nextStarAt": next})),
-                )
-                    .into_response());
+                return Ok(Some(json!({"error":message,"stars":score,"nextStarAt":next})));
             }
             let next: String = transaction.query_row(
                 &format!(
@@ -334,7 +383,7 @@ async fn star(
                 |row| row.get(0),
             )?;
             transaction.commit()?;
-            Ok(Json(json!({"status": "ok", "stars": score + delta, "nextStarAt": next})).into_response())
+            Ok(Some(json!({"status": "ok", "stars": score + delta, "nextStarAt": next})))
         })
         .await
 }

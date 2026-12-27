@@ -241,12 +241,24 @@ pub(super) async fn pool_page(
     let Some(site) = require_site(&db, &q).await? else {
         return Ok(crate::files::not_found("Site"));
     };
-    if !matches!(site.engine.as_str(), "e621" | "danbooru") {
+    let Some(pool) = pool_page_data(&db, &site, &id, page).await? else {
         return Ok(crate::files::not_found("Pool"));
+    };
+    Ok(Json(pool).into_response())
+}
+
+pub(super) async fn pool_page_data(
+    db: &Database,
+    site: &Site,
+    id: &str,
+    page: usize,
+) -> Result<Option<Value>> {
+    if !matches!(site.engine.as_str(), "e621" | "danbooru") {
+        return Ok(None);
     }
-    let (t, held, held_id) = (Transport::default(), site.clone(), id.clone());
+    let (t, held, held_id) = (Transport::default(), site.clone(), id.to_owned());
     let answer = cache::remember(
-        &db,
+        db,
         &format!("pool:{}:{id}:{page}", site.id),
         Keep::Fallback,
         move || async move {
@@ -271,10 +283,12 @@ pub(super) async fn pool_page(
     };
     let posts: Vec<Value> =
         serde_json::from_value(answer["posts"].clone()).map_err(|_| damaged())?;
-    let key = media_key(&db).await?;
-    let mut posts = decorate(&db, &site, posts, &key).await?;
+    let key = media_key(db).await?;
+    let mut posts = decorate(db, site, posts, &key).await?;
     for p in &mut posts {
         p["position"] = json!(pool.ids.iter().position(|id| p["remoteId"] == *id).unwrap() + 1);
     }
-    Ok(Json(json!({"poolId":pool.id,"siteId":site.id,"siteName":site.name,"name":pool.name,"postCount":pool.ids.len(),"page":page,"pageSize":POOL_PAGE_SIZE,"posts":posts,"postIds":pool.ids})).into_response())
+    Ok(Some(
+        json!({"poolId":pool.id,"siteId":site.id,"siteName":site.name,"name":pool.name,"postCount":pool.ids.len(),"page":page,"pageSize":POOL_PAGE_SIZE,"posts":posts,"postIds":pool.ids}),
+    ))
 }

@@ -20,7 +20,7 @@ use crate::{
 
 mod indexing;
 mod scanning;
-pub use scanning::scan;
+pub use scanning::{scan, scan_with_progress};
 pub(crate) use {indexing::*, scanning::*};
 
 /// How often the library folder is checked for added, changed and removed files.

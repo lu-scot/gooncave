@@ -17,26 +17,49 @@ pub(crate) async fn route(
     State(db): State<Database>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
-    let site_id = body["siteId"]
-        .as_str()
-        .filter(|s| !s.is_empty() && s.len() <= 100)
-        .ok_or_else(|| Error::Invalid("Choose a site to vote on.".into()))?;
-    let id = engines::id(&body["remoteId"])
-        .map_err(|_| Error::Invalid("Choose a valid post to vote on.".into()))?;
-    let score = body["score"]
-        .as_i64()
-        .filter(|s| (-1..=1).contains(s))
-        .ok_or_else(|| Error::Invalid("Choose an up vote, down vote or remove vote.".into()))?;
-    let _guard = db.favorites.writes.lock().await;
-    let site = boorus::site(&db, site_id.into())
-        .await?
-        .ok_or_else(|| Error::Invalid("This site is no longer configured.".into()))?;
-    set(&Transport::default(), &site, &id, score).await?;
+    vote(
+        &db,
+        body["siteId"].as_str(),
+        &body["remoteId"],
+        body["score"].as_i64(),
+    )
+    .await?;
     Ok(Json(json!({"ok":true})))
 }
 
-pub(crate) async fn set(t: &Transport, site: &Site, id: &str, score: i64) -> Result<()> {
-    if !site.enabled || !supported(&site.engine) || !(-1..=1).contains(&score) {
+/// Sets the account's vote: -1 down, 0 remove, 1 up.
+pub async fn vote_explore_post(
+    db: &Database,
+    site_id: &str,
+    remote_id: &str,
+    score: i8,
+) -> Result<()> {
+    vote(db, Some(site_id), &json!(remote_id), Some(i64::from(score))).await
+}
+
+async fn vote(
+    db: &Database,
+    site_id: Option<&str>,
+    remote_id: &Value,
+    score: Option<i64>,
+) -> Result<()> {
+    let site_id = site_id
+        .filter(|s| !s.is_empty() && s.len() <= 100)
+        .ok_or_else(|| Error::Invalid("Choose a site to vote on.".into()))?;
+    let id = engines::id(remote_id)
+        .map_err(|_| Error::Invalid("Choose a valid post to vote on.".into()))?;
+    let score = score
+        .filter(|s| (-1..=1).contains(s))
+        .ok_or_else(|| Error::Invalid("Choose an up vote, down vote or remove vote.".into()))?;
+    let _guard = db.favorites.writes.lock().await;
+    let site = boorus::site(db, site_id.into())
+        .await?
+        .ok_or_else(|| Error::Invalid("This site is no longer configured.".into()))?;
+    set(&Transport::default(), &site, &id, score).await
+}
+
+pub(crate) fn vote_username(site: &Site) -> Result<&str> {
+    if !site.enabled || !supported(&site.engine) {
         return Err(Error::Invalid(
             "Enable a site that supports voting in Accounts.".into(),
         ));
@@ -53,6 +76,16 @@ pub(crate) async fn set(t: &Transport, site: &Site, id: &str, score: i64) -> Res
             "Save your username and API key in Accounts before voting.".into(),
         ));
     }
+    Ok(username)
+}
+
+pub(crate) async fn set(t: &Transport, site: &Site, id: &str, score: i64) -> Result<()> {
+    if !(-1..=1).contains(&score) {
+        return Err(Error::Invalid(
+            "Enable a site that supports voting in Accounts.".into(),
+        ));
+    }
+    let username = vote_username(site)?;
     let id = engines::id(&json!(id))?;
     let mut headers = engines::headers(site, false)?;
     let (target, method, body) = match site.engine.as_str() {

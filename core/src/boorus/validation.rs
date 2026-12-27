@@ -36,6 +36,9 @@ pub(super) fn text(v: &Value, name: &str, max: usize, required: bool) -> Result<
 /// Checks a site configuration the way the site form does: name, engine, address, credentials
 /// and switches.
 pub(crate) fn validate(v: &Value, creating: bool) -> Result<()> {
+    if !v.is_object() {
+        return Err(Error::Invalid("Send a site configuration object.".into()));
+    }
     text(v, "name", 100, creating)?;
     if creating || v.get("engine").is_some() {
         let e = text(v, "engine", 30, true)?.unwrap();

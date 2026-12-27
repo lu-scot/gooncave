@@ -6,8 +6,13 @@ pub(super) async fn search(
     State(db): State<Database>,
     Query(q): Query<QueryMap>,
 ) -> Result<Json<Value>> {
+    let (page, _) = search_page(&db, q).await?;
+    Ok(Json(page))
+}
+
+pub(super) async fn search_page(db: &Database, q: QueryMap) -> Result<(Value, Vec<String>)> {
     let s = options(&q)?;
-    let sites = searched_sites(&db, &q, &s).await?;
+    let sites = searched_sites(db, &q, &s).await?;
     let ids: Vec<_> = sites.iter().map(|s| s.id.clone()).collect();
     let mut jobs = JoinSet::new();
     let slots = Arc::new(Semaphore::new(4));
@@ -21,15 +26,19 @@ pub(super) async fn search(
             (site, result)
         });
     }
-    let key = media_key(&db).await?;
+    let key = media_key(db).await?;
     let mut by_site = HashMap::new();
     let mut errors = Vec::new();
+    let mut continuing = HashSet::new();
     while let Some(job) = jobs.join_next().await {
         let (site, result) =
             job.map_err(|_| booru_http::remote("The search was interrupted. Try again."))?;
         match result {
             Ok(found) => {
-                by_site.insert(site.id.clone(), decorate(&db, &site, found, &key).await?);
+                if can_continue(s.page, s.limit, &site.engine, found.len()) {
+                    continuing.insert(site.id.clone());
+                }
+                by_site.insert(site.id.clone(), decorate(db, &site, found, &key).await?);
             }
             Err(e) => errors.push(booru_http::site_error(&site.id, &site.name, &e.to_string())),
         }
@@ -50,7 +59,24 @@ pub(super) async fn search(
                 .total_cmp(&a["score"].as_f64().unwrap_or(0.))
         });
     }
-    Ok(Json(json!({"posts":posts,"siteErrors":errors,"sites":ids})))
+    let next_site_ids = ids
+        .iter()
+        .filter(|id| continuing.contains(*id))
+        .cloned()
+        .collect();
+    Ok((
+        json!({"posts":posts,"siteErrors":errors,"sites":ids}),
+        next_site_ids,
+    ))
+}
+
+pub(super) fn can_continue(page: usize, limit: usize, engine: &str, returned: usize) -> bool {
+    page < super::query::MAX_PAGE
+        && if engine == "furaffinity" {
+            returned != 0
+        } else {
+            returned >= limit
+        }
 }
 /// The enabled sites of `q`'s `sites` (all when absent) that can run `s`.
 async fn searched_sites(db: &Database, q: &QueryMap, s: &Search) -> Result<Vec<Site>> {
@@ -114,13 +140,18 @@ pub(super) async fn single(
     let Some(site) = require_site(&db, &q).await? else {
         return Ok(crate::files::not_found("Site"));
     };
-    let Some(post) = cached_post(&db, &Transport::default(), &site, &id, Keep::Fallback).await?
-    else {
+    let Some(post) = single_post(&db, &site, &id).await? else {
         return Ok(crate::files::not_found("Post"));
     };
-    let key = media_key(&db).await?;
-    let post = decorate(&db, &site, vec![post], &key).await?.remove(0);
     Ok(Json(json!({"post":post})).into_response())
+}
+
+pub(super) async fn single_post(db: &Database, site: &Site, id: &str) -> Result<Option<Value>> {
+    let Some(post) = cached_post(db, &Transport::default(), site, id, Keep::Fallback).await? else {
+        return Ok(None);
+    };
+    let key = media_key(db).await?;
+    Ok(decorate(db, site, vec![post], &key).await?.pop())
 }
 pub(super) async fn post_tags(
     State(db): State<Database>,
@@ -130,17 +161,9 @@ pub(super) async fn post_tags(
     let Some(site) = require_site(&db, &q).await? else {
         return Ok(crate::files::not_found("Site"));
     };
-    let (t, held, held_id) = (Transport::default(), site.clone(), id.clone());
-    let post = cache::remember(
-        &db,
-        &format!("tags:{}:{id}", site.id),
-        Keep::Revalidate(cache::DAY),
-        move || async move { Ok(json!(tagged_post(&t, &held, &held_id).await?)) },
-    )
-    .await?;
-    if post.is_null() {
+    let Some(post) = cached_post_tags(&db, &Transport::default(), &site, &id).await? else {
         return Ok(crate::files::not_found("Post"));
-    }
+    };
     let file = if proxied(&site) {
         signed(&media_key(&db).await?, &site.id, &post["fileUrl"])
     } else {
@@ -157,13 +180,20 @@ pub(super) async fn post_text(
     let Some(site) = require_site(&db, &q).await? else {
         return Ok(crate::files::not_found("Site"));
     };
-    let text = match cached_post_text(&db, &Transport::default(), &site, &id).await {
-        // A post removed from the site has no text, and asking again will not change that.
-        Err(error) if booru_http::is_not_found(&error) => json!({"title":null,"description":null}),
-        text => text?,
-    };
+    let text = display_post_text(&db, &site, &id).await?;
     Ok(Json(text).into_response())
 }
+
+pub(super) async fn display_post_text(db: &Database, site: &Site, id: &str) -> Result<Value> {
+    match cached_post_text(db, &Transport::default(), site, id).await {
+        // A post removed from the site has no text, and asking again will not change that.
+        Err(error) if booru_http::is_not_found(&error) => {
+            Ok(json!({"title":null,"description":null}))
+        }
+        text => text,
+    }
+}
+
 /// The `title` and `description` a site gives a post; null on engines that have none.
 pub(crate) async fn post_text_of(t: &Transport, site: &Site, id: &str) -> Result<Value> {
     // A favorite's id can come from another device through the sync folder.

@@ -203,3 +203,77 @@ async fn reports_missing_sites_busy_runs_and_cancellation() {
     assert_eq!(started["progress"]["siteId"], "fixture");
     assert!(!started.to_string().contains("fake-key"));
 }
+
+#[tokio::test]
+async fn native_tag_refresh_cancels_only_the_active_site() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    assert_eq!(
+        site_tag_refresh_progress(&db).unwrap().status,
+        SiteTagRefreshPhase::Idle
+    );
+    assert!(!cancel_site_tag_refresh(&db, "fixture").unwrap());
+    assert!(start_site_tag_refresh(&db, "missing".into())
+        .await
+        .unwrap()
+        .is_none());
+
+    let root = db.library().root.clone();
+    db.call(move |c| {
+        seed(c, "https://fixture.example.invalid", &root)?;
+        c.execute(
+            "UPDATE file_tags SET source_url='https://unrelated.example.invalid/posts/7'",
+            [],
+        )?;
+        c.execute(
+            "UPDATE user_booru_sites SET enabled=0 WHERE id='fixture'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(start_site_tag_refresh(&db, "fixture".into()).await.is_err());
+    db.call(|c| {
+        c.execute(
+            "UPDATE user_booru_sites SET enabled=1 WHERE id='fixture'",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    let Some(SiteTagRefreshStart::Started(progress)) =
+        start_site_tag_refresh(&db, "fixture".into()).await.unwrap()
+    else {
+        panic!("Expected a manual tag refresh");
+    };
+    assert_eq!(progress.status, SiteTagRefreshPhase::Running);
+    assert_eq!(progress.site_id.as_deref(), Some("fixture"));
+    assert_eq!(progress.total, 2);
+    assert!(!cancel_site_tag_refresh(&db, "other").unwrap());
+    assert!(!db.site_tags.cancelled.load(Ordering::SeqCst));
+    let Some(SiteTagRefreshStart::Busy(active)) =
+        start_site_tag_refresh(&db, "other".into()).await.unwrap()
+    else {
+        panic!("Expected the active site to keep the shared job");
+    };
+    assert_eq!(active.site_id.as_deref(), Some("fixture"));
+    assert!(cancel_site_tag_refresh(&db, "fixture").unwrap());
+
+    let done = tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let progress = site_tag_refresh_progress(&db).unwrap();
+            if progress.status != SiteTagRefreshPhase::Running {
+                break progress;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(done.status, SiteTagRefreshPhase::Done);
+    assert_eq!(done.processed, 0);
+    assert!(!cancel_site_tag_refresh(&db, "fixture").unwrap());
+}

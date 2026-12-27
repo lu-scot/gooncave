@@ -7,15 +7,23 @@ pub(super) async fn media(
     Query(q): Query<QueryMap>,
     request: axum::extract::Request,
 ) -> Result<Response> {
+    load_response(&db, q, request.headers().get(header::RANGE).cloned()).await
+}
+
+pub(super) async fn load_response(
+    db: &Database,
+    q: QueryMap,
+    range: Option<HeaderValue>,
+) -> Result<Response> {
     let raw = query_text(&q, "u", 8000)?
         .ok_or_else(|| Error::Invalid("The media address is missing.".into()))?;
     let sig = query_text(&q, "s", 64)?
         .and_then(signature_bytes)
         .ok_or_else(|| Error::Invalid("The media link is incomplete. Search again.".into()))?;
-    let Some(site) = boorus::media_site(&db, site_id(&q)?).await? else {
+    let Some(site) = boorus::media_site(db, site_id(&q)?).await? else {
         return Ok(crate::files::not_found("Site"));
     };
-    if !verified(&media_key(&db).await?, &site.id, raw, &sig) {
+    if !verified(&media_key(db).await?, &site.id, raw, &sig) {
         return Ok((
             StatusCode::FORBIDDEN,
             Json(json!({"error":"This media link is invalid. Search again to load the post."})),
@@ -25,14 +33,13 @@ pub(super) async fn media(
     let url = booru_http::url(raw)?;
     let mut headers = booru_engines::headers(&site, true)?;
     let motion = q.get("motion").is_some_and(|value| value == "1");
-    let range = request.headers().get(header::RANGE).cloned();
     let key = format!(
         "media:{}:{raw}{}",
         site.id,
         if motion { "#motion" } else { "" }
     );
     if range.is_none() {
-        if let Some(entry) = cache::get(&db, &key).await? {
+        if let Some(entry) = cache::get(db, &key).await? {
             return Ok(picture(entry.mime, entry.bytes.into()));
         }
     }
@@ -43,7 +50,7 @@ pub(super) async fn media(
             .map_err(|_| booru_http::remote("The thumbnail request was cancelled."))?;
         let response = Transport::default().download(url, headers).await?;
         let (mime, bytes) = motion_preview(response, &db.library().temp).await?;
-        return Ok(kept(&db, &key, mime, bytes));
+        return Ok(kept(db, &key, mime, bytes));
     }
     if let Some(range) = range.clone() {
         headers.insert(header::RANGE, range);
@@ -105,7 +112,7 @@ pub(super) async fn media(
             bytes.extend_from_slice(&chunk);
         }
         drop(slot);
-        return Ok(kept(&db, &key, mime, bytes));
+        return Ok(kept(db, &key, mime, bytes));
     }
     // A stream lasts as long as the video plays: it must not keep a slot from the tiles.
     drop(slot);

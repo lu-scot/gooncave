@@ -201,7 +201,7 @@ async fn over_the_limit_the_entries_used_least_recently_go_first() {
 }
 
 #[tokio::test]
-async fn an_unlimited_cache_keeps_everything() {
+async fn an_unlimited_cache_keeps_everything_until_the_limit_is_reduced() {
     let (_dir, db) = open();
     db.call(|c| write_setting(c, "extra.cacheLimitGb", &json!(0)))
         .await
@@ -219,6 +219,11 @@ async fn an_unlimited_cache_keeps_everything() {
         .await
         .unwrap();
     assert!(get(&db, "media:a").await.unwrap().is_some());
+    crate::apply_settings(&db, "extra".into(), json!({"cacheLimitGb": 5}))
+        .await
+        .unwrap();
+    assert!(get(&db, "media:a").await.unwrap().is_none());
+    assert!(db.call(|c| used(c)).await.unwrap() <= 5 * GB);
 }
 
 #[tokio::test]

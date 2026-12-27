@@ -867,3 +867,472 @@ A missing day means no reports were recorded. Reinstalls and separate libraries
 can inflate estimates. Shared libraries and opt-outs can lower them. Devices
 may report different groups until sync converges. Test aggregation and cleanup
 with `node --test activity/worker.test.mjs` on Node 24.
+
+## Native Library development
+
+The experimental Rust client calls `files::list_files` directly. The HTTP
+handler delegates to the same function so both clients use the same search,
+trash exclusions, ordering and pagination. The native client reads 200 rows
+at a time, matching the web gallery. Its tests open a temporary database
+without binding a port. Run `cargo test -p gooncave-native`.
+
+The native tag menu reads normalized subscription names through
+`subscription_tags`. The `set_tag_subscription` operation reuses the saved
+search and artist follow rules and returns the new names after a write.
+The viewer defers stars and deletes for Undo. Deletion uses the same hash
+and retention checks as bulk deletion.
+
+Explore calls `explore_sites`, `explore_search` and `explore_image` directly.
+This keeps provider requests, signed media validation and caching in the
+core without binding an HTTP port. The native stream keeps unshown results
+per site, filters blocked and read posts and deduplicates by site and post
+ID. New searches cancel the previous generation. The worker limits
+concurrent preview requests to four, and the gallery retains textures
+only for visible tiles. Both Library and Explore crop the texture to the
+tile's ratio without stretching the image. A separate cancellable task
+handles the active post. Its reply must match both the search generation
+and the selected post request. Native results use signed media links even
+for public originals. Videos stream to a private temporary file with the
+same 500 MiB limit as the web route. The player requires a local file, so
+playback waits for the transfer. Closing the post drops the temporary path.
+
+The Explore panel and stream use the same site eligibility rules. The
+Score calendar uses UTC and clamps month and year steps to the last day
+of shorter months. Saved queries retain spaces and operators through
+`subscribe_search`. Only plain single tags and artists get pill badges.
+
+Library and Explore share tag category order, subscription and blacklist
+badges and the tag menu. Search from an Explore post keeps the selected
+sites, replaces any existing form of that term and returns to New. Long
+tag lists fold at 64 rem with 6 rem of tolerance. Only visible pills
+receive taps, so hidden rows cannot intercept comment actions.
+
+On opening a post, native Explore asks for detail tags when the listing
+has none, has only general tags or comes from Gelbooru. FurAffinity uses
+the same read for a missing original. The preview remains available while
+the original loads. A signed file address supersedes the sample. An
+explicitly empty description counts as known. When the listing omitted
+the field, the client uses the detail response first and asks for text
+separately only if still unknown. A failed text read retries once after a
+second. The user can retry text or a missing original independently.
+
+Posts with a parent or children reserve the related strip during lookup.
+Visible thumbnails share the grid's download limit. A related post opens
+without moving the search position. If the post is outside the feed, it
+occupies a temporary slot removed before a page append or a return to the
+grid. A page that includes the open post reuses its real position.
+All three lookups belong to the open post, independently of media retries.
+
+Pool navigation uses the site's ordered post IDs. A post that reports an
+empty pool list needs no lookup. Open a pool by name to load its pages
+in sequence. Thumbnails load for visible tiles only. Moving past a loaded
+page preloads one missing post by ID. Next reuses that request. The
+result stays available in the reader without adding a tile to the grid. Closing a post opened from a
+pool restores the pool grid and its scroll position. Previous and Next
+on the inline pool bar open another post without moving the feed anchor.
+Following a pool reads its name, count and cover from the provider. The
+local subscription is unique by site and pool. Unfollowing works offline.
+Reversing the action updates the pending confirmation for that site and
+pool in place, keeping messages for other pools intact.
+
+Native Explore reads comments through the same provider adapters and
+hourly cache as the web route. A count of zero skips the request. Otherwise
+the active post starts a read when the comments section comes within 600
+logical pixels of the viewport. Changing posts or leaving Explore cancels
+the read. A separate post identifier keeps an older reply out of a new
+detail view and lets a media retry proceed without losing the comments.
+A failed read retries once after one second, matching the web client's
+policy for core responses. Retry and returning to the foreground can
+restart a failed read. Empty, unsupported and pending lists stay hidden.
+
+The comment list folds after 96 rem, allowing another 6 rem before adding
+Show more. Spoilers stay concealed until selected. At desktop widths of
+768 logical pixels and above, overflowing post details reserve a 15-pixel
+scrollbar on desktop platforms. The thumb and the media hit areas use
+the same bounds when resizing. Fullscreen releases the gutter.
+
+Explore detail applies the heart immediately and waits 150 ms before
+writing. Choices are keyed by site and post so a response after navigation
+cannot change a different post. Additions queue by site. A rate limit
+delays retries by 3, 6, 12, 25, 45, 60, 90, 120 and 120 seconds. Taking
+back a waiting favorite cancels the queued addition. A change during a
+write is reconciled after its reply. The core resolves the file from the
+authenticated post and retries unfinished imports on the next launch.
+The saved upvote preference applies only on accounts that can vote and
+only when the post has no upvote. A vote failure leaves the favorite saved.
+The native vote controls use the same validation and serialized provider
+writes as the HTTP route. Choosing the active vote removes it. Score and
+selection update immediately and revert on failure. During a favorite write,
+only the last manual choice is sent after the favorite settles, and only if
+it differs from the confirmed vote. Explore remembers confirmed choices
+until it closes because some sites omit the account vote from search results.
+New search responses keep their own score so the same vote is not added twice.
+
+Explore sends the public post URL to Android's system chooser as plain text.
+Dismissing the chooser leaves the clipboard unchanged. If the chooser cannot
+open, the preview copies the link, as it does on desktop. The copy button
+beside the post number always copies directly.
+
+The native Accounts view calls the same catalog, engine detection, access
+check, creation, update and removal operations as the HTTP routes. It
+offers the same suggested sites and excludes presets whose site key or
+host is already configured. Editing a custom address delays detection
+until typing pauses for 600 ms. The check times out after eight seconds.
+Changing the address or leaving the page cancels that check. Detection
+results apply only to the current address and request.
+
+The account list uses the last access status recorded by the core.
+Opening an account or choosing Save and check requests an updated status.
+An option change keeps the last access check. Missing credentials take
+precedence over that check, and unsupported capabilities stay hidden.
+The public site representation exposes credential presence flags.
+Credential fields start empty. Saving leaves blank secrets unchanged, and
+Clear sends an explicit null. Manual FurAffinity credentials require both
+cookies of the same session. Address updates compare the stored origin
+inside the write transaction and clear old secrets when the origin changes.
+
+Removing an account shows the counts of online-only and downloaded posts
+before submitting the shared removal operation. Online-only posts linked
+only to that site leave the library. If downloads are affected, the
+confirmation offers keeping them on this device or deleting them.
+
+The native Subscriptions feed shares the saved pages, cursor and background
+watcher with the HTTP app. Its worker checks the local count above the first
+page every 30 seconds while visible and on resume. New items wait until the
+reader requests them. A load reads at most three pages once a result survives
+the blacklist, or continues until a result or the end when all were hidden.
+Subscription settings use the shared watchlist, search and pool operations.
+Removing a search records the following entries so Undo can reinsert it
+before the next surviving search while preserving intervening edits.
+
+Library and Explore use the same picture double-tap rule. A zoomed
+picture resets first. Otherwise a double tap enters fullscreen, where
+the next one zooms 2.5 times at the tapped point or exits according to
+`extra.doubleTap`. The visibility of the action controls is stored
+separately in `extra.fullscreenActions`.
+
+When debug info is enabled, opening Extra or changing the cache limit
+reads the shared cache byte counter on the native worker. Disabling debug
+info hides the counter and stops requesting it.
+
+The native cache slider uses the same limits as the core validator.
+Dragging changes only a draft. Releasing the pointer or a key saves a
+changed limit. Cancelling a touch discards the draft. Both clients use
+`apply_settings` to trim cached site responses and media immediately
+after the new limit is saved. A failed trim is logged and the next cache
+write tries again.
+
+The native Settings menu opens Accounts, Subscriptions, Blacklist, Trash
+and Extra. Subscriptions and Blacklist share the list editor. Close text
+editing before adding individual entries. Pending writes finish before
+leaving the editor. Blacklist
+changes read the current settings before applying a patch. Removing a tag
+retains its successors for Undo. Each visibility switch updates only its
+own scope. Explore, History and the settings editor request vocabulary
+completions, including tags absent from the Library. Library suggestions
+remain limited to local tags.
+
+The native worker reads the shared `explore.recentSearches` list when
+opening Explore. Confirming a query or opening a result moves the trimmed
+query to the front of the current stored list, keeping at most 20 entries.
+The worker serializes reads and writes. Empty searches, drafts, History
+and Subscriptions leave the list unchanged.
+
+The native History feed reads the shared local history query by cursor.
+Local file IDs resolve through the Library viewer. Remote entries use the
+saved post snapshot. Browsing History itself does not mark cards on scroll.
+Explore records a previously visible card after it passes two average row
+heights above the viewport. The worker serializes queued marks before the
+next History query. Disabling tracking writes the device preference and
+clears post and opened-file marks in one transaction. Other scopes survive.
+Subsequent writes check the preference again in the database.
+Explore keeps its unread filter in device settings under the original
+`imagesearch.unreadOnly.explore` key. History and disabled tracking
+suspend the filter without erasing it. Browser local storage remains
+separate from native preferences.
+
+Both Android shells use the same CredentialVault Java class for Android Keystore encryption. The preview registers it before opening the database. If the key is unavailable, credential operations fail without storing plaintext.
+
+The native preview supports manual credentials, the enabled switch,
+automatic sync and reverse sync. Changing an option saves only that
+flag and keeps the credential draft and scroll position. Reverse sync
+uses the shared delete operation. A refusal by the site keeps the file.
+Sync favorites queues a full manual read on enabled accounts with usable
+credentials. The native worker runs the shared favorites queue once per
+database alongside the same scheduler as the HTTP app. A full read
+starts after 30 seconds and repeats daily. Every 15 minutes a shorter
+read stops at a page with no new posts. Only enabled accounts with usable
+credentials and automatic sync enabled participate. The scheduler skips
+a turn if a job is running. A notification from the queue wakes the UI
+for both manual and scheduled starts, including jobs that finish before
+the first status read. The UI reads progress every two seconds while running, even
+when Accounts closes. Cancel asks the queue to stop and retains completed
+imports. The native status distinguishes cancellation from errors while
+the HTTP response keeps its original error shape. Browser sign-in remains
+unavailable from the native Accounts view.
+
+Re-fetch tags asks for confirmation before starting the same paced job
+as the HTTP app. Opening the account reads its progress. The native UI
+checks every two seconds while the job runs and shows the counts only
+on the matching account. Closing the page leaves the job running.
+Stop checks the active site ID before asking the job to stop between
+posts. Completed updates stay in the library. Starting again reads
+only the posts still missing a complete answer.
+
+The native Library uses installed Noto Sans on Linux and the system UI
+face on other platforms. Makepad's packaged IBM Plex Sans covers startup
+and missing system faces. The desktop grid uses the full window width
+minus the menu and page padding, as in Electron with window controls.
+The loading wave requests frames only while it is visible. Makepad's
+reduced-motion flag keeps the wave centered and still.
+
+The native drawer and search panel use the gesture rules from
+`fingerOpening.ts` and `edgeSwipeBack.ts`. After 8 logical pixels of travel,
+a drawer swipe must lead vertical movement by a factor of two. Search
+requires vertical travel at least equal to horizontal travel. The drawer
+counts from touch-down and the search panel from the point of recognition.
+Release commits at 35% of the opening distance or at 30 pixels and 500
+pixels per second. Cancellation restores the starting state. Settling
+takes 120–280 ms depending on remaining travel, or 200 ms to close from
+fully open. Reduced motion skips the glide. The keyboard resizes the
+available layout. Android releases search focus on IME dismissal to avoid
+requesting it again during the resize.
+
+Native keyboard navigation follows the menu, floating buttons, filter chips
+and loaded files in library order. The grid finds an offscreen tile by
+binary search within each column, without building a tab list for every
+file. Open panels limit traversal to their own controls. Keyboard activation
+uses the same control bounds as pointer input. A touch opening the filter
+panel leaves the text field unfocused so the keyboard stays out of the way.
+
+The native Library wraps filter chips before laying out tiles. The grid and
+hit testing share the offset left after scrolling past the chips. On narrow
+screens the title follows the same 24 px top zone and 8 px direction threshold
+as the web client. When a filter changes, the client retains only successful
+textures from the previous viewport until the new page arrives. It matches
+them by full file digest, since a different file can now occupy the same
+tile index. Refresh discards the previous textures.
+
+The native grid stores selection by file ID. A primary press lasting 500 ms
+selects a tile and consumes the release. Movement beyond 10 logical pixels,
+a second pointer, scrolling or suspension cancels a pending hold. Select all
+takes a snapshot of loaded IDs so later pages cannot silently join a batch.
+A new result set removes IDs no longer present. The selection layer joins
+adjacent visible tiles and clips the outline to the grid plus its outer
+border. Reduced motion skips the transition. The action bar measures its
+buttons before choosing between a row and a menu. Keyboard and pointer
+input use the same list of visible actions.
+
+The tag prompt draws over the current Library layout. Its bounds position
+the platform text input and determine which touches dismiss or submit the
+dialog. The grid ignores scrolling while the dialog is open. Tag completion
+uses the editor text without scheduling a Library search. Suggestions appear
+below the dialog field and above the bottom search field. Both fields
+release focus when Android hides the keyboard so it stays hidden.
+
+The native delete confirmation keeps the grid behind a dimmed overlay.
+The description wraps before the buttons are positioned. Below 640 logical
+pixels the buttons stack. A pointer must start and end on the affirmative
+button to confirm. Moving eight logical pixels, leaving the button or
+resizing the panel cancels the gesture even if the pointer returns.
+Escape, Back and outside taps retain the selection.
+Enter confirms once, ignoring repeated key events. Tab switches buttons
+and Space activates the focused button.
+
+The native worker serializes batch edits with scans and imports. It calls
+`add_manual_tag`, `suppress_file_tags` and `files::change_star` directly.
+The HTTP handlers use these same operations for aliases, provider tag
+suppression, explicit re-adds and the 24-hour voting cooldown. The worker
+continues after a file fails and keeps only failed IDs for a retry. The
+notification queue holds that batch with its error until the person retries
+or the ten-second timer expires. A retry preserves any newer selection.
+Successful edits use the same four-second notifications as imports. Multiple
+manual tags commit individually, so a later failure can leave earlier tags
+on the file. Reapplying a manual tag updates the same record.
+
+The native Library follows the original page breakpoints. The navigation
+column appears at 1024 logical pixels. Below 768, the page has 16-pixel
+side insets. The grid leaves 8 pixels between tiles and clips their corners
+to a 16-pixel radius. The heading and brand use the original Bricolage
+Grotesque font at weight 800 and width 85%. Native SVG drawing keeps the
+Lucide viewBox so the icons retain their internal spacing.
+
+The native Settings panel sends individual column and star changes to
+`update_settings` and uses `set_trash_enabled` for the trash switch. The
+worker processes changes in order. Only confirmed values affect the grid
+and the deletion warning. Turning off stars while sorting by stars resets
+the saved order to newest. A failed write restores the last confirmed value.
+
+The native Trash view reads 200 rows at a time through the same query as
+`GET /trash`. It orders ties by digest to keep page boundaries stable.
+The confirmation captures the selected file IDs, content hashes and trash
+setting. The confirmation and result count selected paths. The worker
+groups them by digest and counts all selected paths in each successful
+group, even when other identical copies exist outside the selection.
+The worker checks the stored hash and setting before deleting each
+distinct hash. Restore and Empty use the same operations as the HTTP routes.
+Before permanent removal, the shared purge checks the local content against
+the stored hash. This costs a sequential read per local copy and protects
+a replacement created at the old path between scans. Empty reports an error
+when expired files remain after the purge.
+
+The layout tracks the bottom of each column and appends to the shortest,
+breaking ties from left to right. A viewport query finds the first intersecting
+tile by binary search in each column. Hidden grids retain their old layout
+until a positive width is available. The optional column cap applies after
+computing the default of one column per 220 logical pixels, minimum two.
+Unknown sizes use a square and tall previews stop at twice their width.
+
+Opening an image resolves its ID through the core's local file lookup and
+applies EXIF orientation on the worker. Only one original is decoded at a
+time. Each opening has a generation number. Late replies are discarded
+even when the same file is reopened. The viewer fits the
+entire picture, zooms around the pointer or pinch midpoint up to 8× and
+toggles 2.5× on double tap. Horizontal swipes navigate while unzoomed.
+The image viewer reserves the file aspect ratio up to 80% of the viewport
+height. Its zoom anchor and clipping rectangle use the same media bounds.
+The native viewer uses the same file tag query as the HTTP detail route.
+Results belong to the opening generation. A canonical name appears once,
+with manual classification taking priority. Implied tags join general
+unless already asserted. Sources include favorites even without tags.
+For non-manual sources the viewer looks up local site names by ID in one
+query before deduplicating the labels. Synced UUIDs missing from this
+device display as unknown site. Named provider keys remain readable.
+The manual tag field submits one trimmed name with Enter or Add. The category
+selector uses the same list as core validation. After a successful write,
+the viewer reloads that file and preserves any newer text in the field.
+Editing shows removal controls only for asserted tags. The confirmation lists
+each distinct original spelling. One canonical name is sent to the core,
+which deletes manual entries and suppresses provider entries for that file.
+The returned tag view replaces the open panel only for the same generation.
+Refresh tags calls the same source job as the HTTP route on an asynchronous
+task. Only a user request starts it. The core serializes source updates,
+checks saved matches and reports missing files and unavailable sources.
+A successful refresh reads the tag view again. A failure keeps the last
+visible groups and displays the error.
+Long confirmation messages scroll within the dialog by wheel, drag, arrow
+keys, Home, End or Page Up and Page Down. The actions stay in place. Tag
+fields disable mobile spelling corrections and automatic capitalization.
+Tapping a tag outside edit mode opens its actions. Library search removes
+prior occurrences with any include or exclude operator and appends the term.
+Blacklist changes read the latest list and update only its tags. The worker
+applies exclusions on subsequent queries only when enabled for the gallery.
+The still-image panel displays the indexed file type, binary megabytes,
+pixel dimensions, creation timestamp and optional star count from the loaded
+page. Vertical drags and the wheel scroll unzoomed details. Ctrl+wheel
+zooms the image, as does the wheel in fullscreen.
+Fullscreen uses the whole viewport and resets zoom when toggled. Navigation
+between images retains fullscreen. Escape or Android Back exits fullscreen
+before returning to the Library.
+Arrow keys step between loaded files. Escape or the back control restores
+the grid. Remote downloads are not enabled in this client.
+
+The original viewer streams GIF and animated WebP frames through the image
+decoder. One frame can wait for the display timer while the current texture
+is visible. The decoder only advances after the viewer accepts a frame.
+Pausing suspends display and closing releases the decoder and cancels the
+timer. Single-frame GIFs stop after one frame. Static WebP images use the
+same orientation-aware path as other stills. Delays up to 10 ms use 100 ms
+to avoid a busy loop on files with missing or very short frame durations.
+
+Local videos open in the same window. Closing the viewer or changing files
+stops the old player. Before each Library or Explore playback, the player
+controls receive the saved `extra.videoSkipSeconds` value. The side
+double-tap gestures and skip buttons use the same interval. The native crate pins Makepad 2 from Git because the
+published 1.0 video widget only runs on physical Android devices. The Linux
+player uses GStreamer for WebM and Makepad's MP4 session for MP4, MOV and
+M4V. The latter can select the software H.264 decoder on systems where the
+default Makepad pipeline disables it. Container support still depends on
+the installed parsers and codecs.
+
+The native Library reads the grid column cap, star setting and Gallery
+blacklist before the first page. Search or Enter submits a tag expression immediately. Typing alone submits after one second.
+Clear removes the expression and preserves the media and download filters.
+Explicit search terms override matching blacklist entries. If neither
+Photos nor Videos is selected the worker returns an empty page without
+querying SQLite. Newest uses the same gallery date as the web UI. The
+random order keeps one seed across pages. Most stars is only available
+with stars enabled. Changing the query invalidates pending pages and
+thumbnails together, including errors from older requests. The native client stores only the order in the local
+`imagesearch.gallerySort` setting. It does not sync that setting. Each
+launch in random order generates a new seed. If stars are disabled, a saved
+Most stars order opens as Newest.
+
+The Library search field shows Clear search while the editor holds text,
+including during the delay before applying the query. Clearing cancels
+pending suggestions and the delayed search, preserves the order and media
+filters, and returns focus to the editor.
+
+After 50 ms without typing the Library requests suggestions from the same
+core query as `GET /tags/suggest`. Suggestions show the number of matching
+files. Up and Down change the selection, Escape dismisses it, and Enter or
+a tap applies the selected tag. Replacing a term preserves its operator,
+the other terms and any existing separator. Each input revision invalidates
+earlier suggestion responses. The list fits within 256 logical pixels and
+the space left above the search field or below the tag editor. A wheel
+or touch drag scrolls only the list. A press on a suggestion keeps focus
+in the editor so lifting the finger after scrolling leaves the software
+keyboard and the list in place. Arrow navigation reveals the selected
+row. Down reopens the last results after Escape. The label can shorten to
+fit beside the count, but picking it always inserts the complete tag.
+
+The native Library opens the saved index while the core scans in the
+background. `scan_with_progress` signals a changed file after the database
+transaction commits. Existing users of `scan` still await the entire scan.
+The native worker signals the first changed file, then at most once a
+second and once at completion. The gallery rereads the first page while
+it has fewer than 200 items. Existing tiles keep their positions and new
+IDs append. If the requested order would move a tile, a file was removed,
+or a full page needs refreshing, Refresh library restarts the current
+query from the top. Pagination pauses while this choice is pending to
+avoid applying an offset to a different ordering.
+
+Android video playback in the native client uses a bounded queue of
+decoded NV12 frames. Android MediaPlayer provides the audio clock when
+the file has a sound track. Silent videos use a monotonic timer. Seeking
+changes the generation so queued frames from an older position cannot
+replace the requested picture. While paused, the first frame at or after
+the requested time is shown even if its timestamp is later than the
+stopped clock. Closing the viewer releases the audio player.
+
+Android passes selected content URIs to the import worker. It opens each
+document read-only, checks the provider MIME type and derives the extension
+from Android. Only the sanitized first 100 characters of the stem are used.
+The worker stages one file at a time in private cache, enforces the 500 MiB
+limit while streaming and hands the copy to `import_paths`. The temporary
+directory is removed after each result. A refusal does not cancel later files.
+Android Back is a consumable event. Closed overlays and an inactive Trash
+screen leave it untouched. A visible drawer, search panel, confirmation,
+selection or viewer handles it before Android gets the root action.
+
+The Android Activity offers documents and a folder tree through the same
+entry point. When both intents resolve to the same activity, the Android
+chooser can hide document selection. In that case a system dialog selects
+Files or Folder first. Cancellation completes the pending Makepad request.
+The Activity retains only the last folder's read grant for the next picker.
+It clears the result flags before handing the result to Makepad so individual
+document grants expire with the activity.
+
+Rust reads the tree cursor off the render thread, skips non-media and
+subdirectories and opens each direct child through the selected tree.
+It releases JNI references after each row. Failed files leave successful
+imports intact. No storage permission or filesystem path from a provider is
+required.
+
+An explicit import in the Library follows the original gallery controller.
+It reapplies the current filters with Newest first and returns to the top.
+The current page stays visible until the replacement arrives. Successful
+textures carry over by digest. A new revision drops late thumbnail replies
+before the tile indices change. Filters, imports and disabling stars use
+the same order persistence step. Background scans preserve the visible order. Import results use the
+saved file name for a single upload and the count for a batch. Each message
+stays visible for four seconds. The bottom-left column clears the search
+controls when they overlap and spans the screen with 16 px margins up to
+600 px wide. Above that breakpoint it is 356 px wide with a 24 px left inset.
+
+The desktop native client queues path imports behind the startup scan and
+any earlier import. Both the system picker and file drops call the core
+`import_paths` function. It copies into the managed root and reports accepted
+and rejected items separately. Original files stay in place. The client
+ignores dropped text and URLs. Open folder accepts only the resolved
+directory from the current database, never a path from dropped content.

@@ -99,7 +99,11 @@ async fn a_scan_leaves_out_favorites_still_downloading_and_gives_a_gif_no_length
         .unwrap()
         .set_modified(hour_ago)
         .unwrap();
-    scan(&database).await.unwrap();
+    let mut published = 0;
+    assert!(scan_with_progress(&database, || published += 1)
+        .await
+        .unwrap());
+    assert_eq!(published, 1);
     let rows: Vec<(String, Option<i64>)> = database
         .call(|c| {
             let mut s = c.prepare("SELECT path, duration_ms FROM files")?;

@@ -117,11 +117,9 @@ pub(crate) async fn queue(db: Database) {
         let transport = Transport::default();
         let mut finished = false;
         let result = if *cancelled.borrow() {
-            Err(Error::Invalid(
-                "Favorites sync cancelled. Imported files were kept.".into(),
-            ))
+            Err(Error::Invalid(CANCELLED_MESSAGE.into()))
         } else {
-            tokio::select! {result=sync(&db,&transport,sites,mode)=>{finished=true;result},_=cancelled.changed()=>Err(Error::Invalid("Favorites sync cancelled. Imported files were kept.".into()))}
+            tokio::select! {result=sync(&db,&transport,sites,mode)=>{finished=true;result},_=cancelled.changed()=>Err(Error::Invalid(CANCELLED_MESSAGE.into()))}
         };
         // Account errors still finish the sync; only a cancelled one leaves the policy alone.
         if finished {

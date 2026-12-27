@@ -1566,6 +1566,133 @@ async fn deleting_a_favorite_removes_it_from_the_booru_at_once_and_reports_a_ref
 }
 
 #[tokio::test]
+async fn permanent_delete_checks_every_local_copy_and_the_same_mtime_replacement_is_rescanned() {
+    use std::fs::{File, FileTimes};
+    let temp = tempfile::tempdir().unwrap();
+    let db = Database::open(&temp.path().join("data"), &temp.path().join("library")).unwrap();
+    let files = fixtures();
+    let mut before = std::fs::read(&files.first).unwrap();
+    let mut after = std::fs::read(&files.second).unwrap();
+    assert_ne!(before, after);
+    let common_size = before.len().max(after.len());
+    before.resize(common_size, 0);
+    after.resize(common_size, 0);
+    let first = db.library().root.join("first.png");
+    let second = db.library().root.join("second.png");
+    std::fs::write(&first, &before).unwrap();
+    crate::library::scan(&db).await.unwrap();
+    std::fs::copy(&first, &second).unwrap();
+    crate::library::scan(&db).await.unwrap();
+    set_trash_enabled(&db, false).await.unwrap();
+    let (id, sha) = db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT id, sha256 FROM files ORDER BY rowid LIMIT 1",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+
+    let modified = std::fs::metadata(&second).unwrap().modified().unwrap();
+    std::fs::write(&second, &after).unwrap();
+    File::options()
+        .write(true)
+        .open(&second)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(modified))
+        .unwrap();
+    let expected = || Some((sha.clone(), false));
+    assert!(delete_checked(&db, &id, expected()).await.is_err());
+    assert_eq!(std::fs::read(&first).unwrap(), before);
+    assert_eq!(std::fs::read(&second).unwrap(), after);
+
+    crate::library::scan(&db).await.unwrap();
+    let second_sha = db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT sha256 FROM files WHERE path LIKE '%/second.png'",
+                [],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_ne!(sha, second_sha);
+    assert!(delete_checked(&db, &id, expected()).await.unwrap());
+    assert!(!first.exists());
+    assert_eq!(std::fs::read(second).unwrap(), after);
+}
+
+#[tokio::test]
+async fn native_trash_watch_removes_expired_originals_at_startup() {
+    let temp = tempfile::tempdir().unwrap();
+    let db = Database::open(&temp.path().join("data"), &temp.path().join("library")).unwrap();
+    let files = fixtures();
+    let expired = db.library().root.join("expired.png");
+    let active = db.library().root.join("active.png");
+    std::fs::copy(&files.first, &expired).unwrap();
+    std::fs::copy(&files.second, &active).unwrap();
+    crate::library::scan(&db).await.unwrap();
+    let (id, expired_sha) = db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT id, sha256 FROM files WHERE path LIKE '%/expired.png'",
+                [],
+                |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(delete(&db, &id).await.unwrap());
+    let active_id = db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT id FROM files WHERE path LIKE '%/active.png'",
+                [],
+                |row| row.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert!(delete(&db, &active_id).await.unwrap());
+    db.call(move |c| {
+        c.execute(
+            "UPDATE trash SET trashed_at = '2000-01-01T00:00:00.000Z' WHERE sha256 = ?1",
+            [expired_sha],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let (changed, mut changes) = tokio::sync::mpsc::unbounded_channel();
+    let watch = tokio::spawn(watch_trash(db.clone(), move || {
+        let _ = changed.send(());
+    }));
+    assert_eq!(
+        tokio::time::timeout(Duration::from_secs(5), changes.recv())
+            .await
+            .unwrap(),
+        Some(())
+    );
+    watch.abort();
+    assert!(!expired.exists());
+    assert!(active.exists());
+    let count = db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT count(*) FROM files WHERE path LIKE '%/expired.png'",
+                [],
+                |row| row.get::<_, i64>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(count, 0);
+}
+
+#[tokio::test]
 async fn a_deleted_file_waits_in_the_trash_on_every_device_then_goes_for_good() {
     let (url, _) = serve().await;
     let files = fixtures();

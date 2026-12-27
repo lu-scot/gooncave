@@ -2,11 +2,32 @@
 
 use super::*;
 
+pub enum AccountWrite {
+    Saved(Value),
+    Duplicate,
+    Missing,
+}
+
+fn write_response(result: AccountWrite) -> Response {
+    match result {
+        AccountWrite::Saved(site) => Json(json!({"site":site})).into_response(),
+        AccountWrite::Duplicate => (
+            StatusCode::CONFLICT,
+            Json(json!({"error":"A site with this address already exists."})),
+        )
+            .into_response(),
+        AccountWrite::Missing => crate::files::not_found("Site"),
+    }
+}
+
 pub(super) async fn create(
     State(db): State<Database>,
     p: std::result::Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
-    let v = payload(p)?;
+    Ok(write_response(account_create(&db, payload(p)?).await?))
+}
+
+pub async fn account_create(db: &Database, v: Value) -> Result<AccountWrite> {
     validate(&v, true)?;
     let id = uuid::Uuid::new_v4().to_string();
     let return_id = id.clone();
@@ -24,60 +45,133 @@ pub(super) async fn create(
  tx.execute(&format!("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,username,api_key,session_cookie,is_preset,preset_key,enabled,sort_order,site_auto_sync_midnight,site_reverse_sync_enabled,site_auto_fav_enabled,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?14,?15,?9,?10,?11,?12,?13,{NOW},{NOW})"),params![id,OWNER_ID,text(&v,"name",100,true)?,engine,base,text(&v,"username",100,false)?,crate::credentials::seal(text(&v,"apiKey",4096,false)?)?,crate::credentials::seal(text(&v,"sessionCookie",8192,false)?)?,v["enabled"].as_bool().unwrap_or(true),order,v["siteAutoSyncMidnight"].as_bool().unwrap_or(true),v["siteReverseSyncEnabled"].as_bool().unwrap_or(false),v["siteAutoFavEnabled"].as_bool().unwrap_or(true),preset.is_some(),preset])?;
  tx.commit()?;Ok(false)}).await?;
     if duplicate {
-        return Ok((
-            StatusCode::CONFLICT,
-            Json(json!({"error":"A site with this address already exists."})),
-        )
-            .into_response());
+        return Ok(AccountWrite::Duplicate);
     }
-    Ok(Json(json!({"site":site(&db,return_id).await?.unwrap().public})).into_response())
+    Ok(site(db, return_id)
+        .await?
+        .map_or(AccountWrite::Missing, |row| AccountWrite::Saved(row.public)))
 }
 pub(super) async fn update(
     State(db): State<Database>,
     Path(id): Path<String>,
     p: std::result::Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
-    let v = payload(p)?;
-    validate(&v, false)?;
-    let Some(existing) = site(&db, id.clone()).await? else {
-        return Ok(crate::files::not_found("Site"));
-    };
-    let return_id = id.clone();
-    let duplicate=db.call(move|c|{
- let tx=c.transaction()?;
- if !existing.public["isPreset"].as_bool().unwrap_or(false){
- if let Some(base)=text(&v,"baseUrl",2000,false)?{
- let base=base.trim_end_matches('/');let conflict:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM user_booru_sites WHERE user_id=?1 AND id<>?2 AND base_url=?3)",params![OWNER_ID,id,base],|r|r.get(0))?;
- if conflict{return Ok(true);}tx.execute("UPDATE user_booru_sites SET base_url=?1 WHERE id=?2 AND user_id=?3",params![base,id,OWNER_ID])?;
- // Saved secrets stay with the server they were made for; new ones in this request are applied below.
- if !crate::booru_http::same_origin(&existing.base,base){tx.execute("UPDATE user_booru_sites SET api_key=NULL,session_cookie=NULL WHERE id=?1 AND user_id=?2",params![id,OWNER_ID])?;}
- }
- if let Some(engine)=text(&v,"engine",30,false)?{tx.execute("UPDATE user_booru_sites SET engine=?1 WHERE id=?2 AND user_id=?3",params![engine,id,OWNER_ID])?;}}
- for (key,column,max) in [("name","name",100),("username","username",100),("apiKey","api_key",4096),("sessionCookie","session_cookie",8192)]{
- if v.get(key).is_some(){let value=text(&v,key,max,key=="name")?;let value=if matches!(column,"api_key"|"session_cookie"){crate::credentials::seal(value)?}else{value};tx.execute(&format!("UPDATE user_booru_sites SET {column}=?1 WHERE id=?2 AND user_id=?3"),params![value,id,OWNER_ID])?;}}
- for (key,column) in [("enabled","enabled"),("siteAutoSyncMidnight","site_auto_sync_midnight"),("siteReverseSyncEnabled","site_reverse_sync_enabled"),("siteAutoFavEnabled","site_auto_fav_enabled")]{
- if let Some(value)=v[key].as_bool(){tx.execute(&format!("UPDATE user_booru_sites SET {column}=?1 WHERE id=?2 AND user_id=?3"),params![value,id,OWNER_ID])?;}}
- // What the site answered was about the old address or credentials.
- if ["baseUrl","engine","username","apiKey","sessionCookie"].iter().any(|k|v.get(*k).is_some()){access::forget(&tx,&id)?;}
- tx.execute(&format!("UPDATE user_booru_sites SET updated_at={NOW} WHERE id=?1 AND user_id=?2"),params![id,OWNER_ID])?;
- tx.commit()?;Ok(false)}).await?;
-    if duplicate {
-        return Ok((
-            StatusCode::CONFLICT,
-            Json(json!({"error":"A site with this address already exists."})),
-        )
-            .into_response());
-    }
-    Ok(Json(json!({"site":site(&db,return_id).await?.unwrap().public})).into_response())
+    Ok(write_response(account_update(&db, id, payload(p)?).await?))
 }
+
+pub async fn account_update(db: &Database, id: String, v: Value) -> Result<AccountWrite> {
+    validate(&v, false)?;
+    db.call(move |c| {
+        let tx = c.transaction()?;
+        let current = tx.query_row(
+            "SELECT base_url,is_preset FROM user_booru_sites WHERE id=?1 AND user_id=?2",
+            params![id, OWNER_ID],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, bool>(1)?)),
+        ).optional()?;
+        let Some((existing_base, is_preset)) = current else {
+            return Ok(AccountWrite::Missing);
+        };
+        if !is_preset {
+            if let Some(base) = text(&v, "baseUrl", 2000, false)? {
+                let base = base.trim_end_matches('/');
+                let conflict: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM user_booru_sites WHERE user_id=?1 AND id<>?2 AND base_url=?3)",
+                    params![OWNER_ID, id, base],
+                    |r| r.get(0),
+                )?;
+                if conflict {
+                    return Ok(AccountWrite::Duplicate);
+                }
+                tx.execute(
+                    "UPDATE user_booru_sites SET base_url=?1 WHERE id=?2 AND user_id=?3",
+                    params![base, id, OWNER_ID],
+                )?;
+                // Compare within this transaction so a concurrent edit cannot move old credentials.
+                if !crate::booru_http::same_origin(&existing_base, base) {
+                    tx.execute(
+                        "UPDATE user_booru_sites SET api_key=NULL,session_cookie=NULL WHERE id=?1 AND user_id=?2",
+                        params![id, OWNER_ID],
+                    )?;
+                }
+            }
+            if let Some(engine) = text(&v, "engine", 30, false)? {
+                tx.execute(
+                    "UPDATE user_booru_sites SET engine=?1 WHERE id=?2 AND user_id=?3",
+                    params![engine, id, OWNER_ID],
+                )?;
+            }
+        }
+        for (key, column, max) in [
+            ("name", "name", 100), ("username", "username", 100),
+            ("apiKey", "api_key", 4096), ("sessionCookie", "session_cookie", 8192),
+        ] {
+            if v.get(key).is_some() {
+                let value = text(&v, key, max, key == "name")?;
+                let value = if matches!(column, "api_key" | "session_cookie") {
+                    crate::credentials::seal(value)?
+                } else {
+                    value
+                };
+                tx.execute(
+                    &format!("UPDATE user_booru_sites SET {column}=?1 WHERE id=?2 AND user_id=?3"),
+                    params![value, id, OWNER_ID],
+                )?;
+            }
+        }
+        for (key, column) in [
+            ("enabled", "enabled"), ("siteAutoSyncMidnight", "site_auto_sync_midnight"),
+            ("siteReverseSyncEnabled", "site_reverse_sync_enabled"),
+            ("siteAutoFavEnabled", "site_auto_fav_enabled"),
+        ] {
+            if let Some(value) = v[key].as_bool() {
+                tx.execute(
+                    &format!("UPDATE user_booru_sites SET {column}=?1 WHERE id=?2 AND user_id=?3"),
+                    params![value, id, OWNER_ID],
+                )?;
+            }
+        }
+        // What the site answered was about the old address or credentials.
+        if ["baseUrl", "engine", "username", "apiKey", "sessionCookie"]
+            .iter().any(|key| v.get(*key).is_some())
+        {
+            access::forget(&tx, &id)?;
+        }
+        tx.execute(
+            &format!("UPDATE user_booru_sites SET updated_at={NOW} WHERE id=?1 AND user_id=?2"),
+            params![id, OWNER_ID],
+        )?;
+        let saved = tx.query_row(
+            "SELECT * FROM user_booru_sites WHERE id=?1 AND user_id=?2",
+            params![id, OWNER_ID],
+            row,
+        )?;
+        tx.commit()?;
+        Ok(AccountWrite::Saved(saved.public))
+    }).await
+}
+
+pub struct AccountRemoval {
+    pub online_only: usize,
+    pub downloaded: usize,
+}
+
+pub async fn account_removal(db: &Database, id: String) -> Result<Option<AccountRemoval>> {
+    db.call(move |c| {
+        Ok(
+            crate::site_removal::counts(c, &id)?.map(|counts| AccountRemoval {
+                online_only: counts.online_only,
+                downloaded: counts.downloaded,
+            }),
+        )
+    })
+    .await
+}
+
 pub(super) async fn removal(
     State(db): State<Database>,
     Path(id): Path<String>,
 ) -> Result<Response> {
-    let counts = db
-        .call(move |c| crate::site_removal::counts(c, &id))
-        .await?;
-    let Some(counts) = counts else {
+    let Some(counts) = account_removal(&db, id).await? else {
         return Ok(crate::files::not_found("Site"));
     };
     Ok(
@@ -95,6 +189,13 @@ pub(super) async fn remove(
         Some("delete") => true,
         Some(_) => return Err(Error::Invalid("downloaded must be keep or delete.".into())),
     };
+    if !account_remove(&db, id, delete_downloaded).await? {
+        return Ok(crate::files::not_found("Site"));
+    }
+    Ok(Json(json!({"ok":true})).into_response())
+}
+
+pub async fn account_remove(db: &Database, id: String, delete_downloaded: bool) -> Result<bool> {
     let removed = db
         .call(move |c| {
             let tx = c.transaction()?;
@@ -104,10 +205,10 @@ pub(super) async fn remove(
         })
         .await?;
     let Some(removed) = removed else {
-        return Ok(crate::files::not_found("Site"));
+        return Ok(false);
     };
-    crate::site_removal::clean_up(&db, removed).await?;
-    Ok(Json(json!({"ok":true})).into_response())
+    crate::site_removal::clean_up(db, removed).await?;
+    Ok(true)
 }
 /// Opens the browser engine's sign-in window and returns the session it ended with.
 /// The frontend saves it through the normal credential update.
@@ -140,18 +241,40 @@ pub(super) async fn sign_in(
     )
 }
 pub(super) async fn test(State(db): State<Database>, Path(id): Path<String>) -> Result<Response> {
-    let Some(site) = site(&db, id).await? else {
+    let Some(found) = account_test(&db, id).await? else {
         return Ok(crate::files::not_found("Site"));
     };
-    let found = access::check(&booru_http::Transport::default(), &site).await;
-    access::record_check(&db, &site, &found).await;
     Ok(Json(found).into_response())
+}
+
+pub async fn account_test(db: &Database, id: String) -> Result<Option<Value>> {
+    let Some(site) = site(db, id).await? else {
+        return Ok(None);
+    };
+    let found = access::check(&booru_http::Transport::default(), &site).await;
+    access::record_check(db, &site, &found).await;
+    Ok(Some(found))
 }
 pub(super) async fn detect(
     p: std::result::Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Response> {
     let v = payload(p)?;
     let base = text(&v, "baseUrl", 2000, true)?.unwrap();
+    Ok(match account_detect(&base).await? {
+        AccountDetection::Found(value) => Json(value).into_response(),
+        AccountDetection::Unknown(value) => {
+            (StatusCode::UNPROCESSABLE_ENTITY, Json(value)).into_response()
+        }
+    })
+}
+
+pub enum AccountDetection {
+    Found(Value),
+    Unknown(Value),
+}
+
+pub async fn account_detect(base: &str) -> Result<AccountDetection> {
+    let base = text(&json!({"baseUrl":base}), "baseUrl", 2000, true)?.unwrap();
     booru_http::url(&base)?;
     if let Some(preset) = presets()
         .as_array()
@@ -160,7 +283,9 @@ pub(super) async fn detect(
         .find(|p| p["baseUrl"].as_str() == Some(base.trim_end_matches('/')))
     {
         let engine = preset["engine"].as_str().unwrap();
-        return Ok(Json(json!({"engine":engine,"confidence":"hostname","credentialSchema":schema(engine),"defaultCapabilities":capabilities(engine),"supportsSessionCookie":matches!(engine,"gelbooru"|"furaffinity"),"sample":null,"attempts":[]})).into_response());
+        return Ok(AccountDetection::Found(
+            json!({"engine":engine,"confidence":"hostname","credentialSchema":schema(engine),"defaultCapabilities":capabilities(engine),"supportsSessionCookie":matches!(engine,"gelbooru"|"furaffinity"),"sample":null,"attempts":[]}),
+        ));
     }
     // Detection probes public reads only; credentials are added after the engine is known.
     let transport = booru_http::Transport::default();
@@ -182,11 +307,22 @@ pub(super) async fn detect(
             enabled: true,
             public: Value::Null,
         };
-        match tokio::time::timeout(remaining.min(PROBE_TIMEOUT), booru_engines::probe(&transport, &site)).await {
-            Ok(Ok(true)) => return Ok(Json(json!({"engine":engine,"confidence":"probe","credentialSchema":schema(engine),"defaultCapabilities":capabilities(engine),"supportsSessionCookie":matches!(*engine,"gelbooru"|"furaffinity"),"sample":null,"attempts":attempts})).into_response()),
+        match tokio::time::timeout(
+            remaining.min(PROBE_TIMEOUT),
+            booru_engines::probe(&transport, &site),
+        )
+        .await
+        {
+            Ok(Ok(true)) => {
+                return Ok(AccountDetection::Found(
+                    json!({"engine":engine,"confidence":"probe","credentialSchema":schema(engine),"defaultCapabilities":capabilities(engine),"supportsSessionCookie":matches!(*engine,"gelbooru"|"furaffinity"),"sample":null,"attempts":attempts}),
+                ))
+            }
             Ok(Ok(false)) => attempts.push(json!({"engine":engine,"status":"no-match"})),
             Ok(Err(_)) | Err(_) => attempts.push(json!({"engine":engine,"status":"network-error"})),
         }
     }
-    Ok((StatusCode::UNPROCESSABLE_ENTITY,Json(json!({"error":"unknown","message":"The site's engine could not be identified. Choose its engine manually.","attempts":attempts,"tried":ENGINES}))).into_response())
+    Ok(AccountDetection::Unknown(
+        json!({"error":"unknown","message":"The site's engine could not be identified. Choose its engine manually.","attempts":attempts,"tried":ENGINES}),
+    ))
 }

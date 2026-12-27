@@ -16,7 +16,7 @@ use std::{collections::BTreeSet, future::Future, path::PathBuf, sync::Mutex};
 pub(crate) const HOUR: i64 = 60 * 60;
 pub(crate) const DAY: i64 = 24 * HOUR;
 /// The sizes Settings → Extra offers, in GB; 0 keeps everything.
-pub(crate) const LIMITS_GB: [u64; 5] = [1, 3, 5, 10, 0];
+pub const LIMITS_GB: [u64; 5] = [1, 3, 5, 10, 0];
 pub(crate) const DEFAULT_LIMIT_GB: u64 = 3;
 const GB: u64 = 1024 * 1024 * 1024;
 /// A full cache frees down to this share of the limit, so it does not clean at every write.
@@ -51,7 +51,7 @@ async fn usage(State(db): State<Database>) -> Result<Json<Value>> {
     Ok(Json(json!({ "bytes": bytes })))
 }
 
-fn used(c: &rusqlite::Connection) -> Result<u64> {
+pub fn used(c: &rusqlite::Connection) -> Result<u64> {
     Ok(
         c.query_row("SELECT bytes FROM cache_usage WHERE id = 1", [], |r| {
             r.get::<_, i64>(0)

@@ -43,6 +43,16 @@ pub(crate) use {cached::*, signing::*};
 
 mod decorate;
 mod handlers;
+mod native;
+pub(crate) use native::sign_native_files;
+pub use native::{
+    explore_image, explore_pool_page, explore_post, explore_post_comments, explore_post_pools,
+    explore_post_relations, explore_post_tags, explore_post_text, explore_search, explore_sites,
+    explore_video, ExploreComment, ExplorePage, ExplorePoolNavigator, ExplorePoolPage,
+    ExplorePoolPost, ExplorePost, ExplorePostTags, ExplorePostText, ExploreQuery,
+    ExploreReadPreferences, ExploreRelatedPost, ExploreSite, ExploreSiteError, ExploreSort,
+    ExploreTag, ExploreWindow,
+};
 pub(crate) use {decorate::*, handlers::*};
 const MAX_POOLS: usize = 20;
 const MAX_POOL_POSTS: usize = 100_000;

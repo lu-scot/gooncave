@@ -61,7 +61,7 @@ export function TrashSettings() {
     client.invalidateQueries({ queryKey: queryKeys.files.all })
   ]);
   const restore = useMutation({ mutationFn: api.restoreFile, onSuccess: changed });
-  const empty = useMutation({ mutationFn: api.emptyTrash, onSuccess: changed });
+  const empty = useMutation({ mutationFn: api.emptyTrash, onSettled: changed });
   useErrorToast(restore.error ?? empty.error);
 
   if (trash.isPending) return <p className="text-muted-foreground text-sm" role="status">Loading the trash…</p>;

@@ -96,6 +96,22 @@ pub(crate) async fn cached_pool_navigators(
     serde_json::from_value(pools).map_err(|_| Error::Storage("Cached pools are damaged.".into()))
 }
 
+/// A post with the categories and full media address supplied by the detail response.
+pub(super) async fn cached_post_tags(
+    db: &Database,
+    t: &Transport,
+    site: &Site,
+    id: &str,
+) -> Result<Option<Value>> {
+    let key = format!("tags:{}:{id}", site.id);
+    let (t, site, id) = (t.clone(), site.clone(), id.to_owned());
+    let post = cache::remember(db, &key, Keep::Revalidate(cache::DAY), move || async move {
+        Ok(json!(tagged_post(&t, &site, &id).await?))
+    })
+    .await?;
+    Ok((!post.is_null()).then_some(post))
+}
+
 pub(crate) async fn tagged_post(
     transport: &Transport,
     site: &Site,

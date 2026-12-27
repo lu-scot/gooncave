@@ -3,7 +3,7 @@
 use super::*;
 
 /// The root folder and each of its direct subfolders, as stored rows `(id, path)`.
-pub(super) async fn sync_folders(database: &Database) -> Result<Vec<(String, PathBuf)>> {
+async fn sync_folders(database: &Database) -> Result<(Vec<(String, PathBuf)>, bool)> {
     let root = database.library().root.clone();
     database.library().resolve_folder(&root)?;
     let mut children = Vec::new();
@@ -13,7 +13,7 @@ pub(super) async fn sync_folders(database: &Database) -> Result<Vec<(String, Pat
             children.push(entry.path());
         }
     }
-    let (folders, orphans) = database
+    let (folders, orphans, removed) = database
         .call(move |connection| {
             let transaction = connection.transaction()?;
             let mut managed = vec![root.clone()];
@@ -76,6 +76,7 @@ pub(super) async fn sync_folders(database: &Database) -> Result<Vec<(String, Pat
                 stale
             };
             let mut orphans = Vec::new();
+            let removed = !stale.is_empty();
             for folder in stale {
                 let ids: Vec<String> = {
                     let mut statement =
@@ -89,25 +90,34 @@ pub(super) async fn sync_folders(database: &Database) -> Result<Vec<(String, Pat
                 transaction.execute("DELETE FROM folders WHERE id = ?1", [&folder])?;
             }
             transaction.commit()?;
-            Ok((folders, orphans))
+            Ok((folders, orphans, removed))
         })
         .await?;
     remove_thumbnails(&database.library().thumbnails, orphans).await;
-    Ok(folders)
+    Ok((folders, removed))
 }
 
 /// Scans every managed folder: imports new and changed files, drops rows of removed ones.
 pub async fn scan(database: &Database) -> Result<()> {
+    scan_with_progress(database, || {}).await.map(|_| ())
+}
+
+/// Calls `published` after each changed file becomes readable. Returns whether
+/// the gallery needs refreshing, including removals and partial folder scans.
+pub async fn scan_with_progress(
+    database: &Database,
+    mut published: impl FnMut() + Send,
+) -> Result<bool> {
     let _scanning = database.scan.lock.read().await;
     database.scan.running.store(true, Ordering::Relaxed);
-    let result = scan_all(database).await;
+    let result = scan_all(database, &mut published).await;
     database.scan.running.store(false, Ordering::Relaxed);
     result
 }
 
-pub(super) async fn scan_all(database: &Database) -> Result<()> {
+async fn scan_all(database: &Database, published: &mut (dyn FnMut() + Send)) -> Result<bool> {
     let root = database.library().root.clone();
-    let folders = sync_folders(database).await?;
+    let (folders, removed) = sync_folders(database).await?;
     database
         .scan
         .found
@@ -121,7 +131,7 @@ pub(super) async fn scan_all(database: &Database) -> Result<()> {
         .collect();
     let mut changed = false;
     for (folder, path) in folders {
-        let result = scan_folder(database, &folder, &path, &subfolders).await;
+        let result = scan_folder(database, &folder, &path, &subfolders, published).await;
         // A folder that failed partway may have imported or removed files before the error.
         let folder_changed = !matches!(result, Ok(false));
         changed |= folder_changed;
@@ -143,7 +153,7 @@ pub(super) async fn scan_all(database: &Database) -> Result<()> {
     if changed {
         crate::duplicate_policy::notify(database, "local-library-changed").await;
     }
-    Ok(())
+    Ok(changed || removed)
 }
 
 pub(super) fn media_paths(
@@ -188,11 +198,12 @@ pub(super) fn media_paths(
     Ok(())
 }
 
-pub(super) async fn scan_folder(
+async fn scan_folder(
     database: &Database,
     folder: &str,
     directory: &Path,
     subfolders: &HashSet<PathBuf>,
+    published: &mut (dyn FnMut() + Send),
 ) -> Result<bool> {
     database.library().resolve_folder(directory)?;
     let id = folder.to_owned();
@@ -239,7 +250,11 @@ pub(super) async fn scan_folder(
         let path_text = path.to_string_lossy().into_owned();
         seen.insert(path_text.clone());
         match import(database, folder, &path, known.get(&path_text)).await {
-            Ok(imported) => changed |= imported,
+            Ok(true) => {
+                changed = true;
+                published();
+            }
+            Ok(false) => {}
             Err(error) => eprintln!("Cannot import {}: {error}", path.display()),
         }
     }

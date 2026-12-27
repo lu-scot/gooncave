@@ -39,6 +39,14 @@ pub(crate) fn forget_deleted(c: &mut Connection, ids: &[String]) -> Result<Vec<S
 
 /// Moves a file to the trash, or deletes it for good at once when the trash is off.
 pub(crate) async fn delete(db: &Database, id: &str) -> Result<bool> {
+    delete_checked(db, id, None).await
+}
+
+pub async fn delete_checked(
+    db: &Database,
+    id: &str,
+    expected: Option<(String, bool)>,
+) -> Result<bool> {
     let lookup = id.to_owned();
     let found = db
         .call(move |c| {
@@ -56,9 +64,12 @@ pub(crate) async fn delete(db: &Database, id: &str) -> Result<bool> {
     let Some((sha, trash)) = found else {
         return Ok(false);
     };
-    if trash {
-        unfavorite(db, &sha).await?;
-    } else {
+    if expected.is_some_and(|(hash, enabled)| hash != sha || enabled != trash) {
+        return Err(Error::Invalid(
+            "The file or trash setting changed. Refresh the Library and confirm again.".into(),
+        ));
+    }
+    if !trash {
         let folder = match sync::connected_folder(db).await {
             Ok(folder) => folder,
             Err(error) => {
@@ -67,20 +78,16 @@ pub(crate) async fn delete(db: &Database, id: &str) -> Result<bool> {
             }
         };
         purge_one(db, folder.as_ref(), &sha).await?;
+        return Ok(true);
     }
-    // A file deleted for good keeps an expired entry, so other devices delete it too.
-    let at = if trash {
-        NOW.to_owned()
-    } else {
-        purge_before()
-    };
+    unfavorite(db, &sha).await?;
     // The duplicate policy deletes a copy under this lock, after checking that the file it keeps
     // is not in the trash.
     let _writes = db.favorites.writes.lock().await;
     db.call(move |c| {
         c.execute(
             &format!(
-                "INSERT INTO trash (sha256, trashed_at) VALUES (?1, {at})
+                "INSERT INTO trash (sha256, trashed_at) VALUES (?1, {NOW})
                 ON CONFLICT(sha256) DO UPDATE SET trashed_at = excluded.trashed_at"
             ),
             [sha],
@@ -180,6 +187,31 @@ pub(super) async fn purge(db: &Database, folder: Option<&Folder>) -> Result<()> 
     Ok(())
 }
 
+/// Runs the shared Trash pass at startup and once a minute without starting originals transfer.
+pub async fn watch_trash(db: Database, mut changed: impl FnMut() + Send) {
+    use std::sync::atomic::Ordering;
+
+    loop {
+        let previous = db.library_version.load(Ordering::Relaxed);
+        let folder = match sync::connected_folder(&db).await {
+            Ok(folder) => folder,
+            Err(error) => {
+                eprintln!(
+                    "[developer] Could not reach the sync folder while purging Trash: {error}"
+                );
+                None
+            }
+        };
+        if let Err(error) = purge(&db, folder.as_ref()).await {
+            eprintln!("[developer] Could not purge expired Trash: {error}");
+        }
+        if db.library_version.load(Ordering::Relaxed) != previous {
+            changed();
+        }
+        tokio::time::sleep(PERIOD).await;
+    }
+}
+
 /// Deletes from the sync folder the originals and thumbnails of files deleted for good. A device
 /// that was offline when it purged a file leaves its copy behind; this removes it.
 pub(super) async fn purge_folder(db: &Database, folder: &Folder, listing: &Listing) -> Result<()> {
@@ -214,9 +246,59 @@ pub(super) async fn purge_folder(db: &Database, folder: &Folder, listing: &Listi
     Ok(())
 }
 
+async fn verify_local_copy(db: &Database, id: &str, path: &Path, sha: &str) -> Result<bool> {
+    let checked = path.to_owned();
+    let digest = tokio::task::spawn_blocking(move || {
+        if !checked.try_exists()? {
+            return Ok(None);
+        }
+        library::sha256_of(&checked).map(Some)
+    })
+    .await
+    .map_err(|error| Error::Storage(error.to_string()))??;
+    let Some(digest) = digest else {
+        return Ok(false);
+    };
+    if digest != sha {
+        let (id, expected) = (id.to_owned(), sha.to_owned());
+        // A replacement may have the same size and timestamp. Force the next scan to hash it.
+        db.call(move |c| {
+            c.execute(
+                "UPDATE files SET mtime = '' WHERE id = ?1 AND sha256 = ?2",
+                params![id, expected],
+            )?;
+            Ok(())
+        })
+        .await?;
+        return Err(Error::Storage(
+            "A file changed on disk. Scan the Library again before deleting it.".into(),
+        ));
+    }
+    Ok(true)
+}
+
+async fn remove_local_copy(db: &Database, id: &str, path: &Path, sha: &str) -> Result<()> {
+    // Removing favorites can wait on a remote site. A second check protects a replacement while
+    // we were waiting, and only the rows for originals already gone are reconciled on failure.
+    if !verify_local_copy(db, id, path, sha).await? {
+        return Ok(());
+    }
+    match tokio::fs::remove_file(path).await {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => {
+            eprintln!("Cannot delete {}: {error}", path.display());
+            Err(Error::Storage("GoonCave could not delete the file from disk. Check that the library folder is writable, then try again.".into()))
+        }
+    }
+}
+
 /// Removes the file from its booru favorites, then deletes every copy on this device and the
 /// folder's original. A favorite that cannot be removed keeps the file for the next try.
 pub(super) async fn purge_one(db: &Database, folder: Option<&Folder>, sha: &str) -> Result<()> {
+    // Copy discovery and row cleanup must not race a library scan or duplicate replacement.
+    let scan = db.scan.lock.write().await;
+    let writes = db.favorites.writes.lock().await;
     let lookup = sha.to_owned();
     let copies: Vec<(String, String, String, String)> = db
         .call(move |c| {
@@ -232,9 +314,16 @@ pub(super) async fn purge_one(db: &Database, folder: Option<&Folder>, sha: &str)
             Ok(rows)
         })
         .await?;
-    // Held until the files are gone, so the duplicate policy cannot delete a copy in favor of one
-    // of them.
-    let writes = db.favorites.writes.lock().await;
+    let mut local = Vec::new();
+    for (id, path, root, location) in &copies {
+        if location == "LOCAL" {
+            let path = db
+                .library()
+                .resolve_file(Path::new(root), Path::new(path))?;
+            verify_local_copy(db, id, &path, sha).await?;
+            local.push((id.clone(), path));
+        }
+    }
     let check = sha.to_owned();
     let replaced: bool = db
         .call(move |c| {
@@ -250,35 +339,43 @@ pub(super) async fn purge_one(db: &Database, folder: Option<&Folder>, sha: &str)
             favorite_library::reverse_before_delete(db, Path::new(path)).await?;
         }
     }
-    for (_, path, root, location) in &copies {
-        if location != "LOCAL" {
-            continue;
+    let mut ids = Vec::new();
+    let mut failure = None;
+    for (id, path) in local {
+        if let Err(error) = remove_local_copy(db, &id, &path, sha).await {
+            failure = Some(error);
+            break;
         }
-        let path = db
-            .library()
-            .resolve_file(Path::new(root), Path::new(path))?;
-        match tokio::fs::remove_file(&path).await {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(error) => {
-                eprintln!("Cannot delete {}: {error}", path.display());
-                return Err(Error::Storage("GoonCave could not delete the file from disk. Check that the library folder is writable, then try again.".into()));
-            }
-        }
+        ids.push(id);
     }
-    let ids: Vec<String> = copies.into_iter().map(|(id, ..)| id).collect();
+    let complete = failure.is_none();
+    if complete {
+        ids = copies.into_iter().map(|(id, ..)| id).collect();
+    }
     let kept = sha.to_owned();
     let orphans = db
         .call(move |c| {
             let tx = c.transaction()?;
             let orphans = library::forget_files(&tx, &ids)?;
-            tx.execute("DELETE FROM kept_files WHERE sha256 = ?1", [kept])?;
+            if complete {
+                tx.execute("DELETE FROM kept_files WHERE sha256 = ?1", [&kept])?;
+                tx.execute(
+                    &format!("INSERT INTO trash (sha256, trashed_at) VALUES (?1, {})
+                              ON CONFLICT(sha256) DO UPDATE SET trashed_at = MIN(trashed_at,excluded.trashed_at)",
+                              purge_before()),
+                    [&kept],
+                )?;
+            }
             tx.commit()?;
             Ok(orphans)
         })
         .await?;
     drop(writes);
+    drop(scan);
     library::remove_thumbnails(&db.library().thumbnails, orphans).await;
+    if let Some(error) = failure {
+        return Err(error);
+    }
     // The folder copy goes now when the folder answers; otherwise the next pass of any device
     // removes it (see `purge_folder`).
     if let Some(folder) = folder {

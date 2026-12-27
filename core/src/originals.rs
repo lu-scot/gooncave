@@ -36,6 +36,8 @@ mod previews;
 mod queue;
 mod routes;
 mod trash;
+pub use routes::{empty_trash, restore_file, set_trash_enabled, trash_enabled, trash_page};
+pub use trash::{delete_checked, watch_trash};
 pub(crate) use {motion::*, previews::*, queue::*, routes::*, trash::*};
 
 mod fetch;
@@ -46,7 +48,7 @@ use upload::*;
 /// The library subfolder that holds originals fetched from sync.
 pub(crate) const SYNCED_DIR: &str = "Synced";
 /// How long a deleted file can be restored.
-pub(crate) const TRASH_DAYS: i64 = 14;
+pub const TRASH_DAYS: i64 = 14;
 
 /// SQL for the time a file trashed now is deleted for good: `trashed_at` at or before it.
 pub(crate) fn purge_before() -> String {

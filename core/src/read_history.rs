@@ -19,12 +19,18 @@ const MAX_PAGE_SIZE: usize = 100;
 const MAX_SNAPSHOT_BYTES: usize = 16384;
 const MAX_TAGS: usize = 512;
 const MAX_SEARCH_TAGS: usize = 16;
-const MAX_REMOVED: usize = 500;
+pub const MAX_HISTORY_REMOVALS: usize = 500;
 const MAX_URL_LENGTH: usize = 2048;
 const MAX_TEXT_LENGTH: usize = 256;
 const MAX_POOLS: usize = 64;
 /// `siteId` of a History entry that is a Gallery file; the file's id is its `remoteId`.
-const LIBRARY_SITE: &str = "library";
+pub(crate) const LIBRARY_SITE: &str = "library";
+
+mod native;
+pub use native::{
+    explore_history, remove_explore_history, set_explore_history_enabled, ExploreHistoryEntry,
+    ExploreHistoryPage, ExploreHistoryQuery,
+};
 
 pub(crate) fn routes() -> Router<Database> {
     Router::new()
@@ -45,16 +51,20 @@ pub(crate) fn snapshot(key: &[u8], site_id: &str, remote_id: &str, post: &Value)
     for field in ["previewUrl", "sampleUrl", "fileUrl"] {
         let url = match post.get(field) {
             None | Some(Value::Null) => Value::Null,
-            Some(Value::String(url)) if url.len() <= MAX_URL_LENGTH => {
-                if url.starts_with("https://") || url.starts_with("http://") {
-                    json!(url)
+            Some(Value::String(url)) => {
+                let raw = if url.starts_with("https://") || url.starts_with("http://") {
+                    url.clone()
                 } else {
                     let (site, raw) = explore::verified_media(key, url)?;
                     if site != site_id {
                         return None;
                     }
-                    json!(raw)
+                    raw
+                };
+                if raw.len() > MAX_URL_LENGTH {
+                    return None;
                 }
+                json!(raw)
             }
             _ => return None,
         };
@@ -193,10 +203,18 @@ async fn history(
     State(db): State<Database>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
-    let limit = page_size(&query)?;
-    let after = cursor(&query)?;
-    let tags = search_tags(&query)?;
-    let since = since(&query)?;
+    read_history_page(&db, &query, false).await.map(Json)
+}
+
+async fn read_history_page(
+    db: &Database,
+    query: &HashMap<String, String>,
+    require_tracking: bool,
+) -> Result<Value> {
+    let limit = page_size(query)?;
+    let after = cursor(query)?;
+    let tags = search_tags(query)?;
+    let since = since(query)?;
     let wanted: Option<HashSet<String>> = query.get("sites").map(|ids| {
         ids.split(',')
             .filter(|id| !id.is_empty())
@@ -204,7 +222,7 @@ async fn history(
             .collect()
     });
     // A mark of a deleted site has nothing to show.
-    let sites: HashMap<String, boorus::Site> = boorus::sites(&db)
+    let sites: HashMap<String, boorus::Site> = boorus::sites(db)
         .await?
         .into_iter()
         .filter(|site| wanted.as_ref().is_none_or(|ids| ids.contains(&site.id)))
@@ -213,6 +231,9 @@ async fn history(
     let site_ids: Vec<String> = sites.keys().cloned().collect();
     let rows: Vec<(String, String, Option<String>)> = db
         .call(move |c| {
+            if require_tracking && !crate::settings::read_tracking_enabled(c)? {
+                return Ok(Vec::new());
+            }
             let numbered = |from: usize, count: usize| {
                 (from..from + count)
                     .map(|index| format!("?{index}"))
@@ -278,6 +299,9 @@ async fn history(
             Ok(rows)
         })
         .await?;
+    if rows.is_empty() {
+        return Ok(json!({"posts": [], "nextCursor": null}));
+    }
     let more = rows.len() > limit;
     let rows = &rows[..rows.len().min(limit)];
     let next_cursor = more
@@ -305,26 +329,26 @@ async fn history(
         post["voted"] = Value::Null;
         by_site.entry(site).or_default().push(post);
     }
-    let key = explore::media_key(&db).await?;
+    let key = explore::media_key(db).await?;
     let mut shown: HashMap<String, Value> = HashMap::new();
     for (site, posts) in by_site {
         let Some(site_row) = sites.get(site) else {
             continue;
         };
-        for post in explore::decorate(&db, site_row, posts, &key).await? {
+        for post in explore::decorate(db, site_row, posts, &key).await? {
             shown.insert(
                 format!("{site}:{}", post["remoteId"].as_str().unwrap_or_default()),
                 post,
             );
         }
     }
-    shown.extend(opened_entries(&db, opened).await?);
-    with_library_copies(&db, &mut shown).await?;
+    shown.extend(opened_entries(db, opened).await?);
+    with_library_copies(db, &mut shown).await?;
     let posts: Vec<Value> = rows
         .iter()
         .filter_map(|(key, _, _)| shown.remove(key))
         .collect();
-    Ok(Json(json!({"posts": posts, "nextCursor": next_cursor})))
+    Ok(json!({"posts": posts, "nextCursor": next_cursor}))
 }
 
 /// Takes entries out of History by dropping their read marks, so the posts count as unread again.
@@ -333,29 +357,38 @@ async fn remove(
     State(db): State<Database>,
     payload: std::result::Result<Json<Value>, axum::extract::rejection::JsonRejection>,
 ) -> Result<Json<Value>> {
-    let invalid = || {
-        Error::Invalid(format!(
-            "Send entries: 1 through {MAX_REMOVED} History keys of the form site:id."
-        ))
-    };
-    let Json(body) = payload.map_err(|_| invalid())?;
-    let entries: Vec<(String, String)> = body
+    let Json(body) = payload.map_err(|_| invalid_removal())?;
+    let entries = body
         .get("entries")
         .and_then(Value::as_array)
-        .filter(|entries| (1..=MAX_REMOVED).contains(&entries.len()))
-        .and_then(|entries| {
-            entries
-                .iter()
-                .map(|entry| {
-                    let (site, id) = entry
-                        .as_str()
-                        .filter(|entry| entry.len() <= MAX_TEXT_LENGTH)?
-                        .split_once(':')?;
-                    (!site.is_empty() && !id.is_empty()).then(|| (site.to_owned(), id.to_owned()))
-                })
-                .collect()
+        .ok_or_else(invalid_removal)?;
+    let removed = remove_entries(&db, entries.len(), entries.iter().map(Value::as_str)).await?;
+    Ok(Json(json!({"removed": removed})))
+}
+
+fn invalid_removal() -> Error {
+    Error::Invalid(format!(
+        "Send entries: 1 through {MAX_HISTORY_REMOVALS} History keys of the form site:id."
+    ))
+}
+
+async fn remove_entries<'a>(
+    db: &Database,
+    count: usize,
+    entries: impl Iterator<Item = Option<&'a str>>,
+) -> Result<usize> {
+    if !(1..=MAX_HISTORY_REMOVALS).contains(&count) {
+        return Err(invalid_removal());
+    }
+    let entries: Vec<_> = entries
+        .map(|entry| {
+            let (site, id) = entry
+                .filter(|entry| entry.len() <= MAX_TEXT_LENGTH)?
+                .split_once(':')?;
+            (!site.is_empty() && !id.is_empty()).then(|| (site.to_owned(), id.to_owned()))
         })
-        .ok_or_else(invalid)?;
+        .collect::<Option<_>>()
+        .ok_or_else(invalid_removal)?;
     db.call(move |c| {
         let tx = c.transaction()?;
         let mut removed = 0;
@@ -373,7 +406,7 @@ async fn remove(
             };
         }
         tx.commit()?;
-        Ok(Json(json!({"removed": removed})))
+        Ok(removed)
     })
     .await
 }

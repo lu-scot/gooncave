@@ -148,3 +148,60 @@ async fn missing_credentials_and_unsupported_engines_fail_before_network() {
         .to_string()
         .contains("supports voting"));
 }
+
+#[tokio::test]
+async fn native_vote_validates_site_post_score_and_credentials() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|conn| {
+        let add = "INSERT INTO user_booru_sites
+            (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
+            VALUES (?1,?2,?1,?3,?4,0,1,0,'now','now')";
+        for (site, engine) in [("browse-only", "e621"), ("unsupported", "gelbooru")] {
+            conn.execute(
+                add,
+                rusqlite::params![
+                    site,
+                    crate::db::OWNER_ID,
+                    engine,
+                    format!("https://{site}.example.invalid")
+                ],
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+
+    for (site, post, score, expected) in [
+        ("", "7", 1, "Choose a site to vote on."),
+        ("browse-only", "../7", 1, "Choose a valid post to vote on."),
+        (
+            "browse-only",
+            "7",
+            2,
+            "Choose an up vote, down vote or remove vote.",
+        ),
+        ("removed", "7", -1, "This site is no longer configured."),
+        (
+            "unsupported",
+            "7",
+            0,
+            "Enable a site that supports voting in Accounts.",
+        ),
+        (
+            "browse-only",
+            "7",
+            1,
+            "Save your username and API key in Accounts before voting.",
+        ),
+    ] {
+        assert!(
+            matches!(
+                vote_explore_post(&db, site, post, score).await,
+                Err(Error::Invalid(message)) if message == expected
+            ),
+            "unexpected result for {site:?} {post:?} {score}"
+        );
+    }
+}

@@ -6,16 +6,14 @@ use crate::{
     Error, Result,
 };
 
+pub(crate) const READ_TRACKING_KEY: &str = "extra.galleryUnreadOnlyEnabled";
+
 const EXTRA_KEYS: &[(&str, &str, bool)] = &[
     ("gamesTabEnabled", "extra.gamesTabEnabled", true),
     // Stored under the name it had when stars were called votes; synced devices share it.
     ("starsEnabled", "extra.voteSystemEnabled", false),
     ("autoVoteOnFavorite", "extra.autoVoteOnFavorite", true),
-    (
-        "readTrackingEnabled",
-        "extra.galleryUnreadOnlyEnabled",
-        true,
-    ),
+    ("readTrackingEnabled", READ_TRACKING_KEY, true),
     (
         "exploreStackDuplicates",
         "extra.exploreStackDuplicates",
@@ -30,6 +28,30 @@ const EXTRA_KEYS: &[(&str, &str, bool)] = &[
 
 /// How many searches Explore remembers.
 const RECENT_SEARCHES: usize = 20;
+
+pub fn recent_searches(
+    connection: &mut Connection,
+    submitted: Option<&str>,
+) -> Result<Vec<String>> {
+    let mut list: Vec<String> =
+        serde_json::from_value(read(connection, "explore")?["recentSearches"].take())
+            .map_err(|_| Error::Storage("Invalid recent searches list.".into()))?;
+    if let Some(term) = submitted.map(str::trim).filter(|s| !s.is_empty()) {
+        if list.first().is_none_or(|first| first != term) {
+            list.retain(|entry| entry != term);
+            list.insert(0, term.to_owned());
+            list.truncate(RECENT_SEARCHES);
+            update(connection, "explore", json!({"recentSearches":list}))?;
+        }
+    }
+    Ok(list)
+}
+
+pub(crate) fn read_tracking_enabled(connection: &Connection) -> Result<bool> {
+    read_setting(connection, READ_TRACKING_KEY, &json!(true))?
+        .as_bool()
+        .ok_or_else(|| Error::Storage("Saved History preference is invalid.".into()))
+}
 
 pub fn read(connection: &Connection, section: &str) -> Result<Value> {
     let value = match section {
@@ -76,6 +98,28 @@ pub fn read(connection: &Connection, section: &str) -> Result<Value> {
         ));
     }
     Ok(value)
+}
+
+pub async fn apply_settings(
+    database: &crate::db::Database,
+    section: String,
+    patch: Value,
+) -> Result<Value> {
+    let limit_changed = section == "extra" && patch.get("cacheLimitGb").is_some();
+    let best_quality_on = section == "extra" && patch.get("keepBestQuality") == Some(&json!(true));
+    let updated = database
+        .call(move |connection| update(connection, &section, patch))
+        .await?;
+    if best_quality_on {
+        crate::best_quality::wake();
+    }
+    // The new limit is saved either way; the next write trims again.
+    if limit_changed {
+        if let Err(error) = crate::cache::evict(database).await {
+            eprintln!("[developer] Cannot fit the cache to its new limit: {error}");
+        }
+    }
+    Ok(updated)
 }
 
 pub fn update(connection: &mut Connection, section: &str, patch: Value) -> Result<Value> {
@@ -208,8 +252,21 @@ mod tests {
             assert_eq!(read(c, "explore")?["recentSearches"], json!([]));
             update(c, "explore", json!({"recentSearches": ["fox"]}))?;
             assert_eq!(read(c, "explore")?["recentSearches"], json!(["fox"]));
+            assert_eq!(
+                recent_searches(c, Some("  wolf fox "))?,
+                ["wolf fox", "fox"]
+            );
+            assert_eq!(recent_searches(c, Some("fox"))?, ["fox", "wolf fox"]);
+            assert_eq!(recent_searches(c, Some(" "))?, ["fox", "wolf fox"]);
             let many: Vec<String> = (0..=RECENT_SEARCHES).map(|n| n.to_string()).collect();
             assert!(update(c, "explore", json!({"recentSearches": many})).is_err());
+            for term in &many {
+                recent_searches(c, Some(term))?;
+            }
+            assert_eq!(
+                recent_searches(c, None)?,
+                many[1..].iter().rev().cloned().collect::<Vec<_>>()
+            );
             assert!(update(c, "explore", json!({"recentSearches": [""]})).is_err());
             Ok(())
         })

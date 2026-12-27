@@ -1,0 +1,382 @@
+mod extra;
+mod root;
+
+use super::{App, Gallery, Order, Request};
+use crate::viewer::DoubleTap;
+use gooncave_core::{apply_settings, db::Database, set_trash_enabled, TRASH_DAYS};
+use makepad_widgets::*;
+use serde_json::json;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Change {
+    Columns(usize),
+    FullscreenActions(bool),
+    PullFullscreen(bool),
+    DoubleTap(DoubleTap),
+    VideoSkip(u32),
+    DebugInfo(bool),
+    CacheLimit(u64),
+    Stars(bool),
+    AutoVote(bool),
+    Trash(bool),
+    History(bool),
+}
+
+impl Change {
+    pub async fn save(self, db: &Database) -> Result<Self, String> {
+        let patch = match self {
+            Self::History(enabled) => {
+                return gooncave_core::set_explore_history_enabled(db, enabled)
+                    .await
+                    .map(|_| self)
+                    .map_err(|e| e.to_string())
+            }
+            Self::Trash(enabled) => {
+                return set_trash_enabled(db, enabled)
+                    .await
+                    .map(|_| self)
+                    .map_err(|e| e.to_string())
+            }
+            Self::Columns(value) => json!({"maxGridColumns":value}),
+            Self::DebugInfo(value) => json!({"debugInfo":value}),
+            Self::CacheLimit(value) => json!({"cacheLimitGb":value}),
+            Self::FullscreenActions(value) => json!({"fullscreenActions":value}),
+            Self::PullFullscreen(value) => json!({"pullFullscreen":value}),
+            Self::DoubleTap(value) => json!({"doubleTap":value}),
+            Self::VideoSkip(value) => json!({"videoSkipSeconds":value}),
+            Self::Stars(enabled) => json!({"starsEnabled":enabled}),
+            Self::AutoVote(enabled) => json!({"autoVoteOnFavorite":enabled}),
+        };
+        apply_settings(db, "extra".into(), patch)
+            .await
+            .map(|_| self)
+            .map_err(|e| e.to_string())
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Panel {
+    pub open: bool,
+    pub(super) open_extra: bool,
+    pub(super) extra: bool,
+    pub(super) from_trash: bool,
+    root: root::Root,
+    extra_ui: extra::Extra,
+    pub tracking: bool,
+    pub debug_info: bool,
+    pub cache_usage: Option<Result<u64, String>>,
+    pub cache_limit: u64,
+    pub fullscreen_actions: bool,
+    pub pull_fullscreen: bool,
+    pub double_tap: DoubleTap,
+    pub video_skip: u32,
+    confirming: bool,
+    pub pending: usize,
+    pub saved: Vec<Result<Change, String>>,
+    error: Option<String>,
+}
+
+impl Gallery {
+    fn refresh_cache_usage(&mut self, cx: &Cx) {
+        self.settings.cache_usage = None;
+        if self.settings.debug_info && self.settings.extra {
+            self.request(cx, Request::CacheUsage);
+        }
+    }
+
+    fn apply_setting(&mut self, cx: &mut Cx, change: Change) {
+        match change {
+            Change::History(enabled) => self.settings.tracking = enabled,
+            Change::DebugInfo(value) => {
+                self.settings.debug_info = value;
+                self.refresh_cache_usage(cx);
+            }
+            Change::CacheLimit(gb) => {
+                self.settings.cache_limit = gb;
+                self.refresh_cache_usage(cx);
+            }
+            Change::FullscreenActions(value) => self.settings.fullscreen_actions = value,
+            Change::PullFullscreen(value) => self.settings.pull_fullscreen = value,
+            Change::DoubleTap(action) => self.settings.double_tap = action,
+            Change::VideoSkip(seconds) => self.settings.video_skip = seconds,
+            Change::Trash(enabled) => self.trash.enabled = Some(enabled),
+            Change::Columns(columns) => {
+                self.max_columns = columns;
+                self.grid = None;
+                self.area.redraw(cx);
+            }
+            Change::AutoVote(enabled) => self.post_favorites.auto_vote = enabled,
+            Change::Stars(enabled) => {
+                self.stars_enabled = enabled;
+                if !enabled && self.query.order == Order::Stars {
+                    let mut query = self.query.clone();
+                    query.order = Order::Newest;
+                    self.close_viewer(cx, false);
+                    self.search(cx, query);
+                }
+            }
+        }
+    }
+}
+
+impl App {
+    fn navigate_from_settings(&self, cx: &mut Cx, g: &mut Gallery, i: usize) {
+        use super::explore::Feed;
+        g.settings.open = false;
+        g.settings.extra = false;
+        g.settings.root = root::Root::default();
+        self.ui.widget(cx, ids!(bottom_bar)).set_visible(cx, true);
+        match i {
+            1 => g.open_explore(cx, None),
+            2 => g.open_feed(cx, None, Feed::Subscriptions),
+            3 => g.open_feed(cx, None, Feed::History),
+            _ => g.area.redraw(cx),
+        }
+    }
+
+    pub(super) fn settings_events(&self, cx: &mut Cx, event: &Event, g: &mut Gallery) -> bool {
+        let opening = !g.settings.open;
+        if opening {
+            if !std::mem::take(&mut g.chrome.settings) {
+                return false;
+            }
+            g.chrome.close_overlay(false);
+            if !g.ready {
+                return true;
+            }
+            if g.explore.open {
+                g.close_explore(cx);
+            }
+            g.settings.open = true;
+            g.settings.extra = std::mem::take(&mut g.settings.open_extra);
+            g.refresh_cache_usage(cx);
+            g.settings.extra_ui = extra::Extra::default();
+            g.settings.error = None;
+            g.completion.dismiss(cx, true);
+            g.selection.cancel(cx);
+            g.points.clear();
+            cx.set_key_focus(g.area);
+            self.ui.widget(cx, ids!(toolbar)).set_visible(cx, false);
+            self.ui.widget(cx, ids!(bottom_bar)).set_visible(cx, false);
+            g.area.redraw(cx);
+        }
+        if !g.settings.saved.is_empty() {
+            for result in std::mem::take(&mut g.settings.saved) {
+                g.settings.pending = g.settings.pending.saturating_sub(1);
+                match result {
+                    Ok(change) => g.apply_setting(cx, change),
+                    Err(message) => g.settings.error = Some(message),
+                }
+            }
+            g.area.redraw(cx);
+        }
+        let mut close = !opening && super::dismiss_requested(event);
+        if !g.settings.extra && close && g.chrome.drawer {
+            g.chrome.close_overlay(true);
+            close = false;
+        }
+        let frame = g.area.rect(cx);
+        if g.chrome.animate(cx, event, frame) {
+            g.area.redraw(cx);
+        }
+        if !g.settings.extra {
+            if let Event::Actions(actions) = event {
+                if let Some(action) = actions
+                    .iter()
+                    .find_map(|action| action.downcast_ref::<root::Action>().copied())
+                {
+                    match action {
+                        root::Action::Accounts => {
+                            g.settings.open = false;
+                            g.open_accounts(cx);
+                            return true;
+                        }
+                        root::Action::Subscriptions => {
+                            g.open_following(cx);
+                            return true;
+                        }
+                        root::Action::Blacklist => {
+                            g.open_blacklist(cx);
+                            return true;
+                        }
+                        root::Action::Trash => {
+                            g.settings.from_trash = true;
+                            g.chrome.trash = true;
+                            g.settings.open = false;
+                            return false;
+                        }
+                        root::Action::Extra => {
+                            g.settings.extra = true;
+                            g.refresh_cache_usage(cx);
+                            g.settings.extra_ui = extra::Extra::default();
+                            g.area.redraw(cx);
+                            return true;
+                        }
+                        root::Action::Unavailable(name) => {
+                            g.notices.push_back(super::imports::Notice::Error(format!(
+                                "{name} is unavailable in the native preview. Open the installed app to use it."
+                            )));
+                            g.area.redraw(cx);
+                        }
+                        root::Action::Navigate(i) => {
+                            self.navigate_from_settings(cx, g, i);
+                            return false;
+                        }
+                    }
+                }
+            }
+            if close && g.settings.pending == 0 {
+                g.settings.open = false;
+                g.settings.root = root::Root::default();
+                self.ui.widget(cx, ids!(bottom_bar)).set_visible(cx, true);
+                cx.set_key_focus(g.area);
+                g.area.redraw(cx);
+            }
+            return g.settings.open;
+        }
+        use super::chrome::prompt::PromptAction;
+        if g.settings.confirming {
+            let confirm = matches!(event, Event::Actions(a) if PromptAction::Apply.clicked(a));
+            let cancel =
+                close || matches!(event, Event::Actions(a) if PromptAction::Cancel.clicked(a));
+            if confirm || cancel {
+                g.settings.confirming = false;
+                g.dialog = None;
+                if confirm && !cancel {
+                    g.flush_reads(cx);
+                    g.settings.pending += 1;
+                    g.request(cx, Request::Save(Change::History(false)));
+                }
+                g.area.redraw(cx);
+            }
+            return true;
+        }
+        if close && g.settings.extra_ui.dismiss_picker() {
+            g.area.redraw(cx);
+            return true;
+        }
+        if let Event::Actions(actions) = event {
+            if let Some(action) = actions
+                .iter()
+                .find_map(|action| action.downcast_ref::<extra::Action>().copied())
+            {
+                match action {
+                    extra::Action::Back => close = true,
+                    extra::Action::Navigate(i) if g.settings.pending == 0 => {
+                        self.navigate_from_settings(cx, g, i);
+                        return false;
+                    }
+                    extra::Action::Change(change) if g.settings.pending == 0 => {
+                        g.settings.error = None;
+                        if change == Change::History(false) {
+                            g.settings.confirming = true;
+                        } else {
+                            g.settings.pending += 1;
+                            g.request(cx, Request::Save(change));
+                        }
+                    }
+                    extra::Action::Select(kind) if g.settings.pending == 0 => {
+                        g.open_extra_picker(kind);
+                    }
+                    extra::Action::Unavailable(name) => {
+                        g.notices.push_back(super::imports::Notice::Error(format!(
+                            "{name} is unavailable in the native preview. Open the installed app to use it."
+                        )));
+                    }
+                    _ => {}
+                }
+                g.area.redraw(cx);
+            }
+        }
+        if close && g.settings.pending == 0 {
+            g.settings.extra = false;
+            g.settings.extra_ui = extra::Extra::default();
+            cx.set_key_focus(g.area);
+            g.area.redraw(cx);
+        }
+        g.settings.open
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::query::Preferences;
+
+    #[tokio::test]
+    async fn history_switch_preserves_unread_filter_across_restarts() {
+        use gooncave_core::ExploreReadPreferences;
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let files = dir.path().join("files");
+        let db = Database::open(&data, &files).unwrap();
+        db.call(|conn| {
+            assert!(!ExploreReadPreferences::load(conn)?.unread_only);
+            ExploreReadPreferences::save_unread(conn, true)
+        })
+        .await
+        .unwrap();
+        Change::History(false).save(&db).await.unwrap();
+        drop(db);
+        let db = Database::open(&data, &files).unwrap();
+        let prefs = db
+            .call(|conn| ExploreReadPreferences::load(conn))
+            .await
+            .unwrap();
+        assert!(!prefs.tracking && prefs.unread_only);
+        Change::History(true).save(&db).await.unwrap();
+        db.call(|conn| {
+            let prefs = ExploreReadPreferences::load(conn)?;
+            assert!(prefs.tracking && prefs.unread_only);
+            ExploreReadPreferences::save_unread(conn, false)?;
+            assert!(!ExploreReadPreferences::load(conn)?.unread_only);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn changes_survive_reopening_and_invalid_columns_leave_preferences_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let files = dir.path().join("files");
+        let db = Database::open(&data, &files).unwrap();
+        assert!(Preferences::load(&db).await.unwrap().auto_vote_on_favorite);
+        assert!(Preferences::load(&db).await.unwrap().read_tracking_enabled);
+        Change::History(false).save(&db).await.unwrap();
+        Change::AutoVote(false).save(&db).await.unwrap();
+        Change::DebugInfo(true).save(&db).await.unwrap();
+        Change::CacheLimit(0).save(&db).await.unwrap();
+        assert!(Change::CacheLimit(2).save(&db).await.is_err());
+        assert!(Preferences::load(&db).await.unwrap().fullscreen_actions);
+        assert!(Preferences::load(&db).await.unwrap().pull_fullscreen);
+        Change::PullFullscreen(false).save(&db).await.unwrap();
+        Change::FullscreenActions(false).save(&db).await.unwrap();
+        Change::DoubleTap(DoubleTap::Exit).save(&db).await.unwrap();
+        Change::VideoSkip(15).save(&db).await.unwrap();
+        Change::Stars(true).save(&db).await.unwrap();
+        Change::Columns(3).save(&db).await.unwrap();
+        Change::Trash(false).save(&db).await.unwrap();
+        assert!(Change::Columns(13).save(&db).await.is_err());
+        assert!(Change::VideoSkip(7).save(&db).await.is_err());
+        drop(db);
+        let db = Database::open(&data, &files).unwrap();
+        let saved = Preferences::load(&db).await.unwrap();
+        assert!(!saved.read_tracking_enabled);
+        Change::History(true).save(&db).await.unwrap();
+        assert!(Preferences::load(&db).await.unwrap().read_tracking_enabled);
+        assert!(saved.stars_enabled);
+        assert!(!saved.auto_vote_on_favorite);
+        assert_eq!(saved.max_grid_columns, 3);
+        assert_eq!(saved.double_tap, DoubleTap::Exit);
+        assert!(!saved.fullscreen_actions);
+        assert!(!saved.pull_fullscreen);
+        assert_eq!(saved.cache_limit_gb, 0);
+        assert!(saved.debug_info);
+        assert_eq!(saved.video_skip_seconds, 15);
+        assert!(!gooncave_core::trash_enabled(&db).await.unwrap());
+        Change::Trash(true).save(&db).await.unwrap();
+        assert!(gooncave_core::trash_enabled(&db).await.unwrap());
+    }
+}

@@ -18,6 +18,7 @@ use axum::{
     Json, Router,
 };
 use rusqlite::params;
+use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
     collections::HashSet,
@@ -31,6 +32,38 @@ use std::{
 /// Between posts. A booru starts challenging a faster caller than this.
 const REQUEST_INTERVAL: Duration = Duration::from_millis(1_500);
 const BATCH: i64 = 100;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SiteTagRefreshPhase {
+    #[default]
+    Idle,
+    Running,
+    Done,
+    Error,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SiteTagRefreshProgress {
+    pub status: SiteTagRefreshPhase,
+    pub site_id: Option<String>,
+    pub processed: u64,
+    pub total: u64,
+    pub updated: u64,
+    pub unchanged: u64,
+    pub failed: u64,
+    pub started_at: Option<String>,
+    pub updated_at: String,
+    pub error: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "status", content = "progress", rename_all = "lowercase")]
+pub enum SiteTagRefreshStart {
+    Started(SiteTagRefreshProgress),
+    Busy(SiteTagRefreshProgress),
+}
 
 pub(crate) struct Job {
     state: Mutex<Value>,
@@ -130,20 +163,66 @@ fn targets(
 }
 
 async fn start(State(db): State<Database>, Path(id): Path<String>) -> Result<Response> {
+    Ok(match request_refresh(&db, id).await? {
+        Some(outcome) => Json(outcome).into_response(),
+        None => not_found("Site"),
+    })
+}
+
+async fn request_refresh(db: &Database, id: String) -> Result<Option<Value>> {
     let Ok(guard) = db.site_tags.running.clone().try_lock_owned() else {
-        return Ok(Json(json!({"status":"busy","progress":db.site_tags.state()?})).into_response());
+        return Ok(Some(
+            json!({"status":"busy","progress":db.site_tags.state()?}),
+        ));
     };
-    let Some(site) = boorus::site(&db, id.clone()).await? else {
-        return Ok(not_found("Site"));
+    let Some(site) = boorus::site(db, id).await? else {
+        return Ok(None);
     };
-    // A disabled site receives no requests.
     if !site.enabled {
         return Err(Error::Invalid(
             "Turn this site on in Accounts to re-read its tags.".into(),
         ));
     }
-    begin(&db, site, guard, Transport::default()).await?;
-    Ok(Json(json!({"status":"started","progress":db.site_tags.state()?})).into_response())
+    begin(db, site, guard, Transport::default()).await?;
+    Ok(Some(
+        json!({"status":"started","progress":db.site_tags.state()?}),
+    ))
+}
+
+fn typed_progress<T: serde::de::DeserializeOwned>(value: Value) -> Result<T> {
+    serde_json::from_value(value)
+        .map_err(|error| Error::Storage(format!("Invalid site tag refresh status: {error}")))
+}
+
+/// Attempts to start a paced re-read. None means the site does not exist.
+pub async fn start_site_tag_refresh(
+    db: &Database,
+    id: String,
+) -> Result<Option<SiteTagRefreshStart>> {
+    request_refresh(db, id)
+        .await?
+        .map(typed_progress)
+        .transpose()
+}
+
+pub fn site_tag_refresh_progress(db: &Database) -> Result<SiteTagRefreshProgress> {
+    typed_progress(db.site_tags.state()?)
+}
+
+/// Stops the active re-read of this site, if any. Work already completed is kept.
+pub fn cancel_site_tag_refresh(db: &Database, site_id: &str) -> Result<bool> {
+    let job = &db.site_tags;
+    let state = job
+        .state
+        .lock()
+        .map_err(|_| Error::Storage("Tag refresh state lock poisoned.".into()))?;
+    let matching = state["siteId"].as_str() == Some(site_id)
+        && state["status"] == "running"
+        && job.running.try_lock().is_err();
+    if matching {
+        job.cancelled.store(true, Ordering::SeqCst);
+    }
+    Ok(matching)
 }
 
 /// Remembers that a favorite of `site` was saved without its tag categories.
@@ -205,8 +284,8 @@ async fn begin(
             )?)
         })
         .await?;
-    db.site_tags.cancelled.store(false, Ordering::SeqCst);
     db.site_tags.update(|s| {
+        db.site_tags.cancelled.store(false, Ordering::SeqCst);
         *s = json!({"status":"running","siteId":id,"processed":0,"total":total,"updated":0,"unchanged":0,"failed":0,"startedAt":now(),"updatedAt":now(),"error":null});
     })?;
     let worker = db.clone();

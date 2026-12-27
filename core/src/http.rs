@@ -342,20 +342,7 @@ async fn update_settings(
     let Json(patch) = payload.map_err(|_| {
         Error::Invalid("Send valid JSON settings with Content-Type application/json.".into())
     })?;
-    let limit_changed = section == "extra" && patch.get("cacheLimitGb").is_some();
-    let best_quality_on = section == "extra" && patch.get("keepBestQuality") == Some(&json!(true));
-    let updated = database
-        .call(move |connection| settings::update(connection, &section, patch))
-        .await?;
-    if best_quality_on {
-        crate::best_quality::wake();
-    }
-    // The new limit is saved either way; the next write trims again.
-    if limit_changed {
-        if let Err(error) = crate::cache::evict(&database).await {
-            eprintln!("[developer] Cannot fit the cache to its new limit: {error}");
-        }
-    }
+    let updated = settings::apply_settings(&database, section, patch).await?;
     Ok(Json(updated))
 }
 

@@ -24,6 +24,7 @@ use tokio::sync::{watch, Mutex, Semaphore};
 
 mod refresh;
 mod schedule;
+pub use refresh::refresh_file;
 pub(crate) use {refresh::*, schedule::*};
 
 mod runs;

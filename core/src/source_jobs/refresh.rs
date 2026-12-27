@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) async fn refresh_file(db: &Database, id: &str) -> Result<Option<usize>> {
+pub async fn refresh_file(db: &Database, id: &str) -> Result<Option<usize>> {
     let _guard = db.sources.writes.try_lock().map_err(|_| {
         Error::Remote(
             "Another source update is running. Wait for it to finish, then try again.".into(),
