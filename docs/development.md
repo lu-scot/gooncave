@@ -58,7 +58,7 @@ Android SDK command-line tools. Set `JAVA_HOME` and `ANDROID_HOME` to the JDK
 and SDK roots. From the repository root on Linux:
 
 ```bash
-sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
+"$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
 export NDK_HOME="$ANDROID_HOME/ndk/28.2.13676358"
 rustup target add aarch64-linux-android x86_64-linux-android
 cd ios

@@ -84,12 +84,7 @@ jobs:
         with:
           node-version: 24
       - name: Prepare Android SDK and Rust
-        run: |
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-          sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "ndk;28.2.13676358"
-          echo "NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
-          rustup target add aarch64-linux-android x86_64-linux-android
-          npm ci
+        run: bash ../.github/scripts/android-setup.sh
       - name: Build both packages with one version code
         env:
           ACTIVITY_URL: ${{ vars.GOONCAVE_ACTIVITY_URL }}

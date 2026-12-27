@@ -4,7 +4,7 @@ import { runInNewContext } from 'node:vm';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
-const script = readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/)[1];
+const script = readFileSync(new URL('../ui/index.html', import.meta.url), 'utf8').match(/<script>([\s\S]*?)<\/script>/i)[1];
 
 function open(protocol, invoke) {
   const elements = {};
