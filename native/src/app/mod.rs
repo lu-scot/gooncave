@@ -1923,8 +1923,12 @@ impl Widget for Gallery {
         if matches!(event, Event::Startup) && self.worker.is_none() {
             self.worker = Some(Worker::start(cx));
         }
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         if matches!(event, Event::Resume) {
+            self.request(cx, Request::ImportShared);
+        }
+        #[cfg(target_os = "android")]
+        if matches!(event, Event::Signal) && android_runtime::take_shared_files_ready() {
             self.request(cx, Request::ImportShared);
         }
 
@@ -2128,7 +2132,7 @@ impl Widget for Gallery {
                                     self.refresh = true;
                                 }
                             }
-                            #[cfg(target_os = "ios")]
+                            #[cfg(any(target_os = "ios", target_os = "android"))]
                             Reply::SharedImported(result) => match result {
                                 Ok((changed, messages)) => {
                                     imported |= changed;

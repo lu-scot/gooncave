@@ -11,7 +11,7 @@ pub(crate) async fn import(db: &Database) -> Result<Option<Value>, String> {
     import_at(db, &inbox).await
 }
 
-async fn import_at(db: &Database, inbox: &Path) -> Result<Option<Value>, String> {
+pub(crate) async fn import_at(db: &Database, inbox: &Path) -> Result<Option<Value>, String> {
     let result = Mutex::new(None);
     crate::ios_inbox::import_shared(db, inbox, |message| {
         if message["state"] != "adding" {

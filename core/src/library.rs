@@ -93,15 +93,18 @@ pub(crate) struct Scanned {
 
 /// Runs a full scan now, again shortly after files change in the library, and every
 /// [`RESCAN_INTERVAL`] in case a change notice was missed, until the task is dropped.
-pub async fn watch(database: Database) {
+/// Calls `published` when a file becomes readable and `finished` with each scan result.
+pub async fn watch(
+    database: Database,
+    mut published: impl FnMut() + Send,
+    mut finished: impl FnMut(Result<bool>) + Send,
+) {
     let (changed, mut changes) = tokio::sync::mpsc::unbounded_channel();
     // Dropping the watcher stops the notices, so it lives as long as this task.
     let _watcher = watch_changes(&database.library().root, changed);
     loop {
         let started = tokio::time::Instant::now();
-        if let Err(error) = scan(&database).await {
-            eprintln!("Library scan failed: {error}");
-        }
+        finished(scan_with_progress(&database, &mut published).await);
         tokio::select! {
             _ = tokio::time::sleep(RESCAN_INTERVAL) => {}
             Some(()) = changes.recv() => {

@@ -10,7 +10,7 @@ pub(super) enum Target {
     Retry,
     Fold,
     Reveal((usize, usize)),
-    Open(String),
+    Open { url: String, id: (usize, usize) },
 }
 
 #[derive(Default)]
@@ -43,7 +43,7 @@ impl TextActions {
             Target::Reveal(key) => {
                 self.revealed.insert(*key);
             }
-            Target::Open(url) => cx.open_url(url, OpenUrlInPlace::No),
+            Target::Open { url, .. } => cx.open_url(url, OpenUrlInPlace::No),
         }
         false
     }
@@ -247,6 +247,26 @@ pub(super) struct Flow {
 }
 
 impl Flow {
+    pub(super) fn end_y(&self) -> f64 {
+        self.y
+    }
+
+    pub(super) fn foreground(&mut self, ink: u32) {
+        for item in &mut self.items {
+            if !matches!(item.target, Some(Target::Open { .. })) {
+                item.style.ink = ink;
+            }
+        }
+    }
+
+    pub(super) fn translate(&mut self, offset: Vec2d) {
+        for item in &mut self.items {
+            item.bounds.pos += offset;
+        }
+        for bar in &mut self.quote_bars {
+            bar.pos += offset;
+        }
+    }
     pub(super) fn new(left: f64, y: f64, width: f64, limit: f64) -> Self {
         Self {
             left,
@@ -380,7 +400,7 @@ impl Flow {
         }
     }
 
-    fn draw(
+    pub(super) fn draw(
         self,
         g: &mut Gallery,
         cx: &mut Cx2d,
@@ -529,7 +549,10 @@ fn inline(
             Mark::Strike => child.strike = true,
             Mark::Link(url) => {
                 child.ink = g.palette().primary;
-                target = Some(Target::Open(url.into()));
+                target = Some(Target::Open {
+                    url: url.into(),
+                    id: (key.0, key.1 + offset + start),
+                });
             }
             Mark::Spoiler => {
                 child.spoiler = true;

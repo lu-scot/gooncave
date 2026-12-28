@@ -7,7 +7,7 @@ use crate::{
     completion::{suggest, Suggestion},
     query::{Order, Preferences, Query},
 };
-use gooncave_core::{db::Database, eprintln, library::scan_with_progress};
+use gooncave_core::{db::Database, eprintln};
 use makepad_widgets::{image_cache::ImageBuffer, makepad_platform::thread::SignalToUI};
 use std::{
     collections::{HashMap, HashSet},
@@ -56,7 +56,7 @@ pub enum Request {
     TrashPage(usize, usize),
     Batch(super::bulk::Batch),
     Import(Vec<PathBuf>),
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     ImportShared,
     #[cfg(target_os = "ios")]
     ImportPhotos,
@@ -149,7 +149,7 @@ pub enum Reply {
         ),
     ),
     Imported(Result<(bool, Vec<super::imports::Notice>), String>),
-    #[cfg(target_os = "ios")]
+    #[cfg(any(target_os = "ios", target_os = "android"))]
     SharedImported(Result<(bool, Vec<super::imports::Notice>), String>),
     Tagging(Result<super::settings::tagging::Status, String>),
     QualityProgress(Result<Box<super::settings::Quality>, String>),
@@ -502,27 +502,45 @@ fn run(
         return Ok(());
     }
     SignalToUI::set_ui_signal();
-    let library = db.clone();
+    let progress = responses.clone();
     let updates = responses.clone();
-    let mut writes = rt.spawn(async move {
-        let mut last_update = None;
-        let result = scan_with_progress(&library, || {
+    let (initial_scan, scan_completed) = tokio::sync::oneshot::channel();
+    let mut initial_scan = Some(initial_scan);
+    let mut last_update = None;
+    rt.spawn(gooncave_core::library::watch(
+        db.clone(),
+        move || {
             // Coalesce imports so scanning a folder does not trigger a page query per file.
             if last_update.is_none_or(|last: std::time::Instant| last.elapsed().as_secs() >= 1)
-                && updates.send(Reply::Indexed).is_ok()
+                && progress.send(Reply::Indexed).is_ok()
             {
                 last_update = Some(std::time::Instant::now());
                 SignalToUI::set_ui_signal();
             }
-        })
-        .await;
-        let reply = match result {
-            Ok(changed) => Reply::ScanDone(changed),
-            Err(error) => Reply::Error(format!("Cannot scan library: {error}")),
-        };
-        if updates.send(reply).is_ok() {
-            SignalToUI::set_ui_signal();
-        }
+        },
+        move |result| {
+            let first = initial_scan.take();
+            let reply = match result {
+                Ok(changed) if changed || first.is_some() => Some(Reply::ScanDone(changed)),
+                Ok(_) => None,
+                Err(error) if first.is_some() => {
+                    Some(Reply::Error(format!("Cannot scan library: {error}")))
+                }
+                Err(error) => {
+                    eprintln!("Library scan failed: {error}");
+                    None
+                }
+            };
+            if reply.is_some_and(|reply| updates.send(reply).is_ok()) {
+                SignalToUI::set_ui_signal();
+            }
+            if let Some(first) = first {
+                let _ = first.send(());
+            }
+        },
+    ));
+    let mut writes = rt.spawn(async move {
+        let _ = scan_completed.await;
     });
     let library = db.clone();
     let updates = responses.clone();
@@ -755,28 +773,41 @@ fn run(
             Request::TrashPage(revision, offset) => {
                 Reply::Page(revision, rt.block_on(super::trash::page(&db, offset)))
             }
+            #[cfg(any(target_os = "ios", target_os = "android"))]
+            Request::ImportShared => {
+                let library = db.clone();
+                let updates = responses.clone();
+                #[cfg(target_os = "android")]
+                let inbox = data.join("Inbox");
+                writes = rt.spawn(async move {
+                    let ready = writes.await.map_err(|e| e.to_string());
+                    #[cfg(target_os = "ios")]
+                    let import = crate::ios_share::import(&library);
+                    #[cfg(target_os = "android")]
+                    let import = crate::ios_share::import_at(&library, &inbox);
+                    let reply = Reply::SharedImported(match ready {
+                        Ok(()) => import.await.and_then(|value| match value {
+                            Some(value) => super::imports::report(value),
+                            None => Ok((false, Vec::new())),
+                        }),
+                        Err(error) => Err(error),
+                    });
+                    if updates.send(reply).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
             #[cfg(target_os = "ios")]
-            job @ (Request::ImportShared | Request::ImportPhotos) => {
+            Request::ImportPhotos => {
                 let library = db.clone();
                 let updates = responses.clone();
                 writes = rt.spawn(async move {
                     let ready = writes.await.map_err(|e| e.to_string());
-                    let reply = if matches!(job, Request::ImportShared) {
-                        Reply::SharedImported(match ready {
-                            Ok(()) => crate::ios_share::import(&library).await.and_then(|value| {
-                                match value {
-                                    Some(value) => super::imports::report(value),
-                                    None => Ok((false, Vec::new())),
-                                }
-                            }),
-                            Err(error) => Err(error),
-                        })
-                    } else {
-                        Reply::Imported(match ready {
-                            Ok(()) => super::imports::photos(&library).await,
-                            Err(error) => Err(error),
-                        })
-                    };
+                    let reply = Reply::Imported(match ready {
+                        Ok(()) => super::imports::photos(&library).await,
+                        Err(error) => Err(error),
+                    });
                     if updates.send(reply).is_ok() {
                         SignalToUI::set_ui_signal();
                     }
@@ -1580,7 +1611,7 @@ impl Worker {
     pub fn start(cx: &makepad_widgets::Cx) -> Self {
         let (send, requests) = channel();
         let (responses, recv) = channel();
-        #[cfg(target_os = "ios")]
+        #[cfg(any(target_os = "ios", target_os = "android"))]
         send.send(Request::ImportShared)
             .expect("the new worker request channel has its receiver");
         let root = if cfg!(any(target_os = "android", target_os = "ios")) {

@@ -60,7 +60,7 @@ aapt2 compile --dir "$tmp/res" -o "$tmp/res.zip"
 aapt2 link -I "$sdk" --manifest native/android/AndroidManifest.xml --java "$tmp/gen" \
     --custom-package dev.makepad.android -o "$tmp/base.apk" "$tmp/res.zip"
 javac --release 17 -classpath "$sdk" -d "$tmp/classes" \
-    "$android"/java/dev/makepad/android/*.java "$tmp/gen/dev/makepad/android/R.java" native/android/MakepadApp.java ios/android/CredentialVault.java
+    "$android"/java/dev/makepad/android/*.java "$tmp/gen/dev/makepad/android/R.java" native/android/MakepadApp.java native/android/ReceiveActivity.java ios/android/CredentialVault.java
 jar cf "$tmp/classes.jar" -C "$tmp/classes" .
 d8 --min-api 28 --lib "$sdk" --output "$tmp" "$tmp/classes.jar" "$tmp/verifier/classes.jar" "$out/kotlin-stdlib-2.3.21.jar"
 assets="$tmp/assets/makepad"

@@ -177,7 +177,15 @@ impl Server {
         let repair = tokio::spawn(crate::favorite_links::watch(self.database.clone()));
         let upgrades = tokio::spawn(crate::best_quality::watch(self.database.clone()));
         let closing = self.database.clone();
-        let scanner = tokio::spawn(crate::library::watch(self.database));
+        let scanner = tokio::spawn(crate::library::watch(
+            self.database,
+            || {},
+            |result| {
+                if let Err(error) = result {
+                    eprintln!("Library scan failed: {error}");
+                }
+            },
+        ));
         let _workers = Workers(
             [
                 &adopting,

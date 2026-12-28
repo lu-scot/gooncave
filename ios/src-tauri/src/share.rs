@@ -20,6 +20,7 @@ const INBOX: &str = "Inbox";
 
 /// The app group named in an `embedded.mobileprovision`, a signed plist inside a binary wrapper.
 /// A re-signing can rename the group the project declares, so the profile has the real name.
+#[cfg(any(target_os = "ios", test))]
 fn granted_group(profile: &[u8]) -> Option<String> {
     let find = |needle: &[u8]| profile.windows(needle.len()).position(|w| w == needle);
     let start = find(b"<?xml")?;

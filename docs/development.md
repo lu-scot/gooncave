@@ -130,6 +130,9 @@ desktop brings its existing window to the front.
 The worker scans, reads pages and decodes thumbnails outside the UI
 thread. Pending decodes are limited by the number of visible tiles. The
 window releases textures when tiles scroll out of view.
+The native client uses the same folder watcher and rescan schedule as the
+desktop shell. On Linux, changes to library files are picked up while the
+window is open. The periodic scan also catches missed change notifications.
 
 **Native Flatpak preview**
 
@@ -207,8 +210,13 @@ bash native/android/build.sh aarch64
 The script finds the Makepad sources through locked Cargo metadata and builds
 the Rust library for Android API 28. It compiles the preview Activity with
 Makepad's Java sources because the standard APK command generates an Activity
-without the combined file and folder chooser. The manifest disables automatic
-backups and requests no device permissions. The preview reuses the app icon
+without the combined file and folder chooser. The share receiver confirms
+image and video imports and publishes complete batches in the private Inbox.
+The app drains that Inbox on startup, resume, and the receiver's notification.
+To check it, share one or
+several media files to GoonCave, cancel once, then confirm and verify the
+library updates with the app both closed and already open.
+The manifest disables automatic backups. The preview reuses the app icon
 and adaptive icon resources. Output is `gooncave-native-x86_64.apk` or
 `gooncave-native-arm64-v8a.apk` in Cargo's target directory. Both use Makepad's
 public debug key. Never distribute them or use them with personal data.

@@ -7,6 +7,22 @@ use jni::{
     Env, JavaVM,
 };
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static SHARED_FILES_READY: AtomicBool = AtomicBool::new(false);
+
+#[no_mangle]
+pub extern "system" fn Java_app_gooncave_nativepreview_MakepadApp_sharedFilesReady(
+    _: jni::EnvUnowned,
+    _: jni::objects::JClass,
+) {
+    SHARED_FILES_READY.store(true, Ordering::Release);
+    makepad_widgets::makepad_platform::thread::SignalToUI::set_ui_signal();
+}
+
+pub(super) fn take_shared_files_ready() -> bool {
+    SHARED_FILES_READY.swap(false, Ordering::AcqRel)
+}
 
 #[no_mangle]
 pub extern "system" fn Java_app_gooncave_nativepreview_MakepadApp_networkChanged(

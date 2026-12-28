@@ -1,11 +1,93 @@
 use super::*;
 use crate::app::chrome;
+use crate::app::explore::detail::{MarkdownFlow, MarkdownTarget};
 use crate::viewer::AXIS_THRESHOLD;
 
 fn rect(pos: Vec2d, width: f64, height: f64) -> Rect {
     Rect {
         pos,
         size: dvec2(width, height),
+    }
+}
+
+fn focus_order(targets: &[(Rect, Action)]) -> Vec<Action> {
+    let mut order = Vec::new();
+    for &(_, action) in targets {
+        if !order.contains(&action) {
+            order.push(action);
+        }
+    }
+    order
+}
+
+fn next_focus(
+    targets: &[(Rect, Action)],
+    current: Option<Action>,
+    reverse: bool,
+) -> Option<Action> {
+    let order = focus_order(targets);
+    if order.is_empty() {
+        return None;
+    }
+    let index = order.iter().position(|action| Some(*action) == current);
+    let next = if reverse {
+        (index.unwrap_or(0) + order.len() - 1) % order.len()
+    } else {
+        (index.unwrap_or(order.len() - 1) + 1) % order.len()
+    };
+    Some(order[next])
+}
+
+fn activate_focused(key: KeyCode, repeat: bool, focus: Option<Action>) -> Option<Action> {
+    if !repeat
+        && matches!(
+            key,
+            KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space
+        )
+    {
+        focus
+    } else {
+        None
+    }
+}
+
+fn release_line(raw: &str) -> (String, bool) {
+    let line = raw.trim().replace('`', "");
+    let list = line.starts_with("- ") || line.starts_with("* ");
+    let line = line
+        .strip_prefix("- ")
+        .or_else(|| line.strip_prefix("* "))
+        .unwrap_or(&line);
+    (line.to_owned(), list)
+}
+
+fn reveal_offset(scroll: f64, body: Rect, target: Rect, limit: f64) -> f64 {
+    let top = target.pos.y - body.pos.y;
+    let bottom = top + target.size.y - body.size.y;
+    let delta = if top < 0. { top } else { bottom.max(0.) };
+    (scroll + delta).clamp(0., limit)
+}
+
+fn focus_rects(targets: &[(Rect, Action)], focus: Action) -> Vec<Rect> {
+    let mut lines: Vec<Rect> = Vec::new();
+    for &(bounds, _) in targets.iter().filter(|(_, action)| *action == focus) {
+        if let Some(line) = lines.last_mut().filter(|line| line.pos.y == bounds.pos.y) {
+            let right = (line.pos.x + line.size.x).max(bounds.pos.x + bounds.size.x);
+            line.pos.x = line.pos.x.min(bounds.pos.x);
+            line.size.x = right - line.pos.x;
+        } else {
+            lines.push(bounds);
+        }
+    }
+    lines
+}
+
+fn link_index(links: &mut Vec<((usize, usize), String)>, id: (usize, usize), url: String) -> usize {
+    if let Some(index) = links.iter().position(|(key, _)| *key == id) {
+        index
+    } else {
+        links.push((id, url));
+        links.len() - 1
     }
 }
 
@@ -29,38 +111,32 @@ impl Gallery {
         let compact = frame.size.x < 640.;
         let inner = (width - 48.).max(1.);
         let notes = Panel::release_notes(&update);
-        let mut lines = Vec::new();
+        let revealed = self.settings.update.dialog_revealed.clone();
+        let mut blocks = Vec::new();
         let mut full = 0.;
         let mut previous_list = false;
-        for raw in notes.lines().filter(|line| !line.trim().is_empty()) {
-            let raw = raw.trim();
-            let heading = raw.starts_with("**") && raw.ends_with("**");
-            let line = raw.replace("**", "").replace('`', "");
-            let list = line.starts_with("- ") || line.starts_with("* ");
-            let line = line
-                .trim_start_matches("- ")
-                .trim_start_matches("* ")
-                .to_owned();
-            if !lines.is_empty() {
+        for (index, raw) in notes
+            .lines()
+            .enumerate()
+            .filter(|(_, line)| !line.trim().is_empty())
+        {
+            let (line, list) = release_line(raw);
+            if !blocks.is_empty() {
                 full += if list && previous_list { 6. } else { 8. };
             }
-            let wrapped =
-                chrome::notice_lines(&line, inner - if list { 18. } else { 0. }, |text| {
-                    self.empty_label
-                        .layout(cx, 0., 0., None, false, Align::default(), text)
-                        .size_in_lpxs
-                        .width as f64
-                });
-            for (index, text) in wrapped.into_iter().enumerate() {
-                lines.push((
-                    full,
-                    if list && index == 0 { "• " } else { "" },
-                    text.to_owned(),
-                    list,
-                    heading,
-                ));
-                full += 21.;
-            }
+            let indent = if list { 18. } else { 0. };
+            let flow = MarkdownFlow::new(
+                self,
+                cx,
+                dvec2(indent, full),
+                (inner - indent).max(1.),
+                &line,
+                index,
+                &revealed,
+            );
+            let height = flow.height();
+            blocks.push((full, list, flow));
+            full += height;
             previous_list = list;
         }
         let install = app_update::install_state().ok().filter(|_| update.installs);
@@ -145,19 +221,22 @@ impl Gallery {
         let offset = state.dialog_scroll;
         cx.push_clip_rect(body);
         self.empty_label.color = Vec4f::from_u32(colors.foreground);
-        self.chip_text.color = Vec4f::from_u32(colors.foreground);
-        for (top, prefix, text, list, heading) in &lines {
-            let y = body.pos.y + top - offset;
-            let indent = if *list { 16. } else { 0. };
-            if !prefix.is_empty() {
-                self.empty_label.draw_abs(cx, dvec2(body.pos.x, y), prefix);
-            }
-            if *heading {
-                self.chip_text
-                    .draw_abs(cx, dvec2(body.pos.x + indent, y), text);
-            } else {
+        let mut links = Vec::new();
+        let mut note_targets = Vec::new();
+        let translation = body.pos - dvec2(0., offset);
+        for (top, list, flow) in blocks {
+            if list {
                 self.empty_label
-                    .draw_abs(cx, dvec2(body.pos.x + indent, y), text);
+                    .draw_abs(cx, translation + dvec2(0., top), "•");
+            }
+            for (bounds, target) in flow.draw(self, cx, translation) {
+                let action = match target {
+                    MarkdownTarget::Open { url, id } => {
+                        Action::Link(link_index(&mut links, id, url))
+                    }
+                    MarkdownTarget::Reveal(id) => Action::Reveal(id),
+                };
+                note_targets.push((bounds, action));
             }
         }
         cx.pop_clip_rect();
@@ -171,7 +250,9 @@ impl Gallery {
             );
             footer_y += error_height;
         }
-        let mut targets = vec![(body, Action::Notes), (close, Action::Back)];
+        self.settings.update.dialog_links = links.into_iter().map(|(_, url)| url).collect();
+        let mut targets = vec![(body, Action::Notes)];
+        targets.extend(note_targets);
         if let Some(status) = status {
             let message = match status {
                 Install::Installing { percent } => format!("Updating: {percent}%"),
@@ -239,15 +320,25 @@ impl Gallery {
             targets.push((cancel, Action::Cancel));
             targets.push((primary_rect, primary.1));
         }
+        targets.push((close, Action::Back));
         let state = &mut self.settings.update;
         state.dialog_targets = targets;
         if state.dialog_focus_visible {
-            if let Some((r, _)) = state
-                .dialog_targets
-                .iter()
-                .find(|(_, a)| Some(*a) == state.dialog_focus)
-            {
-                self.focus_box.draw_abs(cx, *r);
+            if let Some(focus) = state.dialog_focus {
+                cx.push_clip_rect(
+                    if matches!(
+                        state.dialog_focus,
+                        Some(Action::Link(_) | Action::Reveal(_))
+                    ) {
+                        body
+                    } else {
+                        panel
+                    },
+                );
+                for bounds in focus_rects(&state.dialog_targets, focus) {
+                    self.focus_box.draw_abs(cx, bounds);
+                }
+                cx.pop_clip_rect();
             }
         }
         self.empty_label.text_style.font_size = label_size;
@@ -298,30 +389,34 @@ impl Gallery {
             Event::KeyDown(e) if matches!(e.key_code, KeyCode::Escape) => Some(Action::Back),
             Event::BackPressed { .. } => Some(Action::Back),
             Event::KeyDown(e) if e.key_code == KeyCode::Tab => {
-                let targets = &panel.dialog_targets;
-                if !targets.is_empty() {
-                    let i = targets
-                        .iter()
-                        .position(|(_, a)| Some(*a) == panel.dialog_focus);
-                    let n = targets.len();
-                    let next = if e.modifiers.shift {
-                        (i.unwrap_or(0) + n - 1) % n
-                    } else {
-                        (i.unwrap_or(n - 1) + 1) % n
-                    };
-                    panel.dialog_focus = Some(targets[next].1);
+                if let Some(action) =
+                    next_focus(&panel.dialog_targets, panel.dialog_focus, e.modifiers.shift)
+                {
+                    panel.dialog_focus = Some(action);
                     panel.dialog_focus_visible = true;
+                    if matches!(action, Action::Link(_) | Action::Reveal(_)) {
+                        if let (Some(body), Some((target, _))) = (
+                            panel.dialog_body,
+                            panel.dialog_targets.iter().find(|(_, a)| *a == action),
+                        ) {
+                            panel.dialog_scroll = reveal_offset(
+                                panel.dialog_scroll,
+                                body,
+                                *target,
+                                panel.dialog_limit,
+                            );
+                        }
+                    }
                 }
                 None
             }
             Event::KeyDown(e)
-                if !e.is_repeat
-                    && matches!(
-                        e.key_code,
-                        KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space
-                    ) =>
+                if matches!(
+                    e.key_code,
+                    KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space
+                ) =>
             {
-                panel.dialog_focus
+                activate_focused(e.key_code, e.is_repeat, panel.dialog_focus)
             }
             Event::Scroll(e) => {
                 if panel.dialog_body.is_some_and(|r| r.contains(e.abs)) {
@@ -364,7 +459,12 @@ impl Gallery {
                     panel.dialog_press = panel
                         .dialog_targets
                         .iter()
-                        .find(|(r, _)| r.contains(e.abs))
+                        .rev()
+                        .find(|(r, a)| {
+                            r.contains(e.abs)
+                                && (!matches!(a, Action::Link(_) | Action::Reveal(_))
+                                    || panel.dialog_body.is_some_and(|body| body.contains(e.abs)))
+                        })
                         .map(|(_, a)| *a);
                     panel.dialog_focus = panel.dialog_press;
                     panel.dialog_focus_visible = false;
@@ -392,7 +492,15 @@ impl Gallery {
                         panel
                             .dialog_targets
                             .iter()
-                            .find(|(r, a)| r.contains(e.abs) && Some(*a) == pressed)
+                            .rev()
+                            .find(|(r, a)| {
+                                r.contains(e.abs)
+                                    && Some(*a) == pressed
+                                    && (!matches!(a, Action::Link(_) | Action::Reveal(_))
+                                        || panel
+                                            .dialog_body
+                                            .is_some_and(|body| body.contains(e.abs)))
+                            })
                             .map(|(_, a)| *a)
                     }
                 }
@@ -404,5 +512,120 @@ impl Gallery {
         }
         self.area.redraw(cx);
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn equal_urls_are_separate_links_but_wrapped_fragments_share_focus() {
+        let mut links = Vec::new();
+        let url = "https://example.invalid".to_owned();
+        assert_eq!(link_index(&mut links, (0, 0), url.clone()), 0);
+        assert_eq!(link_index(&mut links, (0, 0), url.clone()), 0);
+        assert_eq!(link_index(&mut links, (0, 42), url), 1);
+        assert_eq!(links.len(), 2);
+    }
+
+    #[test]
+    fn release_lines_keep_inline_markdown_and_remove_only_list_markers_and_code_ticks() {
+        assert_eq!(
+            release_line("  - **bold** *italic* [link](https://example.invalid) and `code`"),
+            (
+                "**bold** *italic* [link](https://example.invalid) and code".into(),
+                true
+            )
+        );
+        assert_eq!(release_line("*italic*"), ("*italic*".into(), false));
+        assert_eq!(release_line("**New**"), ("**New**".into(), false));
+    }
+
+    #[test]
+    fn keyboard_order_visits_each_wrapped_link_once() {
+        let r = rect(dvec2(0., 0.), 10., 20.);
+        let targets = [
+            (r, Action::Notes),
+            (r, Action::Link(0)),
+            (r, Action::Link(0)),
+            (r, Action::Link(1)),
+            (r, Action::Cancel),
+            (r, Action::Back),
+        ];
+        assert_eq!(
+            focus_order(&targets),
+            [
+                Action::Notes,
+                Action::Link(0),
+                Action::Link(1),
+                Action::Cancel,
+                Action::Back
+            ]
+        );
+        assert_eq!(
+            next_focus(&targets, Some(Action::Notes), false),
+            Some(Action::Link(0))
+        );
+        assert_eq!(
+            next_focus(&targets, Some(Action::Notes), true),
+            Some(Action::Back)
+        );
+        assert_eq!(
+            next_focus(&targets, Some(Action::Back), false),
+            Some(Action::Notes)
+        );
+        assert_eq!(
+            next_focus(&targets, Some(Action::Link(1)), true),
+            Some(Action::Link(0))
+        );
+        assert_eq!(next_focus(&[], None, false), None);
+        assert_eq!(
+            activate_focused(KeyCode::ReturnKey, false, Some(Action::Link(1))),
+            Some(Action::Link(1))
+        );
+        assert_eq!(
+            activate_focused(KeyCode::ReturnKey, true, Some(Action::Link(1))),
+            None
+        );
+        assert_eq!(
+            activate_focused(KeyCode::Tab, false, Some(Action::Link(1))),
+            None
+        );
+    }
+
+    #[test]
+    fn focused_links_scroll_into_view_without_exceeding_the_notes() {
+        let body = rect(dvec2(20., 100.), 300., 200.);
+        assert_eq!(
+            reveal_offset(50., body, rect(dvec2(20., 110.), 40., 20.), 500.),
+            50.
+        );
+        assert_eq!(
+            reveal_offset(50., body, rect(dvec2(20., 80.), 40., 20.), 500.),
+            30.
+        );
+        assert_eq!(
+            reveal_offset(50., body, rect(dvec2(20., 310.), 40., 20.), 500.),
+            80.
+        );
+        assert_eq!(
+            reveal_offset(50., body, rect(dvec2(20., 900.), 40., 20.), 500.),
+            500.
+        );
+    }
+
+    #[test]
+    fn link_focus_covers_each_wrapped_line_without_covering_other_links() {
+        let targets = [
+            (rect(dvec2(20., 100.), 8., 20.), Action::Link(0)),
+            (rect(dvec2(32., 100.), 30., 20.), Action::Link(0)),
+            (rect(dvec2(20., 120.), 14., 20.), Action::Link(0)),
+            (rect(dvec2(40., 120.), 20., 20.), Action::Link(1)),
+        ];
+        let bounds = focus_rects(&targets, Action::Link(0));
+        assert_eq!(bounds.len(), 2);
+        assert_eq!(bounds[0].size.x, 42.);
+        assert_eq!(bounds[1].size.x, 14.);
     }
 }

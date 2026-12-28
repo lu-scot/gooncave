@@ -43,11 +43,11 @@ mod ios_browser;
 mod ios_browser_engine;
 #[cfg(target_os = "ios")]
 mod ios_cache;
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 #[allow(unexpected_cfgs, dead_code)]
 #[path = "../../ios/src-tauri/src/share.rs"]
 mod ios_inbox;
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 mod ios_share;
 #[cfg(target_os = "ios")]
 #[path = "../../ios/src-tauri/src/tagger.rs"]

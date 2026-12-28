@@ -14,6 +14,58 @@ use super::*;
 use crate::viewer::FullscreenPull;
 use makepad_widgets::makepad_platform::OpenUrlInPlace;
 
+pub(in crate::app) enum MarkdownTarget {
+    Open { url: String, id: (usize, usize) },
+    Reveal((usize, usize)),
+}
+
+pub(in crate::app) struct MarkdownFlow {
+    flow: comments::Flow,
+    top: f64,
+}
+
+impl MarkdownFlow {
+    pub(in crate::app) fn new(
+        g: &mut Gallery,
+        cx: &mut Cx2d,
+        pos: Vec2d,
+        width: f64,
+        text: &str,
+        index: usize,
+        shown: &HashSet<(usize, usize)>,
+    ) -> Self {
+        let mut flow = comments::Flow::new(pos.x, pos.y, width, f64::INFINITY);
+        flow.markdown(g, cx, text, index, shown);
+        flow.foreground(g.palette().foreground);
+        Self { flow, top: pos.y }
+    }
+
+    pub(in crate::app) fn height(&self) -> f64 {
+        self.flow.end_y() - self.top
+    }
+
+    pub(in crate::app) fn draw(
+        mut self,
+        g: &mut Gallery,
+        cx: &mut Cx2d,
+        offset: Vec2d,
+    ) -> Vec<(Rect, MarkdownTarget)> {
+        let mut targets = Vec::new();
+        self.flow.translate(offset);
+        self.flow.draw(g, cx, f64::INFINITY, false, &mut targets);
+        targets
+            .into_iter()
+            .filter_map(|(rect, target)| match target {
+                comments::Target::Open { url, id } => {
+                    Some((rect, MarkdownTarget::Open { url, id }))
+                }
+                comments::Target::Reveal(id) => Some((rect, MarkdownTarget::Reveal(id))),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app) enum MediaKind {
     Image,

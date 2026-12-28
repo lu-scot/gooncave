@@ -1,6 +1,34 @@
 use super::*;
 
 #[tokio::test]
+async fn watching_the_library_reports_files_added_after_the_initial_scan() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let (progress, mut published) = tokio::sync::mpsc::unbounded_channel();
+    let (complete, mut scans) = tokio::sync::mpsc::unbounded_channel();
+    let watch = tokio::spawn(super::watch(
+        database.clone(),
+        move || {
+            let _ = progress.send(());
+        },
+        move |result| {
+            let _ = complete.send(result);
+        },
+    ));
+    assert!(!scans.recv().await.unwrap().unwrap());
+    assert!(published.try_recv().is_err());
+
+    image::RgbImage::new(32, 48)
+        .save(database.library().root.join("added.png"))
+        .unwrap();
+    tokio::time::pause();
+    tokio::time::advance(RESCAN_INTERVAL).await;
+    assert!(scans.recv().await.unwrap().unwrap());
+    assert_eq!(published.try_recv(), Ok(()));
+    watch.abort();
+}
+
+#[tokio::test]
 async fn a_file_freed_while_the_scan_listed_its_folder_keeps_its_row() {
     let dir = tempfile::tempdir().unwrap();
     let database = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();

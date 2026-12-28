@@ -141,6 +141,20 @@ impl Portal {
     }
 }
 
+impl Updater for Portal {
+    fn install(&self, progress: Box<dyn Fn(u8) + Send + Sync>) -> Pending<bool> {
+        Box::pin(async move {
+            install(progress)
+                .await
+                .unwrap_or_else(|error| Err(error.to_string()))
+        })
+    }
+
+    fn restart(&self) {
+        (self.restart)();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -181,19 +195,5 @@ mod tests {
             application_id("[Application]\nother=1\n[Context]\nname=other"),
             None
         );
-    }
-}
-
-impl Updater for Portal {
-    fn install(&self, progress: Box<dyn Fn(u8) + Send + Sync>) -> Pending<bool> {
-        Box::pin(async move {
-            install(progress)
-                .await
-                .unwrap_or_else(|error| Err(error.to_string()))
-        })
-    }
-
-    fn restart(&self) {
-        (self.restart)();
     }
 }

@@ -4,9 +4,11 @@ use super::*;
 use gooncave_core::app_update::{self, AppUpdate, Install};
 use makepad_widgets::makepad_platform::OpenUrlInPlace;
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Action {
     Notes,
+    Link(usize),
+    Reveal((usize, usize)),
     Back,
     Cancel,
     Update,
@@ -32,6 +34,8 @@ pub(in crate::app) struct Panel {
     dialog_press: Option<Action>,
     dialog_drag: Option<f64>,
     dialog_body: Option<Rect>,
+    dialog_links: Vec<String>,
+    dialog_revealed: std::collections::HashSet<(usize, usize)>,
     pub(in crate::app) closed: Option<String>,
 }
 
@@ -78,6 +82,7 @@ impl Gallery {
         panel.dialog_focus = Some(Action::Notes);
         panel.dialog_focus_visible = false;
         panel.dialog_press = None;
+        panel.dialog_revealed.clear();
         if matches!(app_update::install_state(), Ok(Install::Installing { .. }))
             && panel.timer.is_none()
         {
@@ -183,6 +188,14 @@ impl Gallery {
                 if let Some(update) = &self.settings.update.checked {
                     cx.open_url(&update.url, OpenUrlInPlace::No);
                 }
+            }
+            Action::Link(index) => {
+                if let Some(url) = self.settings.update.dialog_links.get(index) {
+                    cx.open_url(url, OpenUrlInPlace::No);
+                }
+            }
+            Action::Reveal(id) => {
+                self.settings.update.dialog_revealed.insert(id);
             }
             Action::Update | Action::Notes => {}
         }

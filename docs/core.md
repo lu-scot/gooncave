@@ -251,6 +251,9 @@ A later release shows the notice again. The release page remains available in
 Settings after dismissal. The Flatpak portal installs only the calling app.
 The desktop portal is registered only for `app.gooncave.desktop`; the native
 preview has a separate app ID and cannot install the desktop release.
+The native dialog uses the same Markdown flow as Explore descriptions for
+emphasis and HTTP(S) links. Long notes scroll inside the dialog. Tab visits
+each link and brings it into view, while the footer stays visible.
 
 | Endpoint | Behavior |
 | --- | --- |

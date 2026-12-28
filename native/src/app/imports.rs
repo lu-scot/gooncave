@@ -64,7 +64,7 @@ async fn read_paths(db: &Database, paths: Vec<PathBuf>) -> Result<Report, String
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
-#[cfg(any(target_os = "ios", test))]
+#[cfg(any(target_os = "ios", target_os = "android", test))]
 pub(super) fn report(value: serde_json::Value) -> Result<(bool, Vec<Notice>), String> {
     serde_json::from_value::<Report>(value)
         .map(Report::messages)

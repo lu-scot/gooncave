@@ -27,6 +27,16 @@ public final class MakepadApp extends MakepadActivity {
     }
 
     private static native void networkChanged(boolean unmetered);
+    private static native void sharedFilesReady();
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if ("app.gooncave.nativepreview.IMPORT_SHARED".equals(intent.getAction())) {
+            sharedFilesReady();
+        }
+    }
+
     private ConnectivityManager.NetworkCallback networkCallback;
 
     @Override
