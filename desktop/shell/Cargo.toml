@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 base64 = "0.23"
 futures-util = "0.3"
-gooncave-core = { path = "../../core" }
+gooncave-core = { path = "../../core", features = ["flatpak-update"] }
 include_dir = "0.7"
 mime_guess = "2"
 serde_json = "1"

@@ -147,8 +147,8 @@ async fn run(pictures: Option<PathBuf>) -> Result<(), ()> {
     let remote = Arc::new(Remote::default());
     gooncave_core::browser::register(Box::new(Window(remote.clone())));
     // Only a Flatpak has this file, and only a Flatpak can ask the portal for its update.
-    if std::path::Path::new("/.flatpak-info").exists() {
-        gooncave_core::app_update::register(Box::new(update::Portal));
+    if let Some(portal) = update::portal() {
+        gooncave_core::app_update::register(Box::new(portal));
     }
     send(&json!({
         "ready": server.origin,

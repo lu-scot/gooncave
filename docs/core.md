@@ -245,6 +245,13 @@ The frontend and API share that origin. Host, Origin and Fetch Metadata
 checks reject requests from other websites. No remote listener or CORS
 allowlist is enabled.
 
+The native update dialog uses the same release check and installer state as
+these routes. Closing the notice saves the release tag on this device only.
+A later release shows the notice again. The release page remains available in
+Settings after dismissal. The Flatpak portal installs only the calling app.
+The desktop portal is registered only for `app.gooncave.desktop`; the native
+preview has a separate app ID and cannot install the desktop release.
+
 | Endpoint | Behavior |
 | --- | --- |
 | `GET /health` | `{ "status": "ok" }` |

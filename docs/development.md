@@ -123,8 +123,9 @@ Put test images and videos in
 To isolate multiple test libraries, pass a dedicated directory after
 `--`. The client scans its `library/` subdirectory and keeps its database
 and thumbnails under `data/`. Use test directories only. The client
-opens Welcome until a statistics choice is saved. The existing app's lock
-is unavailable in the preview.
+opens Welcome until a statistics choice is saved. A second preview using the
+same library shows that it is already open. Reopening the Flatpak from the
+desktop brings its existing window to the front.
 
 The worker scans, reads pages and decodes thumbnails outside the UI
 thread. Pending decodes are limited by the number of visible tiles. The
@@ -165,6 +166,8 @@ The same Rust library exports the Android entry point and runs the desktop
 binary. Use a separate package identifier (`app.gooncave.nativepreview`)
 for Android test builds. On mobile the client uses the platform's private
 data directory with a `native/` suffix and ignores command-line paths.
+Site cache files go into the system cache directory under `sites/`. When the
+system cache cannot be used, the app uses `data/cache/` in its private directory.
 Missing private storage stops the scan. Use synthetic media only.
 Android Back closes the viewer after child controls have handled the event.
 At the gallery root the system handles Back. Open a file and run

@@ -41,6 +41,8 @@ mod ios_browser;
 #[path = "../../ios/src-tauri/src/browser.rs"]
 #[allow(dead_code)]
 mod ios_browser_engine;
+#[cfg(target_os = "ios")]
+mod ios_cache;
 #[cfg(any(target_os = "ios", test))]
 #[allow(unexpected_cfgs, dead_code)]
 #[path = "../../ios/src-tauri/src/share.rs"]

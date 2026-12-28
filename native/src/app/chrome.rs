@@ -5,6 +5,7 @@ mod focus;
 mod gesture;
 mod layer;
 pub(super) mod prompt;
+mod update_notice;
 use super::{imports::Notice, Gallery, Order, Query, Request};
 use makepad_widgets::*;
 
@@ -30,6 +31,10 @@ pub(super) struct Chrome {
     pub trash: bool,
     pub drawer: bool,
     pub settings: bool,
+    pub update: bool,
+    pub(super) settings_root_notice: bool,
+    update_banner: Option<Rect>,
+    update_targets: Option<(Rect, Rect)>,
     pub add: bool,
     pub reset: bool,
 }
@@ -93,6 +98,9 @@ impl Chrome {
             chip.bounds.pos.y -= scroll;
         }
         let shift = scroll.min(grid.pos.y - frame.pos.y);
+        if let Some(banner) = &mut self.update_banner {
+            banner.pos.y -= shift;
+        }
         grid.pos.y -= shift;
         grid.size.y = (frame.pos.y + frame.size.y - grid.pos.y).max(0.);
         scroll - shift
@@ -549,6 +557,13 @@ impl Gallery {
         };
         grid.pos.y += extra;
         grid.size.y -= extra;
+        self.chrome.update_banner = None;
+        if frame.size.x < WIDE && self.settings.update.notice().is_some() {
+            let banner = rect(grid.pos, grid.size.x, update_notice::HEIGHT);
+            self.chrome.update_banner = Some(banner);
+            grid.pos.y += update_notice::HEIGHT + 8.;
+            grid.size.y -= update_notice::HEIGHT + 8.;
+        }
         grid
     }
 
@@ -584,6 +599,9 @@ impl Gallery {
     }
 
     pub(super) fn chrome_tap(&mut self, cx: &mut Cx, frame: Rect, abs: Vec2d) -> bool {
+        if self.update_notice_tap(cx, abs) {
+            return true;
+        }
         if let Some((bounds, retry)) = self.chrome.notice {
             if bounds.contains(abs) {
                 if !self.bulk.running
@@ -789,6 +807,7 @@ impl Gallery {
                     26.,
                     colors.primary,
                 );
+                self.draw_update_dot(cx, dvec2(left + 20., top + 8.), colors.primary);
             }
             let previous_heading = self.heading.color;
             self.heading.color = Vec4f::from_u32(colors.primary);
@@ -914,6 +933,17 @@ impl Gallery {
         if !self.explore.open {
             self.draw_selection_bar(cx, frame);
         }
+        self.chrome.update_targets = None;
+        if let Some(banner) = self.chrome.update_banner {
+            let top = self.chrome.header_end.max(frame.pos.y);
+            cx.push_clip_rect(rect(
+                dvec2(frame.pos.x, top),
+                frame.size.x,
+                (frame.pos.y + frame.size.y - top).max(0.),
+            ));
+            self.draw_update_notice(cx, banner, top);
+            cx.pop_clip_rect();
+        }
         self.draw_navigation(
             cx,
             frame,
@@ -935,6 +965,9 @@ impl Gallery {
     }
 
     pub(super) fn draw_navigation(&mut self, cx: &mut Cx2d, frame: Rect, selected: Option<usize>) {
+        if self.chrome.drawer || self.settings.open || !(self.main_page() || self.explore.open) {
+            self.chrome.update_targets = None;
+        }
         let colors = self.palette();
         let wide = frame.size.x >= WIDE;
         let progress = self.chrome.drawer_progress();
@@ -987,6 +1020,35 @@ impl Gallery {
                 self.nav_text.color = Vec4f::from_u32(color);
                 self.nav_text
                     .draw_abs(cx, origin + dvec2(58., y + 11.), text);
+            }
+            let settings = menu_row(menu_frame, 4);
+            self.draw_update_dot(
+                cx,
+                settings.pos + dvec2(settings.size.x - 22., (settings.size.y - 8.) / 2.),
+                if selected == Some(4) {
+                    colors.primary_foreground
+                } else {
+                    colors.primary
+                },
+            );
+            if (self.chrome.settings_root_notice
+                || (!self.settings.open && (self.main_page() || self.explore.open)))
+                && self.settings.update.notice().is_some()
+            {
+                let earliest = menu_row(menu_frame, 3).pos.y + menu_row(menu_frame, 3).size.y + 12.;
+                let bottom = menu_row(menu_frame, 4).pos.y - 12.;
+                let top = bottom - update_notice::HEIGHT;
+                if top >= earliest {
+                    self.draw_update_notice(
+                        cx,
+                        rect(
+                            dvec2(origin.x + 12., top),
+                            width - 24.,
+                            update_notice::HEIGHT,
+                        ),
+                        top,
+                    );
+                }
             }
         }
     }

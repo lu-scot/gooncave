@@ -44,7 +44,23 @@ app_main!(
     ]
 );
 
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+struct RestartAfterUpdate;
+
+#[cfg(target_os = "linux")]
+static RESTART_AFTER_UPDATE: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
 pub fn run() {
+    #[cfg(target_os = "linux")]
+    if let Some(portal) =
+        gooncave_core::flatpak_update::Portal::for_app("app.gooncave.desktop", || {
+            Cx::post_action(RestartAfterUpdate)
+        })
+    {
+        gooncave_core::app_update::register(Box::new(portal));
+    }
     #[cfg(target_os = "ios")]
     {
         crate::ios_background::register();
@@ -52,6 +68,10 @@ pub fn run() {
         crate::photos::start();
     }
     main();
+    #[cfg(target_os = "linux")]
+    if RESTART_AFTER_UPDATE.load(std::sync::atomic::Ordering::Relaxed) {
+        std::process::exit(75);
+    }
 }
 
 script_mod! {
@@ -242,6 +262,7 @@ script_mod! {
         panel_icon +: {svg:crate_resource("self:resources/gallery/PanelLeft.svg")}
         search_icon +: {svg:crate_resource("self:resources/gallery/Search.svg")}
         sync_upload_icon +: {svg:crate_resource("self:resources/gallery/CloudUpload.svg")}
+        update_download_icon +: {svg:crate_resource("self:resources/gallery/Download.svg")}
         keep_icon +: {svg:crate_resource("self:resources/gallery/CloudDownload.svg")}
         add_icon +: {svg:crate_resource("self:resources/gallery/ImagePlus.svg")}
         heading +: {color:#xffc87c text_style:theme.font_bold{font_family:display font_size:28.8}}
@@ -641,12 +662,23 @@ fn resuming_an_app_preserves_both_manual_pause_and_playback_intent() {
 }
 
 impl AppMain for App {
+    fn single_instance() -> bool {
+        cfg!(target_os = "linux") && std::path::Path::new("/.flatpak-info").is_file()
+    }
+
     fn script_mod(vm: &mut ScriptVm) -> ScriptValue {
         makepad_widgets::script_mod(vm);
         self::script_mod(vm)
     }
 
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
+        let widget = self.ui.widget(cx, ids!(gallery));
+        if let Some(mut gallery) = widget.borrow_mut::<Gallery>() {
+            if gallery.update_dialog_input(cx, event) {
+                return;
+            }
+        }
+
         if matches!(
             event,
             Event::MouseDown(_)
@@ -831,6 +863,9 @@ impl AppMain for App {
             self.device_sync_fields(cx, event, &mut gallery);
         }
         self.report_field(cx, event, &mut gallery);
+        if std::mem::take(&mut gallery.chrome.update) {
+            gallery.open_update_notes(cx);
+        }
         if self.settings_events(cx, event, &mut gallery) {
             if self.manual_rect.is_some() || self.playing.is_some() {
                 self.manual_events(cx, event, &mut gallery);
@@ -1381,6 +1416,8 @@ pub struct Gallery {
     #[live]
     keep_icon: DrawSvg,
     #[live]
+    update_download_icon: DrawSvg,
+    #[live]
     add_icon: DrawSvg,
     #[live]
     heading: DrawText,
@@ -1891,6 +1928,7 @@ impl Widget for Gallery {
             self.request(cx, Request::ImportShared);
         }
 
+        self.update_tick(cx, event);
         if self.welcome_open() && !matches!(event, Event::Signal) {
             self.welcome_input(cx, event);
             return;
@@ -1901,6 +1939,19 @@ impl Widget for Gallery {
         self.storage_tick(cx, event);
         self.sync_tick(cx, event);
         self.file_sources_tick(cx, event);
+        #[cfg(target_os = "linux")]
+        if matches!(event, Event::Actions(actions) if actions.iter().any(|action| {
+            action.downcast_ref::<RestartAfterUpdate>().is_some()
+        })) {
+            use makepad_widgets::makepad_platform::event::{QuitReason, QuitRequestedEvent};
+            RESTART_AFTER_UPDATE.store(true, std::sync::atomic::Ordering::Relaxed);
+            let quit = Event::QuitRequested(QuitRequestedEvent::new(QuitReason::App));
+            self.viewer_action_event(cx, &quit);
+            if matches!(quit, Event::QuitRequested(event) if !event.handled.get()) {
+                cx.quit();
+            }
+            return;
+        }
         self.viewer_action_event(cx, event);
         self.favorites_event(cx, event);
         self.post_favorite_event(cx, event);
@@ -2189,6 +2240,10 @@ impl Widget for Gallery {
                             Reply::Notice(message) => {
                                 self.notices.push_back(imports::Notice::Error(message))
                             }
+                            Reply::UpdateChecked(update, dismissed) => {
+                                self.update_checked(cx, update, dismissed)
+                            }
+                            Reply::UpdateInstalled(result) => self.update_installed(cx, result),
                             Reply::LibrarySyncStopped => self.library_sync_stopped(cx),
                             Reply::Backup(result) => self.backup_reply(cx, result),
                             Reply::OriginalSettings(result) => self.storage_reply(cx, result),
@@ -2441,6 +2496,15 @@ impl Widget for Gallery {
     fn draw_walk(&mut self, cx: &mut Cx2d, _scope: &mut Scope, walk: Walk) -> DrawStep {
         cx.begin_turtle(walk, Layout::default());
         let frame = cx.turtle().rect();
+        self.draw_page(cx, frame);
+        self.draw_update_dialog(cx, frame);
+        cx.end_turtle_with_area(&mut self.area);
+        DrawStep::done()
+    }
+}
+
+impl Gallery {
+    fn draw_page(&mut self, cx: &mut Cx2d, frame: Rect) {
         if self.worker.is_none() {
             self.worker = Some(Worker::start(cx));
         }
@@ -2449,8 +2513,7 @@ impl Widget for Gallery {
             if self.ready {
                 self.draw_welcome(cx, frame);
             }
-            cx.end_turtle_with_area(&mut self.area);
-            return DrawStep::done();
+            return;
         }
         if self.settings.open {
             let colors = self.palette();
@@ -2476,20 +2539,17 @@ impl Widget for Gallery {
                 self.draw_settings_root(cx, frame);
             }
             self.focus_pill.color = previous;
-            cx.end_turtle_with_area(&mut self.area);
-            return DrawStep::done();
+            return;
         }
         if self.following.open {
             self.draw_following(cx, frame);
             self.draw_notice(cx, frame);
-            cx.end_turtle_with_area(&mut self.area);
-            return DrawStep::done();
+            return;
         }
         if self.accounts.open {
             self.draw_accounts(cx, frame);
             self.draw_notice(cx, frame);
-            cx.end_turtle_with_area(&mut self.area);
-            return DrawStep::done();
+            return;
         }
         let colors = self.palette();
         let previous = (
@@ -2525,8 +2585,7 @@ impl Widget for Gallery {
                 self.empty_label.color,
                 self.message.color,
             ) = previous;
-            cx.end_turtle_with_area(&mut self.area);
-            return DrawStep::done();
+            return;
         }
         if let Some(detail) = &mut self.detail {
             let video = detail.video.is_some();
@@ -2692,8 +2751,7 @@ impl Widget for Gallery {
                 self.empty_label.color,
                 self.message.color,
             ) = previous;
-            cx.end_turtle_with_area(&mut self.area);
-            return DrawStep::done();
+            return;
         }
 
         let rect = Rect {
@@ -2873,7 +2931,5 @@ impl Widget for Gallery {
         if self.trash.busy() {
             self.draw_confirmation(cx, frame);
         }
-        cx.end_turtle_with_area(&mut self.area);
-        DrawStep::done()
     }
 }

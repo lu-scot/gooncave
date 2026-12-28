@@ -20,6 +20,7 @@ image = { version = "0.25", default-features = false, features = ["png","jpeg","
 
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gooncave-core = { path = "../core", features = ["flatpak-update"] }
 gtk = '0.18'
 javascriptcore = { package = 'javascriptcore-rs', version = '1.1' }
 webkit2gtk = { version = '2.0.2', features = ['v2_40'] }
@@ -46,11 +47,12 @@ objc2-core-foundation = { version = "0.3", features = ["CFString", "CFNumber", "
 objc2-core-graphics = { version = "0.3", features = ["CGImage", "CGContext", "CGBitmapContext", "CGColorSpace", "CGAffineTransform"] }
 objc2-core-media = { version = "0.3", features = ["CMBlockBuffer", "CMSampleBuffer", "CMTime", "CMTimeRange"] }
 objc2-core-video = { version = "0.3", features = ["CVPixelBuffer"] }
-objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSDictionary", "NSError", "NSFileManager", "NSHTTPCookie", "NSString", "NSURL", "NSURLError", "NSURLRequest", "NSURLResponse", "NSValue", "block2"] }
+objc2-foundation = { version = "0.3", features = ["NSArray", "NSBundle", "NSDictionary", "NSError", "NSFileManager", "NSHTTPCookie", "NSPathUtilities", "NSString", "NSURL", "NSURLError", "NSURLRequest", "NSURLResponse", "NSValue", "block2"] }
 objc2-image-io = { version = "0.3", features = ["CGImageSource", "CGImageProperties", "objc2-core-graphics"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
+libc = "0.2"
 rustls-platform-verifier = "0.7"
 
 makepad-platform-video = { git = "https://github.com/makepad/makepad", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }

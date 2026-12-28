@@ -1698,6 +1698,7 @@ dependencies = [
  "tower-http 0.7.1",
  "ureq",
  "uuid",
+ "zbus",
  "zip",
 ]
 
@@ -1762,6 +1763,7 @@ dependencies = [
  "image",
  "javascriptcore-rs",
  "jni 0.22.5",
+ "libc",
  "libloading 0.9.1",
  "makepad-android-state",
  "makepad-mp4-session",

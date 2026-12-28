@@ -21,6 +21,7 @@ pub(in crate::app) enum Action {
     Trash,
     Extra,
     Report,
+    Update,
     Shortcuts,
     Navigate(usize),
 }
@@ -98,12 +99,12 @@ const INSPIRATION: &str = "https://github.com/clynamic/e1547";
 pub(super) struct Root {
     scroll: f64,
     overflow: f64,
-    rows: Vec<(Rect, usize)>,
+    rows: Vec<(Rect, Action)>,
     links: Vec<(Rect, &'static str)>,
     menu: Option<Rect>,
     hover: Option<Vec2d>,
-    pressed: Option<usize>,
-    focused: Option<usize>,
+    pressed: Option<Action>,
+    focused: Option<Action>,
     viewport: Rect,
     dragging: Option<f64>,
 }
@@ -133,7 +134,7 @@ impl Root {
         self.scroll = (self.scroll + delta).clamp(0., self.overflow);
     }
 
-    fn item_at(&self, point: Vec2d) -> Option<usize> {
+    fn item_at(&self, point: Vec2d) -> Option<Action> {
         (self.viewport.contains(point) && !self.menu.is_some_and(|r| r.contains(point)))
             .then(|| self.rows.iter().find(|(row, _)| row.contains(point)))
             .flatten()
@@ -145,7 +146,11 @@ impl Root {
         if n == 0 {
             return;
         }
-        let next = match self.focused {
+        let focused = self
+            .rows
+            .iter()
+            .position(|&(_, action)| Some(action) == self.focused);
+        let next = match focused {
             Some(i) if backwards => (i + n - 1) % n,
             Some(i) => (i + 1) % n,
             None if backwards => n - 1,
@@ -158,12 +163,22 @@ impl Root {
             let below = row.pos.y + row.size.y - self.viewport.pos.y - self.viewport.size.y;
             self.scroll_by(below.max(0.));
         }
-        self.focused = Some(next);
+        self.focused = Some(self.rows[next].1);
     }
 }
 
 impl Gallery {
     pub(in crate::app) fn settings_root_input(&mut self, cx: &mut Cx, event: &Event) {
+        let hit = event.hits(cx, self.area);
+        if let Hit::FingerUp(e) = &hit {
+            if e.is_over
+                && e.device.is_primary_hit()
+                && (e.abs - e.abs_start).length() < AXIS_THRESHOLD
+                && self.update_notice_tap(cx, e.abs)
+            {
+                return;
+            }
+        }
         let frame = self.area.rect(cx);
         let wide = frame.size.x >= chrome::WIDE;
         let root = &mut self.settings.root;
@@ -187,13 +202,13 @@ impl Gallery {
                     root.step_focus(e.modifiers.shift || e.key_code == KeyCode::ArrowUp)
                 }
                 KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space if !e.is_repeat => {
-                    if let Some((_, i)) = root.focused.and_then(|n| root.rows.get(n)) {
-                        cx.action(ITEMS[*i].action)
+                    if let Some(action) = root.focused {
+                        cx.action(action)
                     }
                 }
                 _ => return,
             },
-            _ => match event.hits(cx, self.area) {
+            _ => match hit {
                 Hit::FingerDown(e) if e.device.is_primary_hit() => {
                     root.focused = None;
                     root.pressed = root.item_at(e.abs).filter(|_| !self.chrome.drawer);
@@ -238,7 +253,7 @@ impl Gallery {
                     {
                         self.chrome.drawer = true;
                     } else if let Some(i) = pressed.filter(|i| root.item_at(e.abs) == Some(*i)) {
-                        cx.action(ITEMS[i].action);
+                        cx.action(i);
                     } else if let Some((_, url)) = root.links.iter().find(|(r, _)| {
                         root.viewport.contains(e.abs)
                             && r.contains(e.abs)
@@ -261,9 +276,17 @@ impl Gallery {
         let page = self.chrome.page(frame);
         let start = page.pos + dvec2(left, top + HEADER_HEIGHT);
         let available = (frame.size.x - left - right).max(0.);
+        let offer = self.settings.update.offer().and_then(|next| {
+            let current = &self.settings.update.checked.as_ref()?.current;
+            Some((
+                format!("GoonCave {} is out", next.trim_start_matches('v')),
+                format!("You have {current}. See what's new and get it."),
+            ))
+        });
+        let extra_row = usize::from(offer.is_some());
         let gutter = if wide
             && !cfg!(any(target_os = "android", target_os = "ios"))
-            && start.y + ITEMS.len() as f64 * (62. + ROW_GAP) + FOOTER_SPACE
+            && start.y + (ITEMS.len() + extra_row) as f64 * (62. + ROW_GAP) + FOOTER_SPACE
                 > page.pos.y + page.size.y
         {
             15.
@@ -316,48 +339,58 @@ impl Gallery {
             .filter(|&i| !cfg!(target_os = "ios") || i != 1)
             .collect();
         let mut row_y = y;
-        for (index, &id) in indices.iter().enumerate() {
-            let item = &ITEMS[id];
-            let lines = chrome::notice_lines(item.description, content_width, |s| {
+        let entries = offer
+            .as_ref()
+            .map(|(label, description)| {
+                (None, label.as_str(), description.as_str(), Action::Update)
+            })
+            .into_iter()
+            .chain(indices.iter().map(|&id| {
+                let item = &ITEMS[id];
+                (Some(id), item.label, item.description, item.action)
+            }));
+        for (index, (id, label, description, action)) in entries.enumerate() {
+            let lines = chrome::notice_lines(description, content_width, |s| {
                 measure(cx, &mut self.empty_label, s)
             });
             let height = ROW_PAD * 2. + LABEL_HEIGHT + DESCRIPTION_HEIGHT * lines.len() as f64;
             let row = rect(dvec2(start.x, row_y), dvec2(width, height));
-            root.rows.push((row, id));
-            row_y += height + ROW_GAP;
+            root.rows.push((row, action));
+            row_y += height + if id.is_none() { 16. } else { ROW_GAP };
             if row.pos.y + row.size.y < root.viewport.pos.y
                 || row.pos.y > root.viewport.pos.y + root.viewport.size.y
             {
                 continue;
             }
-            let pressed = root.pressed == Some(id);
+            let pressed = root.pressed == Some(action);
             let hovered = !self.chrome.drawer
                 && root
                     .hover
                     .is_some_and(|point| root.viewport.contains(point) && row.contains(point));
-            let face = if pressed {
+            let face = if pressed || id.is_none() {
                 Face::Single
             } else {
-                Face::stacked(index, indices.len())
+                Face::stacked(index - extra_row, indices.len())
             };
             self.draw_segment_with_state(
                 cx,
                 row,
                 face,
                 hovered || pressed,
-                root.focused == Some(index),
+                root.focused == Some(action),
             );
             let icon = match id {
-                0 => &mut self.settings_palette_icon,
-                1 => &mut self.settings_keyboard_icon,
-                2 => &mut self.settings_users_icon,
-                3 => &mut self.rss_icon,
-                4 => &mut self.settings_source_icon,
-                5 => &mut self.copy_icon,
-                6 => &mut self.settings_blacklist_icon,
-                7 => &mut self.settings_backup_icon,
-                8 => &mut self.delete_icon,
-                9 => &mut self.settings_extra_icon,
+                None => &mut self.update_download_icon,
+                Some(0) => &mut self.settings_palette_icon,
+                Some(1) => &mut self.settings_keyboard_icon,
+                Some(2) => &mut self.settings_users_icon,
+                Some(3) => &mut self.rss_icon,
+                Some(4) => &mut self.settings_source_icon,
+                Some(5) => &mut self.copy_icon,
+                Some(6) => &mut self.settings_blacklist_icon,
+                Some(7) => &mut self.settings_backup_icon,
+                Some(8) => &mut self.delete_icon,
+                Some(9) => &mut self.settings_extra_icon,
                 _ => &mut self.settings_report_icon,
             };
             chrome::glyph(
@@ -365,18 +398,24 @@ impl Gallery {
                 icon,
                 row.pos + dvec2(17., height * 0.5 - 10.),
                 20.,
-                colors.muted_foreground,
+                if id.is_none() {
+                    colors.primary
+                } else {
+                    colors.muted_foreground
+                },
             );
-            chrome::glyph(
-                cx,
-                &mut self.account_next_icon,
-                row.pos + dvec2(width - 33., height * 0.5 - 8.),
-                16.,
-                colors.muted_foreground,
-            );
+            if id.is_some() {
+                chrome::glyph(
+                    cx,
+                    &mut self.account_next_icon,
+                    row.pos + dvec2(width - 33., height * 0.5 - 8.),
+                    16.,
+                    colors.muted_foreground,
+                );
+            }
             self.bar_text.color = Vec4f::from_u32(colors.foreground);
             self.bar_text
-                .draw_abs(cx, row.pos + dvec2(49., ROW_PAD), item.label);
+                .draw_abs(cx, row.pos + dvec2(49., ROW_PAD), label);
             self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
             for (i, line) in lines.iter().enumerate() {
                 self.empty_label.draw_abs(
@@ -432,6 +471,7 @@ impl Gallery {
                     26.,
                     colors.primary,
                 );
+                self.draw_update_dot(cx, top + dvec2(20., 8.), colors.primary);
             }
             self.heading.color = Vec4f::from_u32(colors.primary);
             self.heading.draw_abs(
@@ -440,7 +480,9 @@ impl Gallery {
                 "Settings",
             );
         }
+        self.chrome.settings_root_notice = true;
         self.draw_navigation(cx, frame, Some(4));
+        self.chrome.settings_root_notice = false;
         self.draw_notice(cx, frame);
         self.settings.root = root;
     }
@@ -502,14 +544,18 @@ mod tests {
         let row = |y| rect(dvec2(16., y), dvec2(330., 62.));
         let mut root = Root {
             viewport: rect(dvec2(16., 56.), dvec2(330., 110.)),
-            rows: vec![(row(72.), 0), (row(136.), 1), (row(200.), 2)],
+            rows: vec![
+                (row(72.), Action::Appearance),
+                (row(136.), Action::Shortcuts),
+                (row(200.), Action::Accounts),
+            ],
             overflow: 120.,
             ..Default::default()
         };
         root.step_focus(false);
-        assert_eq!((root.focused, root.scroll), (Some(0), 0.));
+        assert_eq!((root.focused, root.scroll), (Some(Action::Appearance), 0.));
         root.step_focus(false);
-        assert_eq!((root.focused, root.scroll), (Some(1), 32.));
+        assert_eq!((root.focused, root.scroll), (Some(Action::Shortcuts), 32.));
     }
 
     #[test]

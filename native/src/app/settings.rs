@@ -7,6 +7,7 @@ pub(super) mod report;
 mod root;
 pub(in crate::app) mod shortcuts;
 pub(super) mod storage;
+pub(in crate::app) mod update;
 pub(super) use extra::quality::Quality;
 pub(super) use extra::tagging;
 pub(super) use root::Action as RootAction;
@@ -89,6 +90,7 @@ pub(super) struct Panel {
     pub(super) backup: backup::Backup,
     pub(super) file_sources: file_sources::FileSources,
     pub(super) report: report::Panel,
+    pub(in crate::app) update: update::Panel,
     pub(super) shortcuts: shortcuts::Shortcuts,
     storage: storage::Storage,
     device_sync: device_sync::DeviceSync,
@@ -313,6 +315,10 @@ impl App {
                         }
                         root::Action::Shortcuts => {
                             g.open_shortcuts(cx);
+                            return true;
+                        }
+                        root::Action::Update => {
+                            g.open_update_notes(cx);
                             return true;
                         }
                         root::Action::Report => {

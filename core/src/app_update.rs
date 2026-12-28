@@ -7,7 +7,7 @@ use axum::{
     routing::{get, post},
     Json, Router,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
     sync::{Arc, Mutex, Once, OnceLock},
@@ -36,7 +36,7 @@ pub trait Updater: Send + Sync {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "camelCase")]
-enum Install {
+pub enum Install {
     Idle,
     Installing {
         percent: u8,
@@ -122,18 +122,60 @@ fn installer() -> Result<&'static Arc<Installer>> {
     ))
 }
 
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct AppUpdate {
+    pub current: String,
+    pub latest: Option<String>,
+    pub newer: bool,
+    pub notes: String,
+    pub installs: bool,
+    pub url: String,
+}
+
+const CLOSED_NOTICE: &str = "device.updateNoticeClosed";
+
+/// The notice is dismissed only for this device and this release.
+pub async fn closed_notice(db: &Database) -> Result<Option<String>> {
+    db.call(|connection| {
+        let value = crate::db::read_setting(connection, CLOSED_NOTICE, &Value::Null)?;
+        match value {
+            Value::Null => Ok(None),
+            Value::String(version) => Ok(Some(version)),
+            _ => Err(Error::Storage("Invalid saved update notice.".into())),
+        }
+    })
+    .await
+}
+
+pub async fn dismiss_notice(db: &Database, version: String) -> Result<()> {
+    db.call(move |connection| crate::db::write_setting(connection, CLOSED_NOTICE, &json!(version)))
+        .await
+}
+
+pub fn install_state() -> Result<Install> {
+    Ok(installer()?.state())
+}
+
+pub fn start_install() -> Result<Install> {
+    Ok(installer()?.start())
+}
+
+pub fn restart_into_update() -> Result<()> {
+    installer()?.restart()
+}
+
 pub(crate) fn routes() -> Router<Database> {
     Router::new()
         .route("/update", get(update))
         .route(
             "/update/install",
-            get(|| async { Ok::<_, Error>(Json(installer()?.state())) })
-                .post(|| async { Ok::<_, Error>(Json(installer()?.start())) }),
+            get(|| async { Ok::<_, Error>(Json(install_state()?)) })
+                .post(|| async { Ok::<_, Error>(Json(start_install()?)) }),
         )
         .route(
             "/update/restart",
             post(|| async {
-                installer()?.restart()?;
+                restart_into_update()?;
                 Ok::<_, Error>(Json(json!({ "restarting": true })))
             }),
         )
@@ -147,12 +189,46 @@ pub fn register_play(check: PlayCheck) {
     PLAY.set(check).expect("Play update check registered twice");
 }
 
-async fn update(State(db): State<Database>) -> Json<Value> {
+async fn update(State(db): State<Database>) -> Json<AppUpdate> {
+    Json(check(&db).await)
+}
+
+#[cfg(target_os = "linux")]
+pub(crate) fn application_id(info: &str) -> Option<&str> {
+    let mut application = false;
+    for line in info.lines() {
+        if line.starts_with('[') {
+            application = line == "[Application]";
+        } else if application {
+            if let Some(name) = line.strip_prefix("name=") {
+                return Some(name);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(target_os = "linux")]
+fn native_preview() -> bool {
+    std::fs::read_to_string("/.flatpak-info")
+        .ok()
+        .as_deref()
+        .and_then(application_id)
+        == Some("app.gooncave.nativepreview")
+}
+
+/// Checks the published release using the same cached result as the web shell.
+pub async fn check(db: &Database) -> AppUpdate {
     let current = crate::app_log::version();
+    #[cfg(target_os = "linux")]
+    if native_preview() {
+        return serde_json::from_value(answer(current, None, false))
+            .expect("update response has a fixed shape");
+    }
     // A build made by hand has no version to compare.
     let latest = match parse(current) {
         Some(_) => {
-            match cache::remember(&db, "app-update", Keep::Revalidate(cache::DAY), latest).await {
+            match cache::remember(db, "app-update", Keep::Revalidate(cache::DAY), latest).await {
                 Ok(answer) => Some(answer),
                 Err(error) => {
                     eprintln!("[developer] Cannot check GitHub for a newer version: {error}");
@@ -163,7 +239,8 @@ async fn update(State(db): State<Database>) -> Json<Value> {
         None => None,
     };
     let shown = answer(current, latest.as_ref(), INSTALLER.get().is_some());
-    Json(android_update(shown, PLAY.get().copied()).await)
+    let shown = android_update(shown, PLAY.get().copied()).await;
+    serde_json::from_value(shown).expect("update response has a fixed shape")
 }
 
 async fn android_update(mut shown: Value, check: Option<PlayCheck>) -> Value {
@@ -236,6 +313,52 @@ fn newer(latest: &str, current: &str) -> bool {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn update_route_keeps_the_legacy_json_contract() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+        let release = json!({"tag_name": "v999999.0.0", "body": "**New**\n- Gallery"});
+        cache::put(
+            &db,
+            "app-update",
+            "app-update",
+            "application/json",
+            release.to_string().as_bytes(),
+        )
+        .await
+        .unwrap();
+        let response = routes()
+            .with_state(db)
+            .oneshot(
+                axum::http::Request::get("/update")
+                    .body(axum::body::Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 16 * 1024)
+            .await
+            .unwrap();
+        let shown: Value = serde_json::from_slice(&body).unwrap();
+        let current = crate::app_log::version();
+        let published = parse(current).is_some();
+        #[cfg(target_os = "linux")]
+        let published = published && !native_preview();
+        assert_eq!(
+            shown,
+            json!({
+                "current": current,
+                "latest": if published { Some("v999999.0.0") } else { None },
+                "newer": published && newer("v999999.0.0", current),
+                "notes": if published { "**New**\n- Gallery" } else { "" },
+                "installs": published && INSTALLER.get().is_some(),
+                "url": RELEASES,
+            })
+        );
+    }
 
     #[tokio::test]
     async fn play_controls_rollout_while_sideloads_keep_the_github_link() {
@@ -261,6 +384,19 @@ mod tests {
             android_update(waiting.clone(), Some(|| panic!("no update"))).await,
             waiting
         );
+    }
+
+    #[tokio::test]
+    async fn dismissed_notice_survives_reopening() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let library = dir.path().join("library");
+        let db = Database::open(&data, &library).unwrap();
+        assert_eq!(closed_notice(&db).await.unwrap(), None);
+        dismiss_notice(&db, "v1.2.0".into()).await.unwrap();
+        drop(db);
+        let db = Database::open(&data, &library).unwrap();
+        assert_eq!(closed_notice(&db).await.unwrap().as_deref(), Some("v1.2.0"));
     }
 
     #[test]

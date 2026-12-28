@@ -41,7 +41,7 @@ impl LinuxBrowser {
         let directory = self.directory.clone();
         let busy = self.busy.clone();
         Box::pin(async move {
-            let _guard = busy.lock().await;
+            let _guard = lock_for_request(&busy, &request).await;
             let executable = std::env::current_exe().map_err(|_| browser::STOPPED.to_owned())?;
             let mut child = tokio::process::Command::new(executable)
                 .arg("--browser-worker")
@@ -80,6 +80,46 @@ impl LinuxBrowser {
                 .cloned()
                 .ok_or_else(|| browser::UNREACHABLE.to_owned())
         })
+    }
+}
+
+async fn lock_for_request<'a>(
+    busy: &'a Mutex<()>,
+    request: &Value,
+) -> Option<tokio::sync::MutexGuard<'a, ()>> {
+    // Sign-in uses an ephemeral WebKit context and can wait indefinitely.
+    if request["kind"] == "signIn" {
+        None
+    } else {
+        Some(busy.lock().await)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn sign_in_does_not_block_persistent_requests() {
+        let busy = Mutex::new(());
+        let login = json!({"kind": "signIn"});
+        let page = json!({"kind": "page"});
+        let file = json!({"kind": "file"});
+        let login_guard = lock_for_request(&busy, &login).await;
+        let page_guard =
+            tokio::time::timeout(Duration::from_secs(1), lock_for_request(&busy, &page))
+                .await
+                .expect("an open sign-in must not block a page");
+        assert!(page_guard.is_some());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), lock_for_request(&busy, &file))
+                .await
+                .is_err()
+        );
+        drop(page_guard);
+        drop(login_guard);
+        assert!(lock_for_request(&busy, &file).await.is_some());
     }
 }
 

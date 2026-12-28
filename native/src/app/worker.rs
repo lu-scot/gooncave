@@ -29,6 +29,9 @@ pub enum Request {
     Backup(super::settings::backup::Job),
     ReloadBackupPreferences,
     StopLibrarySync,
+    UpdateCheck,
+    UpdateInstall,
+    UpdateDismiss(String),
     DeviceSync(u64, super::settings::device_sync::Job),
     OriginalSettings(super::settings::storage::Job),
     #[cfg(any(target_os = "android", target_os = "ios"))]
@@ -107,6 +110,8 @@ pub enum Reply {
     Shortcuts(u64, Result<super::settings::shortcuts::Bindings, String>),
     FileSources(u64, Result<super::settings::file_sources::Outcome, String>),
     LibrarySyncStopped,
+    UpdateChecked(gooncave_core::app_update::AppUpdate, Option<String>),
+    UpdateInstalled(Result<gooncave_core::app_update::Install, String>),
     DeviceSync(
         u64,
         Result<super::settings::device_sync::Outcome, String>,
@@ -352,11 +357,78 @@ impl OriginalTasks {
     }
 }
 
+fn lock_library(root: &Path) -> Result<std::fs::File, String> {
+    use std::fs::{File, TryLockError};
+
+    let detail =
+        |error| format!("Could not lock this library. Check its folder permissions. {error}");
+    std::fs::create_dir_all(root).map_err(detail)?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".library.lock"))
+        .map_err(detail)?;
+    #[cfg(not(target_os = "android"))]
+    let lock = file.try_lock();
+    #[cfg(target_os = "android")]
+    let lock = {
+        use std::{io, os::fd::AsRawFd};
+
+        // Rust's File::try_lock does not support Android. The kernel releases this flock
+        // when the worker drops the file, including on process exit.
+        loop {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                break Ok(());
+            }
+            let error = io::Error::last_os_error();
+            match error.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => break Err(TryLockError::WouldBlock),
+                _ => break Err(TryLockError::Error(error)),
+            }
+        }
+    };
+    match lock {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(
+            "This library is already open in GoonCave. Switch to its window or close it first."
+                .into(),
+        ),
+        Err(TryLockError::Error(error)) => Err(detail(error)),
+    }
+}
+
+fn check_update(rt: &tokio::runtime::Runtime, db: &Database, responses: &Sender<Reply>) {
+    let db = db.clone();
+    let responses = responses.clone();
+    rt.spawn(async move {
+        let (update, dismissed) = tokio::join!(
+            gooncave_core::app_update::check(&db),
+            gooncave_core::app_update::closed_notice(&db),
+        );
+        let dismissed = dismissed
+            .map_err(|error| {
+                eprintln!("[developer] Could not read the dismissed release notice: {error}");
+            })
+            .unwrap_or_default();
+        if responses
+            .send(Reply::UpdateChecked(update, dismissed))
+            .is_ok()
+        {
+            SignalToUI::set_ui_signal();
+        }
+    });
+}
+
 fn run(
     root: PathBuf,
+    system_cache: Option<PathBuf>,
     requests: Receiver<Request>,
     responses: &Sender<Reply>,
 ) -> Result<(), String> {
+    let _library_lock = lock_library(&root)?;
     #[cfg(target_os = "ios")]
     {
         gooncave_core::decoder::register(Box::new(crate::media::Native));
@@ -372,8 +444,25 @@ fn run(
     crate::browser::register(root.join("data").join("browser"));
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let _guard = rt.enter();
-    let db =
-        Database::open(&root.join("data"), &root.join("library")).map_err(|e| e.to_string())?;
+    let data = root.join("data");
+    let system_cache = system_cache
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| {
+            let sites = directory.join("sites");
+            std::fs::create_dir_all(&sites).map(|()| sites)
+        })
+        .transpose();
+    let fallback_cache = data.join("cache");
+    let cache = system_cache
+        .as_ref()
+        .ok()
+        .and_then(Option::as_deref)
+        .unwrap_or(&fallback_cache);
+    let db = Database::open_with_cache(&data, &root.join("library"), cache)
+        .map_err(|error| error.to_string())?;
+    if let Err(error) = system_cache {
+        eprintln!("[developer] Site cache unavailable in the system cache directory: {error}");
+    }
     #[cfg(target_os = "ios")]
     {
         crate::ios_background::attach(&db);
@@ -404,6 +493,7 @@ fn run(
     if responses.send(Reply::Preferences(preferences)).is_err() {
         return Ok(());
     }
+    check_update(&rt, &db, responses);
     let subscriptions = match rt.block_on(gooncave_core::subscription_tags(&db)) {
         Ok(tags) => rt.block_on(subscription_reply(&db, tags, None)),
         Err(error) => Reply::Notice(format!("Could not load subscriptions. {error}")),
@@ -786,10 +876,35 @@ fn run(
                 });
                 continue;
             }
+            Request::UpdateCheck => {
+                check_update(&rt, &db, responses);
+                continue;
+            }
+            Request::UpdateInstall => Reply::UpdateInstalled(
+                gooncave_core::app_update::start_install().map_err(|error| error.to_string()),
+            ),
+            Request::UpdateDismiss(version) => {
+                if let Err(error) =
+                    rt.block_on(gooncave_core::app_update::dismiss_notice(&db, version))
+                {
+                    eprintln!("[developer] Could not dismiss the release notice: {error}");
+                }
+                continue;
+            }
             Request::StopLibrarySync => {
                 if let Some((shutdown, task)) = sync_task.take() {
                     let updates = responses.clone();
+                    #[cfg(target_os = "linux")]
+                    let pending = super::RESTART_AFTER_UPDATE
+                        .load(std::sync::atomic::Ordering::Relaxed)
+                        .then(|| std::mem::replace(&mut writes, rt.spawn(async {})));
                     rt.spawn(async move {
+                        #[cfg(target_os = "linux")]
+                        if let Some(pending) = pending {
+                            if let Err(error) = pending.await {
+                                eprintln!("[developer] A library write ended unexpectedly before the update restart: {error}");
+                            }
+                        }
                         let _ = shutdown.send(());
                         if let Err(error) = task.await {
                             eprintln!("[developer] Library sync stopped unexpectedly: {error}");
@@ -1478,10 +1593,16 @@ impl Worker {
                     .unwrap_or_else(|| PathBuf::from("storage/native")),
             )
         };
+        #[cfg(target_os = "android")]
+        let system_cache = cx.os_type().get_cache_dir().map(PathBuf::from);
+        #[cfg(target_os = "ios")]
+        let system_cache = crate::ios_cache::directory();
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        let system_cache = None;
         std::thread::spawn(move || {
             if let Err(e) = root
                 .ok_or_else(|| String::from("Private storage unavailable"))
-                .and_then(|root| run(root, requests, &responses))
+                .and_then(|root| run(root, system_cache, requests, &responses))
             {
                 if responses.send(Reply::Error(e)).is_ok() {
                     SignalToUI::set_ui_signal();
@@ -1495,6 +1616,17 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn one_worker_locks_each_library_until_it_closes() {
+        let directory = tempfile::tempdir().unwrap();
+        let library = directory.path().join("first");
+        let lock = lock_library(&library).unwrap();
+        assert!(lock_library(&library).unwrap_err().contains("already open"));
+        let _other = lock_library(&directory.path().join("second")).unwrap();
+        drop(lock);
+        assert!(lock_library(&library).is_ok());
+    }
 
     #[test]
     fn private_storage_never_falls_back_to_the_working_directory() {

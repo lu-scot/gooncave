@@ -22,6 +22,8 @@ pub(super) enum Target {
     Order(usize),
     Input,
     ClearSearch,
+    UpdateOpen,
+    UpdateClose,
 }
 
 use Target::*;
@@ -56,6 +58,10 @@ impl Chrome {
                 controls.push((Nav(i), menu_row(frame, i)));
             }
             if self.drawer {
+                if let Some((open, close)) = self.update_targets {
+                    controls.push((UpdateOpen, open));
+                    controls.push((UpdateClose, close));
+                }
                 controls.push((
                     CloseMenu,
                     rect(
@@ -75,6 +81,16 @@ impl Chrome {
                     44.,
                 ),
             ));
+        }
+        if !self.drawer {
+            if let Some((open, close)) = self.update_targets {
+                if open.size.y > 0. {
+                    controls.push((UpdateOpen, open));
+                }
+                if close.size.y > 0. {
+                    controls.push((UpdateClose, close));
+                }
+            }
         }
         let button = lens(frame);
         if let Some(action) = self.actions.shortcut() {

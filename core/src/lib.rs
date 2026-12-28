@@ -14,6 +14,8 @@ mod auto_favorite;
 pub mod background;
 mod backup;
 mod best_quality;
+#[cfg(all(target_os = "linux", feature = "flatpak-update"))]
+pub mod flatpak_update;
 pub use best_quality::{progress as best_quality_progress, watch as watch_best_quality};
 pub use favorite_links::note_activity;
 mod booru_engines;
