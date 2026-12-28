@@ -12,6 +12,13 @@ changes to the sync folder. Quitting
 waits for pending core requests to finish, with a 30-second limit. Startup failures display a native dialog
 with storage and running-instance recovery guidance.
 
+The HTTP server and native foreground worker share startup maintenance and
+background services through `background::CommonWorkers`. They adopt foreign
+site keys, sweep and trim the site cache, refresh tag vocabulary when due,
+and check older favorite links. The owner cancels its tasks on drop and
+waits for cancellation during an orderly shutdown before the final sync flush.
+The existing service checks determine when downloads are needed.
+
 ## Android device storage and sync
 
 The activity and the scheduled job share the same process database. Android

@@ -146,27 +146,7 @@ impl Server {
 
     /// Serves requests, scans the library and refreshes tag vocabulary until `shutdown` fires.
     pub async fn serve(self, shutdown: oneshot::Receiver<()>) -> std::io::Result<()> {
-        let database = self.database.clone();
-        let adopting = tokio::spawn(async move {
-            if let Err(error) =
-                crate::boorus::adopt_foreign_site_keys_in_background(&database).await
-            {
-                eprintln!("Cannot adopt the site keys of another device: {error}");
-            }
-        });
-        let trimming = {
-            let database = self.database.clone();
-            tokio::spawn(async move {
-                let trimmed = match crate::cache::sweep(&database).await {
-                    Ok(()) => crate::cache::evict(&database).await,
-                    Err(error) => Err(error),
-                };
-                if let Err(error) = trimmed {
-                    eprintln!("[developer] Cannot fit the cache to its limit: {error}");
-                }
-            })
-        };
-        let importer = tokio::spawn(crate::tag_import::watch(self.database.clone()));
+        let common = crate::background::CommonWorkers::start(self.database.clone());
         let favorites = tokio::spawn(crate::favorites::watch(self.database.clone()));
         let subscriptions = tokio::spawn(crate::subscription_feed::watch(self.database.clone()));
         let sources = tokio::spawn(crate::source_jobs::watch(self.database.clone()));
@@ -174,7 +154,6 @@ impl Server {
         let duplicates = tokio::spawn(crate::duplicate_policy::watch(self.database.clone()));
         let syncing = tokio::spawn(crate::sync::watch(self.database.clone()));
         let originals = tokio::spawn(crate::originals::watch(self.database.clone()));
-        let repair = tokio::spawn(crate::favorite_links::watch(self.database.clone()));
         let upgrades = tokio::spawn(crate::best_quality::watch(self.database.clone()));
         let closing = self.database.clone();
         let scanner = tokio::spawn(crate::library::watch(
@@ -188,9 +167,6 @@ impl Server {
         ));
         let _workers = Workers(
             [
-                &adopting,
-                &trimming,
-                &importer,
                 &favorites,
                 &subscriptions,
                 &sources,
@@ -198,7 +174,6 @@ impl Server {
                 &duplicates,
                 &syncing,
                 &originals,
-                &repair,
                 &upgrades,
                 &scanner,
             ]
@@ -211,10 +186,8 @@ impl Server {
             })
             .await;
         // Each database write is its own transaction, so stopping between them loses nothing.
-        adopting.abort();
         scanner.abort();
-        repair.abort();
-        importer.abort();
+        common.shutdown().await;
         favorites.abort();
         subscriptions.abort();
         sources.abort();
@@ -230,7 +203,6 @@ impl Server {
         let _ = syncing.await;
         closing.upload_before_close().await;
         let _ = favorites.await;
-        let _ = importer.await;
         result
     }
 }

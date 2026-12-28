@@ -126,6 +126,8 @@ and thumbnails under `data/`. Use test directories only. The client
 opens Welcome until a statistics choice is saved. A second preview using the
 same library shows that it is already open. Reopening the Flatpak from the
 desktop brings its existing window to the front.
+The desktop shell also locks its library before opening the database. Close
+earlier versions of GoonCave before testing a different build on the same data.
 
 The worker scans, reads pages and decodes thumbnails outside the UI
 thread. Pending decodes are limited by the number of visible tiles. The

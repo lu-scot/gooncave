@@ -357,49 +357,6 @@ impl OriginalTasks {
     }
 }
 
-fn lock_library(root: &Path) -> Result<std::fs::File, String> {
-    use std::fs::{File, TryLockError};
-
-    let detail =
-        |error| format!("Could not lock this library. Check its folder permissions. {error}");
-    std::fs::create_dir_all(root).map_err(detail)?;
-    let file = File::options()
-        .read(true)
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root.join(".library.lock"))
-        .map_err(detail)?;
-    #[cfg(not(target_os = "android"))]
-    let lock = file.try_lock();
-    #[cfg(target_os = "android")]
-    let lock = {
-        use std::{io, os::fd::AsRawFd};
-
-        // Rust's File::try_lock does not support Android. The kernel releases this flock
-        // when the worker drops the file, including on process exit.
-        loop {
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
-                break Ok(());
-            }
-            let error = io::Error::last_os_error();
-            match error.kind() {
-                io::ErrorKind::Interrupted => continue,
-                io::ErrorKind::WouldBlock => break Err(TryLockError::WouldBlock),
-                _ => break Err(TryLockError::Error(error)),
-            }
-        }
-    };
-    match lock {
-        Ok(()) => Ok(file),
-        Err(TryLockError::WouldBlock) => Err(
-            "This library is already open in GoonCave. Switch to its window or close it first."
-                .into(),
-        ),
-        Err(TryLockError::Error(error)) => Err(detail(error)),
-    }
-}
-
 fn check_update(rt: &tokio::runtime::Runtime, db: &Database, responses: &Sender<Reply>) {
     let db = db.clone();
     let responses = responses.clone();
@@ -428,7 +385,7 @@ fn run(
     requests: Receiver<Request>,
     responses: &Sender<Reply>,
 ) -> Result<(), String> {
-    let _library_lock = lock_library(&root)?;
+    let _library_lock = gooncave_core::library::lock_library(&root)?;
     #[cfg(target_os = "ios")]
     {
         gooncave_core::decoder::register(Box::new(crate::media::Native));
@@ -587,6 +544,7 @@ fn run(
         }
     });
     rt.spawn(gooncave_core::watch_file_sources(db.clone()));
+    let mut common = Some(gooncave_core::background::CommonWorkers::start(db.clone()));
     let (sync_shutdown, sync_close) = tokio::sync::oneshot::channel();
     let mut sync_task = Some((
         sync_shutdown,
@@ -925,6 +883,7 @@ fn run(
             Request::StopLibrarySync => {
                 if let Some((shutdown, task)) = sync_task.take() {
                     let updates = responses.clone();
+                    let common = common.take();
                     #[cfg(target_os = "linux")]
                     let pending = super::RESTART_AFTER_UPDATE
                         .load(std::sync::atomic::Ordering::Relaxed)
@@ -935,6 +894,9 @@ fn run(
                             if let Err(error) = pending.await {
                                 eprintln!("[developer] A library write ended unexpectedly before the update restart: {error}");
                             }
+                        }
+                        if let Some(common) = common {
+                            common.shutdown().await;
                         }
                         let _ = shutdown.send(());
                         if let Err(error) = task.await {
@@ -1584,6 +1546,9 @@ fn run(
         }
         SignalToUI::set_ui_signal();
     }
+    if let Some(common) = common {
+        rt.block_on(common.shutdown());
+    }
     if let Some((shutdown, task)) = sync_task {
         let _ = shutdown.send(());
         if let Err(error) = rt.block_on(task) {
@@ -1647,17 +1612,6 @@ impl Worker {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn one_worker_locks_each_library_until_it_closes() {
-        let directory = tempfile::tempdir().unwrap();
-        let library = directory.path().join("first");
-        let lock = lock_library(&library).unwrap();
-        assert!(lock_library(&library).unwrap_err().contains("already open"));
-        let _other = lock_library(&directory.path().join("second")).unwrap();
-        drop(lock);
-        assert!(lock_library(&library).is_ok());
-    }
 
     #[test]
     fn private_storage_never_falls_back_to_the_working_directory() {

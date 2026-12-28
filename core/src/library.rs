@@ -91,6 +91,50 @@ pub(crate) struct Scanned {
     pub(crate) thumb: Option<String>,
 }
 
+/// Hold the returned file while using the library directory. Both client shells lock before opening the database.
+pub fn lock_library(root: &Path) -> std::result::Result<std::fs::File, String> {
+    use std::fs::{File, TryLockError};
+
+    let detail =
+        |error| format!("Could not lock this library. Check its folder permissions. {error}");
+    std::fs::create_dir_all(root).map_err(detail)?;
+    let file = File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root.join(".library.lock"))
+        .map_err(detail)?;
+    #[cfg(not(target_os = "android"))]
+    let lock = file.try_lock();
+    #[cfg(target_os = "android")]
+    let lock = {
+        use std::{io, os::fd::AsRawFd};
+
+        // Rust's File::try_lock does not support Android. The kernel releases this flock
+        // when the worker drops the file, including on process exit.
+        loop {
+            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                break Ok(());
+            }
+            let error = io::Error::last_os_error();
+            match error.kind() {
+                io::ErrorKind::Interrupted => continue,
+                io::ErrorKind::WouldBlock => break Err(TryLockError::WouldBlock),
+                _ => break Err(TryLockError::Error(error)),
+            }
+        }
+    };
+    match lock {
+        Ok(()) => Ok(file),
+        Err(TryLockError::WouldBlock) => Err(
+            "This library is already open in GoonCave. Switch to its window or close it first."
+                .into(),
+        ),
+        Err(TryLockError::Error(error)) => Err(detail(error)),
+    }
+}
+
 /// Runs a full scan now, again shortly after files change in the library, and every
 /// [`RESCAN_INTERVAL`] in case a change notice was missed, until the task is dropped.
 /// Calls `published` when a file becomes readable and `finished` with each scan result.

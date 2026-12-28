@@ -120,6 +120,13 @@ async fn run(pictures: Option<PathBuf>) -> Result<(), ()> {
         );
         return Err(());
     };
+    let _library_lock = match gooncave_core::library::lock_library(&directory) {
+        Ok(lock) => lock,
+        Err(error) => {
+            fail("Library unavailable", &error);
+            return Err(());
+        }
+    };
     // The library lives in the app's own data folder. Earlier versions kept it in Pictures,
     // which the Flatpak manifest still grants (xdg-pictures/gooncave) so it can be moved here.
     let library = directory.join("library");

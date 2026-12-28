@@ -52,7 +52,6 @@ objc2-image-io = { version = "0.3", features = ["CGImageSource", "CGImagePropert
 
 [target.'cfg(target_os = "android")'.dependencies]
 jni = "0.22"
-libc = "0.2"
 rustls-platform-verifier = "0.7"
 
 makepad-platform-video = { git = "https://github.com/makepad/makepad", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }

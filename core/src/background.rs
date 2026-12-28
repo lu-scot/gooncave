@@ -9,6 +9,52 @@ use crate::{
 };
 use std::time::Duration;
 
+/// Services shared by the HTTP and native foreground runtimes. Dropping the owner
+/// aborts its tasks, including when the enclosing runtime is dropped early.
+pub struct CommonWorkers {
+    tasks: tokio::task::JoinSet<()>,
+}
+
+impl CommonWorkers {
+    pub fn start(db: Database) -> Self {
+        let mut tasks = tokio::task::JoinSet::new();
+        let adopting = db.clone();
+        tasks.spawn(async move {
+            if let Err(error) =
+                crate::boorus::adopt_foreign_site_keys_in_background(&adopting).await
+            {
+                eprintln!("Cannot adopt the site keys of another device: {error}");
+            }
+        });
+        let trimming = db.clone();
+        tasks.spawn(async move {
+            let trimmed = match crate::cache::sweep(&trimming).await {
+                Ok(()) => crate::cache::evict(&trimming).await,
+                Err(error) => Err(error),
+            };
+            if let Err(error) = trimmed {
+                eprintln!("[developer] Cannot fit the cache to its limit: {error}");
+            }
+        });
+        tasks.spawn(crate::tag_import::watch(db.clone()));
+        tasks.spawn(crate::favorite_links::watch(db));
+        Self { tasks }
+    }
+
+    /// Stop the services and wait for their futures to be dropped before flushing sync.
+    pub async fn shutdown(mut self) {
+        self.tasks.abort_all();
+        while let Some(result) = self.tasks.join_next().await {
+            match result {
+                Err(error) if !error.is_cancelled() => eprintln!(
+                    "[developer] A shared background service stopped unexpectedly: {error}"
+                ),
+                _ => {}
+            }
+        }
+    }
+}
+
 const POLL: Duration = Duration::from_secs(1);
 
 /// One background pass: a short favorites sync and a Subscriptions sync side by side, then one
@@ -120,6 +166,94 @@ pub fn cancel_favorites(db: &Database) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn pending_worker(workers: &mut CommonWorkers) -> tokio::sync::oneshot::Receiver<()> {
+        struct OnDrop(Option<tokio::sync::oneshot::Sender<()>>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                if let Some(done) = self.0.take() {
+                    let _ = done.send(());
+                }
+            }
+        }
+        let (started, ready) = tokio::sync::oneshot::channel();
+        let (done, stopped) = tokio::sync::oneshot::channel();
+        workers.tasks.spawn(async move {
+            let _guard = OnDrop(Some(done));
+            let _ = started.send(());
+            std::future::pending::<()>().await;
+        });
+        ready.await.unwrap();
+        stopped
+    }
+
+    #[tokio::test]
+    async fn startup_sweeps_unlisted_files_and_evicts_over_limit_entries() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+        crate::cache::put(&db, "synthetic", "post", "application/json", b"{}")
+            .await
+            .unwrap();
+        // Claim a large size without allocating a large file.
+        db.call(|c| {
+            c.execute("UPDATE cache_entries SET bytes = 4294967296", [])?;
+            Ok(())
+        })
+        .await
+        .unwrap();
+        let unlisted = db.library().cache.join("a".repeat(64));
+        std::fs::write(&unlisted, b"unlisted").unwrap();
+        let mut workers = CommonWorkers::start(db.clone());
+        // Wait for completed startup tasks, without sleeping or making a site request.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                workers
+                    .tasks
+                    .join_next()
+                    .await
+                    .expect("startup task")
+                    .unwrap();
+                let bytes = db.call(|c| crate::cache::used(c)).await.unwrap();
+                if bytes == 0 {
+                    break;
+                }
+            }
+        })
+        .await
+        .unwrap();
+        assert!(!unlisted.exists());
+        assert!(crate::cache::get(&db, "synthetic").await.unwrap().is_none());
+        workers.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn shared_workers_stop_on_shutdown_even_after_a_task_panics() {
+        let mut workers = CommonWorkers {
+            tasks: tokio::task::JoinSet::new(),
+        };
+        let stopped = pending_worker(&mut workers).await;
+        let (started, ready) = tokio::sync::oneshot::channel();
+        workers.tasks.spawn(async move {
+            let _ = started.send(());
+            panic!("synthetic service failure");
+        });
+        ready.await.unwrap();
+        workers.shutdown().await;
+        stopped.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn dropping_shared_workers_cancels_their_tasks() {
+        let mut workers = CommonWorkers {
+            tasks: tokio::task::JoinSet::new(),
+        };
+        let stopped = pending_worker(&mut workers).await;
+        drop(workers);
+        tokio::time::timeout(Duration::from_secs(5), stopped)
+            .await
+            .unwrap()
+            .unwrap();
+    }
 
     #[tokio::test]
     async fn a_pass_with_no_accounts_or_folder_finishes_and_reports_no_sync() {

@@ -1,5 +1,16 @@
 use super::*;
 
+#[test]
+fn one_worker_locks_each_library_until_it_closes() {
+    let directory = tempfile::tempdir().unwrap();
+    let library = directory.path().join("first");
+    let lock = lock_library(&library).unwrap();
+    assert!(lock_library(&library).unwrap_err().contains("already open"));
+    let _other = lock_library(&directory.path().join("second")).unwrap();
+    drop(lock);
+    assert!(lock_library(&library).is_ok());
+}
+
 #[tokio::test]
 async fn watching_the_library_reports_files_added_after_the_initial_scan() {
     let dir = tempfile::tempdir().unwrap();
