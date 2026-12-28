@@ -10,61 +10,126 @@ impl Gallery {
             pos: frame.pos - dvec2(0., panel.scroll),
             size: frame.size,
         };
+        cx.push_clip_rect(frame);
         let back = self.draw_accounts_header(cx, shifted, "Shortcuts", "Back to Settings");
         panel.controls.push((back, Control::Back));
         let x = body.pos.x;
-        let width = body.size.x;
+        let width = body.size.x
+            - if frame.size.x >= chrome::WIDE {
+                15.
+            } else {
+                0.
+            };
         let mut y = body.pos.y - panel.scroll;
-        y += self.settings_paragraph(
-            cx,
-            x,
-            y,
-            width,
-            "Select a shortcut and press a key to change it. Press Escape to cancel.",
-            colors.muted_foreground,
-        ) + 12.;
+        let instructions = "Click a key, then press the one you want. Ctrl, Alt and ⌘ stay with the browser, so bindings are single keys. Dialogs always keep their buttons, so a binding you regret can never lock you in.";
+        self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
+        for line in chrome::notice_lines(instructions, width, |text| {
+            tags::measure(cx, &mut self.empty_label, text)
+        }) {
+            self.empty_label.draw_abs(cx, dvec2(x, y), line);
+            y += 16.;
+        }
+        y += 12.;
         for (context, title) in [
-            (Context::Detail, "File viewer"),
+            (Context::Detail, "Detail view"),
             (Context::Dialog, "Dialogs"),
         ] {
             self.info_title.color = Vec4f::from_u32(colors.foreground);
             self.info_title.draw_abs(cx, dvec2(x, y), title);
             y += 32.;
+            let top = y;
+            let mut rows = Vec::new();
             for (action, _, _, _) in ACTIONS
                 .iter()
                 .filter(|(action, _, _, _)| action.context() == context)
             {
                 let action = *action;
-                let label = action.label();
                 let key = if panel.capturing == Some(action) {
-                    "Press a key".into()
+                    "Press a key…".into()
                 } else {
                     display_key(&panel.bindings.0[action as usize])
                 };
-                let key_width =
-                    (tags::measure(cx, &mut self.empty_label, &key) + 24.).min(width * 0.4);
-                let lines =
-                    chrome::notice_lines(label, (width - key_width - 44.).max(1.), |line| {
-                        tags::measure(cx, &mut self.bar_text, line)
+                let (key, measured) =
+                    chrome::fit_label(&key, (width * 0.4 - 26.).max(1.), |text| {
+                        tags::measure(cx, &mut self.empty_label, text)
                     });
+                let key_width = measured + 26.;
+                let text_width = (width - key_width - 52.).max(1.);
+                let lines = chrome::notice_lines(action.label(), text_width, |line| {
+                    tags::measure(cx, &mut self.bar_text, line)
+                });
+                let conflicts = panel.bindings.conflicts(action);
+                let warning = if conflicts.is_empty() {
+                    Vec::new()
+                } else {
+                    let names = conflicts
+                        .iter()
+                        .map(|a| a.label())
+                        .collect::<Vec<_>>()
+                        .join(", ");
+                    let message = format!("Same key as {names}");
+                    chrome::notice_lines(&message, text_width, |text| {
+                        tags::measure(cx, &mut self.empty_label, text)
+                    })
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+                };
+                let title_height = lines.len() as f64 * 20.;
+                let text_height = title_height + warning.len() as f64 * 16.;
+                let height = 28. + text_height.max(32.);
                 let row = Rect {
                     pos: dvec2(x, y),
-                    size: dvec2(width, (lines.len() as f64 * 20. + 24.).max(48.)),
+                    size: dvec2(width, height),
                 };
-                self.draw_segment_with_state(cx, row, Face::Single, false, false);
+                rows.push((
+                    action,
+                    key,
+                    key_width,
+                    lines,
+                    warning,
+                    row,
+                    title_height,
+                    text_height,
+                ));
+                y += height + 2.;
+            }
+            self.draw_account_segment(
+                cx,
+                Rect {
+                    pos: dvec2(x, top),
+                    size: dvec2(width, y - top - 2.),
+                },
+                Face::Single,
+            );
+            let count = rows.len();
+            for (index, (action, key, key_width, lines, warning, row, title_height, text_height)) in
+                rows.into_iter().enumerate()
+            {
+                let height = row.size.y;
+                let text_pos = row.pos + dvec2(20., (height - text_height) * 0.5);
                 self.bar_text.color = Vec4f::from_u32(colors.foreground);
-                for (i, line) in lines.iter().enumerate() {
+                for (i, line) in lines.into_iter().enumerate() {
                     self.bar_text
-                        .draw_abs(cx, row.pos + dvec2(14., 12. + 20. * i as f64), line);
+                        .draw_abs(cx, text_pos + dvec2(0., 20. * i as f64), line);
+                }
+                self.empty_label.color = Vec4f::from_u32(colors.destructive);
+                for (i, line) in warning.into_iter().enumerate() {
+                    self.empty_label.draw_abs(
+                        cx,
+                        text_pos + dvec2(0., title_height + 16. * i as f64),
+                        &line,
+                    );
                 }
                 let button = Rect {
-                    pos: row.pos + dvec2(width - key_width - 10., (row.size.y - 32.) / 2.),
+                    pos: row.pos + dvec2(width - key_width - 20., (height - 32.) * 0.5),
                     size: dvec2(key_width, 32.),
                 };
+                let capturing = panel.capturing == Some(action);
                 self.pill(
                     cx,
                     button,
-                    if panel.capturing == Some(action) {
+                    if capturing {
                         colors.primary
                     } else {
                         colors.button
@@ -74,37 +139,30 @@ impl Gallery {
                     cx,
                     button,
                     &key,
-                    if panel.capturing == Some(action) {
+                    if capturing {
                         colors.primary_foreground
                     } else {
                         colors.foreground
                     },
                 );
-                panel.controls.push((row, Control::Binding(action)));
-                y += row.size.y + 2.;
-                let conflicts = panel.bindings.conflicts(action);
-                if !conflicts.is_empty() {
-                    let names = conflicts
-                        .iter()
-                        .map(|a| a.label())
-                        .collect::<Vec<_>>()
-                        .join(", ");
-                    y += self.settings_paragraph(
+                panel.controls.push((button, Control::Binding(action)));
+                if index + 1 < count {
+                    self.surface.color = Vec4f::from_u32(colors.page);
+                    self.surface.draw_abs(
                         cx,
-                        x,
-                        y,
-                        width,
-                        &format!("Also used for {names}"),
-                        colors.destructive,
-                    ) + 4.;
+                        Rect {
+                            pos: row.pos + dvec2(0., height),
+                            size: dvec2(width, 2.),
+                        },
+                    );
                 }
             }
-            y += 20.;
+            y += 14.;
         }
         let reset = Rect {
             pos: dvec2(x, y),
             size: dvec2(
-                tags::measure(cx, &mut self.empty_label, "Reset shortcuts") + 24.,
+                tags::measure(cx, &mut self.empty_label, "Reset to defaults") + 24.,
                 32.,
             ),
         };
@@ -112,7 +170,7 @@ impl Gallery {
         self.settings_button_label(
             cx,
             reset,
-            "Reset shortcuts",
+            "Reset to defaults",
             if panel.busy {
                 colors.muted_foreground
             } else {
@@ -137,6 +195,7 @@ impl Gallery {
                 self.focus_pill.draw_abs(cx, *row);
             }
         }
+        cx.pop_clip_rect();
         self.draw_navigation(cx, frame, Some(4));
         if frame.size.x >= chrome::WIDE {
             panel

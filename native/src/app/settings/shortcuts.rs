@@ -164,13 +164,14 @@ impl Bindings {
 fn display_key(key: &str) -> String {
     match key {
         " " => "Space".into(),
-        "ArrowLeft" => "Left".into(),
-        "ArrowRight" => "Right".into(),
-        "ArrowUp" => "Up".into(),
-        "ArrowDown" => "Down".into(),
+        "ArrowLeft" => "←".into(),
+        "ArrowRight" => "→".into(),
+        "ArrowUp" => "↑".into(),
+        "ArrowDown" => "↓".into(),
         "Escape" => "Esc".into(),
         "Delete" => "Del".into(),
-        _ => key.to_uppercase(),
+        key if key.chars().count() == 1 => key.to_uppercase(),
+        key => key.to_owned(),
     }
 }
 

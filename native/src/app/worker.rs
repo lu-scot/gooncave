@@ -53,6 +53,10 @@ pub enum Request {
     TrashPage(usize, usize),
     Batch(super::bulk::Batch),
     Import(Vec<PathBuf>),
+    #[cfg(target_os = "ios")]
+    ImportShared,
+    #[cfg(target_os = "ios")]
+    ImportPhotos,
     OpenFolder,
     LibraryOpened(String, Option<usize>),
     SetKeep(String, String, bool),
@@ -140,6 +144,8 @@ pub enum Reply {
         ),
     ),
     Imported(Result<(bool, Vec<super::imports::Notice>), String>),
+    #[cfg(target_os = "ios")]
+    SharedImported(Result<(bool, Vec<super::imports::Notice>), String>),
     Tagging(Result<super::settings::tagging::Status, String>),
     QualityProgress(Result<Box<super::settings::Quality>, String>),
     CacheUsage(Result<u64, String>),
@@ -368,6 +374,11 @@ fn run(
     let _guard = rt.enter();
     let db =
         Database::open(&root.join("data"), &root.join("library")).map_err(|e| e.to_string())?;
+    #[cfg(target_os = "ios")]
+    {
+        crate::ios_background::attach(&db);
+        crate::transfers::attach(&db);
+    }
     let mut animation: Option<Animation> = None;
     let mut original_tasks = OriginalTasks::default();
     if responses
@@ -653,6 +664,34 @@ fn run(
             }
             Request::TrashPage(revision, offset) => {
                 Reply::Page(revision, rt.block_on(super::trash::page(&db, offset)))
+            }
+            #[cfg(target_os = "ios")]
+            job @ (Request::ImportShared | Request::ImportPhotos) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                writes = rt.spawn(async move {
+                    let ready = writes.await.map_err(|e| e.to_string());
+                    let reply = if matches!(job, Request::ImportShared) {
+                        Reply::SharedImported(match ready {
+                            Ok(()) => crate::ios_share::import(&library).await.and_then(|value| {
+                                match value {
+                                    Some(value) => super::imports::report(value),
+                                    None => Ok((false, Vec::new())),
+                                }
+                            }),
+                            Err(error) => Err(error),
+                        })
+                    } else {
+                        Reply::Imported(match ready {
+                            Ok(()) => super::imports::photos(&library).await,
+                            Err(error) => Err(error),
+                        })
+                    };
+                    if updates.send(reply).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
             }
             job @ (Request::Batch(_)
             | Request::Import(_)
@@ -1426,6 +1465,9 @@ impl Worker {
     pub fn start(cx: &makepad_widgets::Cx) -> Self {
         let (send, requests) = channel();
         let (responses, recv) = channel();
+        #[cfg(target_os = "ios")]
+        send.send(Request::ImportShared)
+            .expect("the new worker request channel has its receiver");
         let root = if cfg!(any(target_os = "android", target_os = "ios")) {
             private_root(cx.get_data_dir())
         } else {

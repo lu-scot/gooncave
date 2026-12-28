@@ -133,6 +133,9 @@ impl Row {
             Action::Change(Change::KeepBestQuality(_)) => {
                 Change::KeepBestQuality(!gallery.settings.keep_best_quality)
             }
+            Action::Change(Change::DeleteAddedPhotos(_)) => {
+                Change::DeleteAddedPhotos(!gallery.settings.delete_added_photos)
+            }
             Action::Change(Change::DebugInfo(_)) => Change::DebugInfo(!gallery.settings.debug_info),
             Action::Change(Change::StackDuplicates(_)) => {
                 Change::StackDuplicates(!gallery.explore_stack_duplicates)
@@ -155,6 +158,7 @@ impl Row {
                 | Change::FullscreenActions(false)
                 | Change::StackDuplicates(false)
                 | Change::KeepBestQuality(false)
+                | Change::DeleteAddedPhotos(false)
                 | Change::DebugInfo(false)
                 | Change::AutoVote(false)
                 | Change::Statistics(false)
@@ -254,6 +258,11 @@ const GROUPS: &[(&str, &[Row])] = &[
                 control: Control::Cache,
                 action: Action::Cache,
             },
+            Row::live(
+                "Delete from iPhone after adding",
+                "Removes pictures from iPhone once added.",
+                Change::DeleteAddedPhotos(false),
+            ),
             Row::live(
                 "Keep the best quality",
                 "Replaces files in library with a better quality version, if found on a site.",
@@ -637,6 +646,11 @@ impl Gallery {
             let group_y = y;
             let mut geometry = Vec::new();
             for &row in rows {
+                if !cfg!(target_os = "ios")
+                    && matches!(row.action, Action::Change(Change::DeleteAddedPhotos(_)))
+                {
+                    continue;
+                }
                 let text_width = body.size.x - 84. - row.trailing_width();
                 let labels = wrap(cx, &mut self.bar_text, row.label, text_width);
                 let desc = if matches!(row.action, Action::Change(Change::Trash(_))) {
@@ -666,7 +680,9 @@ impl Gallery {
                     .as_ref()
                     .filter(|_| matches!(row.action, Action::Change(Change::KeepBestQuality(_))));
                 geometry.push((row, bounds, icon, labels, descriptions, panel));
-                icon += 1;
+                if !matches!(row.action, Action::Change(Change::DeleteAddedPhotos(_))) {
+                    icon += 1;
+                }
                 y += row_height
                     + panel.map_or(0., |p| p.height)
                     + if matches!(row.control, Control::Tagging) {
@@ -851,6 +867,9 @@ impl Gallery {
     ) {
         let colors = self.palette();
         let glyph = match icon {
+            _ if matches!(row.action, Action::Change(Change::DeleteAddedPhotos(_))) => {
+                &mut self.extra_delete_photo_icon
+            }
             0 => &mut self.extra_move_icon,
             1 => &mut self.more_icon,
             2 => &mut self.extra_pointer_icon,
@@ -919,7 +938,7 @@ impl Gallery {
                 self.draw_extra_select(cx, control, &kind.label(kind.current(self)), true)
             }
             Control::Tagging => {
-                self.draw_extra_select(cx, control, tagging_label, true);
+                self.draw_extra_select(cx, control, tagging_label, false);
             }
             Control::Cache => {}
         }

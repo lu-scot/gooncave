@@ -16,7 +16,7 @@ public typealias Log = @convention(c) (UnsafePointer<CChar>) -> Void
 
 private let refreshIdentifier = "app.gooncave.ios.refresh"
 private let processingIdentifier = "app.gooncave.ios.processing"
-private let continuedPrefix = "app.gooncave.ios.continued."
+private let continuedPrefix = (Bundle.main.bundleIdentifier ?? "app.gooncave.ios") + ".continued."
 private let refreshDelay: TimeInterval = 15 * 60
 private let processingDelay: TimeInterval = 60 * 60
 

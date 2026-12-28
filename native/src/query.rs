@@ -11,6 +11,7 @@ pub struct Preferences {
     pub double_tap: crate::viewer::DoubleTap,
     pub explore_stack_duplicates: bool,
     pub keep_best_quality: bool,
+    pub delete_added_photos: bool,
     pub debug_info: bool,
     pub cache_limit_gb: u64,
     pub video_skip_seconds: u32,

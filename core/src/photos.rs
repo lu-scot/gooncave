@@ -54,6 +54,12 @@ pub(crate) fn routes() -> Router<Database> {
 /// Asks the person for photos and adds them. Answers like an upload, plus `deleted`, how many
 /// originals were deleted, and `deleteError` when the option is on and they could not be.
 async fn add(State(database): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(add_from_photos(&database).await?))
+}
+
+/// Adds a system photo pick and optionally asks to delete only originals that were added.
+/// Temporary copies are removed after the import, including when the import fails.
+pub async fn add_from_photos(database: &Database) -> Result<Value> {
     let library = get().ok_or(Error::Unavailable(
         "Adding from Photos needs the iPhone app.",
     ))?;
@@ -62,7 +68,7 @@ async fn add(State(database): State<Database>) -> Result<Json<Value>> {
         unread,
     } = library.pick().await.map_err(Error::Remote)?;
     let paths = picked.iter().map(|picked| picked.path.clone()).collect();
-    let imported = import_sources(&database, paths).await;
+    let imported = import_sources(database, paths).await;
     for picked in &picked {
         if let Some(folder) = picked.path.parent() {
             if let Err(error) = tokio::fs::remove_dir_all(folder).await {
@@ -80,17 +86,17 @@ async fn add(State(database): State<Database>) -> Result<Json<Value>> {
         .unwrap_or(false);
     result["deleted"] = json!(0);
     if !delete_added {
-        return Ok(Json(result));
+        return Ok(result);
     }
     let ids = deletable(&picked, &added);
     if ids.is_empty() {
-        return Ok(Json(result));
+        return Ok(result);
     }
     match library.delete(ids).await {
         Ok(deleted) => result["deleted"] = json!(deleted),
         Err(error) => result["deleteError"] = json!(error),
     }
-    Ok(Json(result))
+    Ok(result)
 }
 
 /// Lists the photos the picker could not copy among the refused files, so the person learns
@@ -123,6 +129,70 @@ fn deletable(picked: &[Picked], added: &[PathBuf]) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::{Arc, Mutex};
+
+    struct Picker {
+        picks: Mutex<Option<Picks>>,
+        deleted: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl PhotoLibrary for Picker {
+        fn pick(&self) -> Pending<Picks> {
+            let picks = self.picks.lock().unwrap().take().unwrap();
+            Box::pin(async move { Ok(picks) })
+        }
+
+        fn delete(&self, ids: Vec<String>) -> Pending<usize> {
+            let count = ids.len();
+            self.deleted.lock().unwrap().extend(ids);
+            Box::pin(async move { Ok(count) })
+        }
+    }
+
+    #[tokio::test]
+    async fn only_successfully_added_photos_are_deleted_and_staging_is_removed() {
+        let temporary = tempfile::tempdir().unwrap();
+        let db = Database::open(
+            &temporary.path().join("data"),
+            &temporary.path().join("library"),
+        )
+        .unwrap();
+        crate::library::scan(&db).await.unwrap();
+        db.call(|connection| {
+            crate::db::write_setting(connection, "extra.deleteAddedPhotos", &json!(true))
+        })
+        .await
+        .unwrap();
+        let good = temporary.path().join("good/photo.png");
+        let bad = temporary.path().join("bad/broken.jpg");
+        std::fs::create_dir_all(good.parent().unwrap()).unwrap();
+        std::fs::create_dir_all(bad.parent().unwrap()).unwrap();
+        image::RgbImage::new(32, 32).save(&good).unwrap();
+        std::fs::write(&bad, b"not an image").unwrap();
+        let deleted = Arc::new(Mutex::new(Vec::new()));
+        register(Box::new(Picker {
+            picks: Mutex::new(Some(Picks {
+                files: vec![
+                    Picked {
+                        path: good.clone(),
+                        asset_id: Some("good".into()),
+                    },
+                    Picked {
+                        path: bad.clone(),
+                        asset_id: Some("bad".into()),
+                    },
+                ],
+                unread: 0,
+            })),
+            deleted: deleted.clone(),
+        }));
+        let result = add_from_photos(&db).await.unwrap();
+        assert_eq!(result["deleted"], 1);
+        assert_eq!(*deleted.lock().unwrap(), ["good"]);
+        assert!(!good.parent().unwrap().exists());
+        assert!(!bad.parent().unwrap().exists());
+        assert!(db.library().root.join("photo.png").exists());
+    }
 
     fn picked(name: &str, id: &str) -> Picked {
         Picked {

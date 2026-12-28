@@ -30,7 +30,11 @@ makepad-mp4-session = { git = "https://github.com/makepad/makepad", rev = "15cf3
 identifier = "app.gooncave.nativepreview"
 product_name = "GoonCave Preview"
 
+[dev-dependencies]
+plist = "1"
+
 [target.'cfg(target_os = "ios")'.dependencies]
+plist = "1"
 dispatch2 = "0.3"
 objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIWindow", "UIAction", "UIBarButtonItem", "UIBarItem", "UIColor", "UIGeometry", "UIImage", "UILabel", "UIMenuElement", "UINavigationController", "UINavigationItem", "UIResponder", "UIStackView", "UIView", "UIViewController", "block2", "objc2-core-foundation"] }
 objc2-web-kit = { version = "0.3", features = ["WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationDelegate", "WKNavigationResponse", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2", "objc2-core-foundation"] }

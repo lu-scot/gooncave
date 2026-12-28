@@ -52,9 +52,10 @@ for package in ("gooncave-native", "makepad-widgets", "makepad-script"):
     destination = app / "makepad" / package.replace("-", "_") / "resources"
     shutil.copytree(resources, destination, ignore=shutil.ignore_patterns("android"))
 
+bundle_id = "app.gooncave.nativepreview"
 with (app / "Info.plist").open("wb") as file:
     plistlib.dump({
-        "CFBundleIdentifier": "app.gooncave.nativepreview",
+        "CFBundleIdentifier": bundle_id,
         "CFBundleDisplayName": "GoonCave Preview",
         "CFBundleName": "GoonCave Preview",
         "CFBundleExecutable": "gooncave-native",
@@ -63,6 +64,12 @@ with (app / "Info.plist").open("wb") as file:
         "CFBundleShortVersionString": version,
         "CFBundleVersion": version,
         "CFBundleSupportedPlatforms": ["iPhoneOS"],
+        "BGTaskSchedulerPermittedIdentifiers": [
+            "app.gooncave.ios.refresh",
+            "app.gooncave.ios.processing",
+            f"{bundle_id}.continued.*",
+        ],
+        "UIBackgroundModes": ["fetch", "processing"],
         "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60"]}},
         "CFBundleIcons~ipad": {"CFBundlePrimaryIcon": {
             "CFBundleIconFiles": ["AppIcon60", "AppIcon76", "AppIcon83.5"]
@@ -85,13 +92,21 @@ with (app / "Info.plist").open("wb") as file:
     }, file)
 PY
 
+bash ios/scripts/build-share-extension.sh "$app"
+
 for binary in "$app/gooncave-native" "$app/Frameworks/libGoonCavePhotos.dylib"; do
-    xcrun lipo -verify_arch arm64 "$binary"
+    xcrun lipo "$binary" -verify_arch arm64
     if codesign -dv "$binary" >/dev/null 2>&1; then
         codesign --remove-signature "$binary"
     fi
 done
-xcrun nm -gU "$app/Frameworks/libGoonCavePhotos.dylib" | grep ' _gooncave_share$' > /dev/null
+symbols="$(xcrun nm -gU "$app/Frameworks/libGoonCavePhotos.dylib")"
+for symbol in share pick_photos delete_photos background_register transfers_register tagger_load tagger_run tagger_unload; do
+    if ! grep -q " _gooncave_${symbol}$" <<< "$symbols"; then
+        echo "The iPhone bridge is missing gooncave_${symbol}." >&2
+        exit 1
+    fi
+done
 plutil -lint "$app/Info.plist"
 (cd "$stage" && zip -qry result.ipa Payload)
 unzip -tq "$stage/result.ipa"

@@ -171,7 +171,7 @@ impl LibraryActions {
     fn shortcut(self) -> Option<LibraryAction> {
         match self.chosen {
             Quick::Sync if self.sites => Some(LibraryAction::Sync),
-            Quick::Add if !cfg!(target_os = "ios") => Some(LibraryAction::Add),
+            Quick::Add => Some(LibraryAction::Add),
             _ => None,
         }
     }
@@ -179,7 +179,7 @@ impl LibraryActions {
     fn panel(self) -> impl Iterator<Item = LibraryAction> {
         [
             self.sites.then_some(LibraryAction::Sync),
-            (!cfg!(target_os = "ios")).then_some(LibraryAction::Add),
+            Some(LibraryAction::Add),
             (!cfg!(any(target_os = "android", target_os = "ios"))).then_some(LibraryAction::Folder),
         ]
         .into_iter()

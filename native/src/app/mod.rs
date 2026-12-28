@@ -46,7 +46,11 @@ app_main!(
 
 pub fn run() {
     #[cfg(target_os = "ios")]
-    crate::photos::start();
+    {
+        crate::ios_background::register();
+        crate::transfers::start();
+        crate::photos::start();
+    }
     main();
 }
 
@@ -106,6 +110,7 @@ script_mod! {
         settings_report_icon +: {svg:crate_resource("self:resources/gallery/Bug.svg")}
         extra_move_icon +: {svg:crate_resource("self:resources/gallery/MoveVertical.svg")}
         extra_pointer_icon +: {svg:crate_resource("self:resources/gallery/Pointer.svg")}
+        extra_delete_photo_icon +: {svg:crate_resource("self:resources/gallery/ImageMinus.svg")}
         extra_fast_icon +: {svg:crate_resource("self:resources/gallery/FastForward.svg")}
         extra_vote_icon +: {svg:crate_resource("self:resources/gallery/ThumbsUp.svg")}
         extra_layers_icon +: {svg:crate_resource("self:resources/gallery/Layers.svg")}
@@ -1250,6 +1255,8 @@ pub struct Gallery {
     #[live]
     extra_fast_icon: DrawSvg,
     #[live]
+    extra_delete_photo_icon: DrawSvg,
+    #[live]
     extra_vote_icon: DrawSvg,
     #[live]
     extra_layers_icon: DrawSvg,
@@ -1875,6 +1882,15 @@ impl Gallery {
 }
 impl Widget for Gallery {
     fn handle_event(&mut self, cx: &mut Cx, event: &Event, _scope: &mut Scope) {
+        #[cfg(target_os = "ios")]
+        if matches!(event, Event::Startup) && self.worker.is_none() {
+            self.worker = Some(Worker::start(cx));
+        }
+        #[cfg(target_os = "ios")]
+        if matches!(event, Event::Resume) {
+            self.request(cx, Request::ImportShared);
+        }
+
         if self.welcome_open() && !matches!(event, Event::Signal) {
             self.welcome_input(cx, event);
             return;
@@ -2061,6 +2077,16 @@ impl Widget for Gallery {
                                     self.refresh = true;
                                 }
                             }
+                            #[cfg(target_os = "ios")]
+                            Reply::SharedImported(result) => match result {
+                                Ok((changed, messages)) => {
+                                    imported |= changed;
+                                    self.notices.extend(messages);
+                                }
+                                Err(error) => self.notices.push_back(imports::Notice::Error(
+                                    format!("Shared files were not added: {error}"),
+                                )),
+                            },
                             Reply::Imported(result) => {
                                 self.importing.pop_front();
                                 match result {
@@ -2193,6 +2219,7 @@ impl Widget for Gallery {
                                 self.settings.double_tap = prefs.double_tap;
                                 self.explore_stack_duplicates = prefs.explore_stack_duplicates;
                                 self.settings.keep_best_quality = prefs.keep_best_quality;
+                                self.settings.delete_added_photos = prefs.delete_added_photos;
                                 self.settings.debug_info = prefs.debug_info;
                                 self.settings.cache_limit = prefs.cache_limit_gb;
                                 self.settings.video_skip = prefs.video_skip_seconds;

@@ -1877,8 +1877,21 @@ async fn the_latest_favorite_choice_wins_on_devices_that_name_the_site_different
     a.sync(Trigger::Full).await;
     b.sync(Trigger::Full).await;
 
-    // An import B still owed from before the removal must not favorite the post again.
-    b.sql(&format!("INSERT INTO pending_favorites (user_id, site_id, remote_id, requested_at) VALUES ('{OWNER_ID}', 'on-b', '7', '2020-01-01T00:00:00.000Z')")).await;
+    // A verified import B owed from before the removal must not favorite the post again.
+    let queued =
+        b.db.call(|c| {
+            Ok(c.execute(
+                "INSERT INTO pending_favorites
+                    (user_id, site_id, remote_id, requested_at, account_revision, intent_id)
+                 SELECT user_id, id, '7', '2020-01-01T00:00:00.000Z',
+                        favorite_account_revision, 'import-before-removal'
+                 FROM user_booru_sites WHERE user_id = ?1 AND id = 'on-b'",
+                [OWNER_ID],
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_eq!(queued, 1);
     choose(&a, "on-a", true).await;
     a.sync(Trigger::Change).await;
     b.sync(Trigger::Full).await;

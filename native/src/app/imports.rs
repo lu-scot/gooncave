@@ -14,6 +14,10 @@ pub(super) mod android;
 struct Report {
     uploaded: Vec<Uploaded>,
     rejected: Vec<Refusal>,
+    #[serde(default)]
+    deleted: usize,
+    #[serde(default, rename = "deleteError")]
+    delete_error: Option<String>,
 }
 #[derive(Deserialize)]
 struct Uploaded {
@@ -60,6 +64,13 @@ async fn read_paths(db: &Database, paths: Vec<PathBuf>) -> Result<Report, String
     serde_json::from_value(value).map_err(|e| e.to_string())
 }
 
+#[cfg(any(target_os = "ios", test))]
+pub(super) fn report(value: serde_json::Value) -> Result<(bool, Vec<Notice>), String> {
+    serde_json::from_value::<Report>(value)
+        .map(Report::messages)
+        .map_err(|error| error.to_string())
+}
+
 impl Report {
     fn messages(self) -> (bool, Vec<Notice>) {
         let report = self;
@@ -77,6 +88,17 @@ impl Report {
                 "{} was not added: {}",
                 item.name, item.reason
             )));
+        }
+        if let Some(error) = report.delete_error {
+            messages.push(Notice::Error(format!(
+                "The originals were not deleted from Photos: {error}"
+            )));
+        } else if report.deleted > 0 {
+            messages.push(Notice::Success(if report.deleted == 1 {
+                "Deleted the original from Photos".into()
+            } else {
+                format!("Deleted {} originals from Photos", report.deleted)
+            }));
         }
         (count > 0, messages)
     }
@@ -137,10 +159,16 @@ fn pick_files(cx: &mut Cx) {
 
 impl App {
     pub(super) fn imports(&self, cx: &mut Cx, event: &Event, gallery: &mut Gallery) {
-        if cfg!(target_os = "ios") {
-            return;
-        }
         if std::mem::take(&mut gallery.chrome.add) {
+            #[cfg(target_os = "ios")]
+            if gallery.settings.delete_added_photos {
+                gallery
+                    .importing
+                    .push_back(Notice::Pending("Adding photos…".into()));
+                gallery.request(cx, Request::ImportPhotos);
+                gallery.area.redraw(cx);
+                return;
+            }
             pick_files(cx);
         }
         match event {
@@ -210,6 +238,14 @@ impl App {
     }
 }
 
+#[cfg(target_os = "ios")]
+pub(super) async fn photos(db: &Database) -> Result<(bool, Vec<Notice>), String> {
+    let value = gooncave_core::photos::add_from_photos(db)
+        .await
+        .map_err(|error| error.to_string())?;
+    report(value)
+}
+
 #[cfg(any(test, target_os = "android"))]
 fn media(kind: &str) -> bool {
     kind.starts_with("image/") || kind.starts_with("video/")
@@ -261,6 +297,24 @@ fn stage(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn photo_deletion_reports_success_and_failure_without_hiding_imports() {
+        let (_, messages) = report(serde_json::json!({
+            "uploaded": [{"name": "photo.png"}], "rejected": [], "deleted": 2
+        }))
+        .unwrap();
+        assert!(matches!(&messages[0], Notice::Success(s) if s == "Added photo.png"));
+        assert!(
+            matches!(&messages[1], Notice::Success(s) if s == "Deleted 2 originals from Photos")
+        );
+        let (_, messages) = report(serde_json::json!({
+            "uploaded": [{"name": "photo.png"}], "rejected": [], "deleted": 0,
+            "deleteError": "Permission denied"
+        }))
+        .unwrap();
+        assert!(matches!(&messages[0], Notice::Success(_)));
+        assert!(matches!(&messages[1], Notice::Error(s) if s.contains("Permission denied")));
+    }
     #[test]
     fn folders_skip_directories_and_non_media() {
         assert!(media("image/avif"));

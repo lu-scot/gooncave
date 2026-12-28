@@ -27,6 +27,7 @@ pub enum Change {
     VideoSkip(u32),
     StackDuplicates(bool),
     KeepBestQuality(bool),
+    DeleteAddedPhotos(bool),
     DebugInfo(bool),
     CacheLimit(u64),
     Stars(bool),
@@ -59,6 +60,7 @@ impl Change {
             Self::Columns(value) => json!({"maxGridColumns":value}),
             Self::StackDuplicates(value) => json!({"exploreStackDuplicates":value}),
             Self::KeepBestQuality(value) => json!({"keepBestQuality":value}),
+            Self::DeleteAddedPhotos(value) => json!({"deleteAddedPhotos":value}),
             Self::DebugInfo(value) => json!({"debugInfo":value}),
             Self::CacheLimit(value) => json!({"cacheLimitGb":value}),
             Self::FullscreenActions(value) => json!({"fullscreenActions":value}),
@@ -94,6 +96,7 @@ pub(super) struct Panel {
     pub tracking: bool,
     pub statistics: Option<bool>,
     pub keep_best_quality: bool,
+    pub delete_added_photos: bool,
     pub quality: Option<Result<Box<Quality>, String>>,
     pub quality_busy: bool,
     quality_timer: Option<Timer>,
@@ -155,6 +158,7 @@ impl Gallery {
             Change::History(enabled) => self.settings.tracking = enabled,
             Change::StackDuplicates(value) => self.explore_stack_duplicates = value,
             Change::KeepBestQuality(value) => self.settings.keep_best_quality = value,
+            Change::DeleteAddedPhotos(value) => self.settings.delete_added_photos = value,
             Change::DebugInfo(value) => {
                 self.settings.debug_info = value;
                 self.refresh_cache_usage(cx);
@@ -526,6 +530,8 @@ mod tests {
         assert!(!Preferences::load(&db).await.unwrap().keep_best_quality);
         Change::KeepBestQuality(true).save(&db).await.unwrap();
         Change::StackDuplicates(true).save(&db).await.unwrap();
+        assert!(!Preferences::load(&db).await.unwrap().delete_added_photos);
+        Change::DeleteAddedPhotos(true).save(&db).await.unwrap();
         Change::DebugInfo(true).save(&db).await.unwrap();
         Change::CacheLimit(0).save(&db).await.unwrap();
         assert!(Change::CacheLimit(2).save(&db).await.is_err());
@@ -554,6 +560,7 @@ mod tests {
         assert!(!saved.pull_fullscreen);
         assert_eq!(saved.cache_limit_gb, 0);
         assert!(saved.keep_best_quality);
+        assert!(saved.delete_added_photos);
         assert!(saved.debug_info);
         assert!(saved.explore_stack_duplicates);
         assert_eq!(saved.video_skip_seconds, 15);

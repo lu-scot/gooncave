@@ -15,6 +15,8 @@ pub fn run() {
     if browser::worker_requested() {
         return;
     }
+    #[cfg(target_os = "ios")]
+    tagger::start();
     app::run();
 }
 
@@ -30,8 +32,24 @@ mod motion;
 mod photos;
 
 #[cfg(target_os = "ios")]
+#[allow(dead_code)]
+#[path = "../../ios/src-tauri/src/background.rs"]
+mod ios_background;
+#[cfg(target_os = "ios")]
 mod ios_browser;
 #[cfg(target_os = "ios")]
 #[path = "../../ios/src-tauri/src/browser.rs"]
 #[allow(dead_code)]
 mod ios_browser_engine;
+#[cfg(any(target_os = "ios", test))]
+#[allow(unexpected_cfgs, dead_code)]
+#[path = "../../ios/src-tauri/src/share.rs"]
+mod ios_inbox;
+#[cfg(any(target_os = "ios", test))]
+mod ios_share;
+#[cfg(target_os = "ios")]
+#[path = "../../ios/src-tauri/src/tagger.rs"]
+mod tagger;
+#[cfg(target_os = "ios")]
+#[path = "../../ios/src-tauri/src/transfers.rs"]
+mod transfers;

@@ -120,6 +120,7 @@ pub fn start(data_directory: &Path) {
         data_directory.to_owned()
     });
     if first {
+        #[cfg(not(test))]
         log_crashes();
         write_line(&format!(
             "GoonCave {} ({}) started on {}",
@@ -138,6 +139,7 @@ pub fn start(data_directory: &Path) {
 
 /// A panic prints to stderr without passing through `eprintln!`. The hook keeps the source file
 /// name and line, which come from the build and describe no one's library.
+#[cfg(not(test))]
 fn log_crashes() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {

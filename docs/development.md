@@ -155,6 +155,11 @@ job. Re-sign it before installing it on an iPhone. The preview uses
 To build it locally on macOS with Xcode and the `aarch64-apple-ios` Rust
 target installed, run `bash native/ios/build-unsigned-ipa.sh /path/to/preview.ipa`.
 The legacy iPhone release build remains in the iPhone app job.
+Both iPhone builds embed the same share extension. When re-signing the preview,
+grant the app and its `app.gooncave.nativepreview.share` extension the same
+app group. The extension saves incoming files in that group and the native
+client imports completed batches when it opens or returns to the foreground.
+Without a shared app group the extension reports that it cannot receive files.
 
 The same Rust library exports the Android entry point and runs the desktop
 binary. Use a separate package identifier (`app.gooncave.nativepreview`)

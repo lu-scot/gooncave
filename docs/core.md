@@ -1508,7 +1508,11 @@ imports intact. No storage permission or filesystem path from a provider is
 required.
 
 An explicit import in the Library follows the original gallery controller.
-It reapplies the current filters with Newest first and returns to the top.
+On iPhone, Add files opens the system document picker. Turning on Delete from
+iPhone after adding in Extra opens Photos instead. The core removes temporary
+picker copies and asks iOS to delete only originals that were added successfully.
+If deletion fails, the import remains and the client shows the deletion error.
+The client reapplies the current filters with Newest first and returns to the top.
 The current page stays visible until the replacement arrives. Successful
 textures carry over by digest. A new revision drops late thumbnail replies
 before the tile indices change. Filters, imports and disabling stars use

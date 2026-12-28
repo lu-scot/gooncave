@@ -19,7 +19,10 @@ private func topViewController() -> UIViewController? {
     let scene = UIApplication.shared.connectedScenes
         .compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-    var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
+    // Makepad creates a key window directly on apps without a scene manifest.
+    let window = scene?.windows.first(where: \.isKeyWindow)
+        ?? UIApplication.shared.windows.first(where: \.isKeyWindow)
+    var top = window?.rootViewController
     while let presented = top?.presentedViewController { top = presented }
     return top
 }
