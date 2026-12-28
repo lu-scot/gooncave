@@ -38,6 +38,7 @@ pub struct Stream {
     sites: Vec<SiteStream>,
     unread_only: bool,
     seen: HashSet<(String, String)>,
+    copies: Option<gooncave_core::ExploreCopyHistory>,
     read_hidden: bool,
 }
 
@@ -152,6 +153,7 @@ impl Stream {
             sites,
             unread_only,
             seen: HashSet::new(),
+            copies: None,
             read_hidden: false,
         }
     }
@@ -180,9 +182,22 @@ impl Stream {
         stream
     }
 
+    pub fn with_stacking(mut self, enabled: bool) -> Self {
+        self.copies = enabled.then(Default::default);
+        self
+    }
+
     /// Requests just the sites that can outrank the buffered posts. Dropping
     /// the future aborts its in-flight provider requests.
     pub async fn load(&mut self, db: &Database) -> Result<Load> {
+        let mut page = self.load_page(db).await?;
+        if let Some(copies) = &mut self.copies {
+            copies.prepare(db, &mut page.posts).await;
+        }
+        Ok(page)
+    }
+
+    async fn load_page(&mut self, db: &Database) -> Result<Load> {
         let settings = db.call(|conn| read_settings(conn, "blacklist")).await?;
         let blacklist = hidden_tags(
             &settings,

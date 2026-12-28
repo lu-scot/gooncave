@@ -11,15 +11,12 @@ use axum::{
 };
 use serde_json::Value;
 
-/// A backup file is compressed; this is far above any library's.
-const MAX_BACKUP_BYTES: usize = 1 << 30;
-
 pub(crate) fn routes() -> Router<Database> {
     Router::new().route(
         "/backup",
         get(download)
             .post(restore)
-            .layer(DefaultBodyLimit::max(MAX_BACKUP_BYTES)),
+            .layer(DefaultBodyLimit::max(sync::MAX_BACKUP_BYTES)),
     )
 }
 
@@ -29,7 +26,7 @@ fn bad_upload(error: MultipartError) -> Error {
 }
 
 async fn download(State(db): State<Database>) -> Result<impl IntoResponse> {
-    let body = db.call(|c| sync::backup_file(c)).await?;
+    let body = sync::export_backup(&db).await?;
     Ok((
         [
             (header::CONTENT_TYPE, "application/gzip".to_owned()),
@@ -50,13 +47,7 @@ async fn restore(State(db): State<Database>, mut multipart: Multipart) -> Result
         }
     }
     let bytes = bytes.ok_or_else(|| Error::Invalid("Choose a backup file to import.".into()))?;
-    let _running = db.sync.running.lock().await;
-    let worker = db.clone();
-    let result = db
-        .call(move |c| sync::import_backup(c, &worker.sync, &bytes))
-        .await?;
-    db.sync.wake.notify_one();
-    Ok(Json(result))
+    Ok(Json(sync::import_backup_bytes(&db, bytes).await?))
 }
 
 #[cfg(test)]

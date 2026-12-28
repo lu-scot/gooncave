@@ -1,13 +1,16 @@
+use crate::appearance::{Page, Quick};
 mod cards;
 pub(super) mod collection;
 pub(super) mod detail;
 pub(super) mod favorite;
+mod favorite_matches;
 mod feed_grid;
 mod history;
 pub(super) mod history_selection;
 pub(super) mod local_history;
 pub(super) mod panel;
 mod pool;
+mod stacks;
 mod updates;
 pub(super) mod vote;
 use super::*;
@@ -51,6 +54,8 @@ pub(super) struct State {
     pub sync: bool,
     generation: usize,
     pub(super) posts: Vec<Post>,
+    stacks: Option<stacks::Stacks>,
+    favorite_matches: favorite_matches::Matches,
     resolved_tags: HashSet<usize>,
     next: Option<Box<Stream>>,
     more_manually: bool,
@@ -77,7 +82,7 @@ impl State {
         self.feed == Feed::Subscriptions
     }
     fn stream(&self) -> Stream {
-        if self.history() {
+        let stream = if self.history() {
             Stream::history(&self.query, &self.sites)
         } else if self.subscriptions() {
             Stream::subscriptions(&self.query, &self.sites, self.unread && !self.tracking_off)
@@ -87,13 +92,23 @@ impl State {
                 &self.sites,
                 self.unread && !self.tracking_off,
             )
-        }
+        };
+        stream.with_stacking(self.stacks.is_some())
+    }
+
+    fn active_copy(&self, index: usize) -> usize {
+        self.stacks
+            .as_ref()
+            .map_or(index, |stacks| stacks.active(index))
     }
 
     fn select_tag(&mut self, tag: &str) -> bool {
         let from_feed = std::mem::take(&mut self.feed) != Feed::Search;
         if from_feed {
-            self.query = Search::default();
+            self.query = Search {
+                site_ids: self.query.site_ids.take(),
+                ..Default::default()
+            };
         }
         let current = if self.editing {
             &self.draft
@@ -141,6 +156,7 @@ impl Gallery {
             cx.stop_timer(timer);
         }
         self.flush_reads(cx);
+        self.cancel_unsent_matched_favorites(cx);
         self.explore.selection.reset(cx);
         self.completion.dismiss(cx, true);
         self.chrome.close_overlay(false);
@@ -151,6 +167,7 @@ impl Gallery {
             open: true,
             feed,
             generation,
+            stacks: self.explore_stack_duplicates.then(Default::default),
             query: Search {
                 tags: tag.unwrap_or_default(),
                 window: if feed == Feed::History {
@@ -207,6 +224,7 @@ impl Gallery {
     }
     pub(super) fn restart_explore(&mut self, cx: &mut Cx) {
         self.flush_reads(cx);
+        self.cancel_unsent_matched_favorites(cx);
         let s = &mut self.explore;
         s.selection.reset(cx);
         let generation = s.generation.wrapping_add(1);
@@ -214,6 +232,10 @@ impl Gallery {
         s.scroll = 0.;
         s.max_scroll = 0.;
         s.posts.clear();
+        s.stacks = self.explore_stack_duplicates.then(Default::default);
+        let favorite_matches = s.favorite_matches.enabled;
+        s.favorite_matches = Default::default();
+        s.favorite_matches.enabled = favorite_matches;
         s.reasons.clear();
         s.updates.clear(cx);
         s.needs_setup = false;
@@ -237,6 +259,34 @@ impl Gallery {
         }
         self.area.redraw(cx);
     }
+    pub(super) fn explore_shortcut(&self) -> Option<Quick> {
+        let s = &self.explore;
+        match self.welcome.appearance.action(Page::Explore) {
+            Quick::Unread if !s.history() && !s.tracking_off => Some(Quick::Unread),
+            Quick::Subscribe
+                if !s.history()
+                    && !s.subscriptions()
+                    && s.query
+                        .tags
+                        .split([',', ' ', '\t', '\n'])
+                        .any(|t| !t.trim().is_empty()) =>
+            {
+                Some(Quick::Subscribe)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn search_subscribed(&self, search: &str) -> bool {
+        self.saved_searches.contains(
+            &search
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .to_lowercase(),
+        )
+    }
+
     pub(super) fn set_unread(&mut self, cx: &Cx, enabled: bool) {
         if self.explore.history() || self.explore.tracking_off || enabled == self.explore.unread {
             return;
@@ -248,8 +298,12 @@ impl Gallery {
         if action == Action::Reset {
             self.set_unread(cx, false);
         }
+        if action == Action::Unread {
+            self.set_unread(cx, !self.explore.unread);
+        }
         let s = &mut self.explore;
         match action {
+            Action::Unread => {}
             Action::Dismiss => {
                 self.explore_submit(cx, true);
                 return;
@@ -263,8 +317,10 @@ impl Gallery {
                 return;
             }
             Action::Subscribe => {
-                let search = s.draft.trim().to_owned();
-                if !search.is_empty() {
+                let search = if s.editing { &s.draft } else { &s.query.tags }
+                    .trim()
+                    .to_owned();
+                if !search.is_empty() && !self.search_subscribed(&search) {
                     self.request(cx, Request::SubscribeSearch(search));
                 }
                 return;
@@ -330,6 +386,7 @@ impl Gallery {
     pub(super) fn close_explore(&mut self, cx: &mut Cx) {
         self.completion.dismiss(cx, true);
         self.flush_reads(cx);
+        self.cancel_unsent_matched_favorites(cx);
         self.explore.selection.reset(cx);
         if let Some(timer) = self.explore.debounce.take() {
             cx.stop_timer(timer);
@@ -346,6 +403,13 @@ impl Gallery {
         self.area.redraw(cx);
     }
     pub(super) fn explore_reply(&mut self, cx: &mut Cx, r: Reply) {
+        let r = match r {
+            Reply::Pool(g, token, result) if result.wrote_subscription() => {
+                self.pool_reply(cx, g, token, result);
+                return;
+            }
+            other => other,
+        };
         if !self.explore.open && !self.local_history_viewer() {
             return;
         }
@@ -364,6 +428,7 @@ impl Gallery {
                     Ok((sites, prefs)) => {
                         state.tracking_off = !prefs.tracking;
                         state.unread = prefs.unread_only;
+                        state.favorite_matches.enabled = prefs.favorite_matches;
                         state.sites = sites;
                         if state.history() && !prefs.tracking {
                             self.area.redraw(cx);
@@ -405,8 +470,9 @@ impl Gallery {
                             state.next = Some(stream)
                         }
                         let extra = state.remove_extra_post();
+                        let first = state.posts.len();
                         state.posts.extend(load.posts.into_iter().map(|mut post| {
-                            self.post_favorites.reflect(&mut post);
+                            self.post_favorites.reflect(&mut post, &state.sites);
                             if let Some(vote) = state.session_votes.get(&favorite::Key::from(&post))
                             {
                                 post.voted = *vote;
@@ -414,6 +480,14 @@ impl Gallery {
                             self.post_votes.reflect(&mut post);
                             post
                         }));
+                        if let Some(stacks) = &mut state.stacks {
+                            stacks.append(&state.posts, first..state.posts.len());
+                        } else if state.favorite_matches.enabled {
+                            state
+                                .favorite_matches
+                                .groups
+                                .append(&state.posts, first..state.posts.len());
+                        }
                         if let Some(extra) = extra {
                             state.restore_extra_post(extra);
                         }
@@ -421,8 +495,12 @@ impl Gallery {
                     Err(e) => state.status = e,
                 }
                 self.explore_detail_page_ready(cx);
+                self.continue_favorite_matches(cx);
             }
-            Reply::Pool(g, token, result) if g == id => self.pool_reply(cx, token, result),
+            Reply::ExploreGalleryFavorites(g, revision, result) if g == id => {
+                self.gallery_match_reply(cx, revision, result);
+            }
+            Reply::Pool(g, token, result) if g == id => self.pool_reply(cx, g, token, result),
             Reply::ExploreRelations(g, token, result) if g == id => {
                 if let Some(d) = state.detail.as_mut().filter(|d| d.post_token == token) {
                     d.receive_relations(result);
@@ -521,6 +599,10 @@ impl Gallery {
                 }
                 Hit::FingerUp(e) => {
                     self.explore.drag = None;
+                    if e.cancelled {
+                        self.history_tap(cx, &e);
+                        return;
+                    }
                     if (e.abs - e.abs_start).length() < AXIS_THRESHOLD && e.is_over {
                         if self.local_history_delete_undo_visible()
                             && self.viewer_action_tap(cx, frame, e.abs_start, e.abs)
@@ -558,12 +640,16 @@ impl Gallery {
                             && !(self.explore.history() && self.explore.tracking_off)
                         {
                             self.explore_edit();
-                        } else if !self.explore.history()
-                            && !self.explore.tracking_off
+                        } else if self.explore_shortcut().is_some()
+                            && !self.explore.selection.active()
                             && (pos - (button.pos + dvec2(-30., 31.))).length() <= 22.
                         {
-                            self.set_unread(cx, !self.explore.unread);
-                            self.restart_explore(cx);
+                            if self.explore_shortcut() == Some(Quick::Subscribe) {
+                                self.explore_panel_action(cx, Action::Subscribe);
+                            } else {
+                                self.set_unread(cx, !self.explore.unread);
+                                self.restart_explore(cx);
+                            }
                         } else if self
                             .explore
                             .more_button
@@ -594,6 +680,11 @@ impl Gallery {
                             match action {
                                 cards::Action::Favorite => self.toggle_post_favorite(cx, index),
                                 cards::Action::Upvote => self.vote_post(cx, index, 1),
+                                cards::Action::Cycle => {
+                                    if let Some(stacks) = &mut self.explore.stacks {
+                                        stacks.cycle(index);
+                                    }
+                                }
                             }
                         } else if let Some(&(_, index)) = self
                             .explore
@@ -601,7 +692,7 @@ impl Gallery {
                             .iter()
                             .find(|(r, _)| r.contains(pos) && r.contains(e.abs_start))
                         {
-                            self.open_explore_detail(cx, index);
+                            self.open_explore_detail(cx, self.explore.active_copy(index));
                         }
                     }
                 }
@@ -622,16 +713,18 @@ impl Gallery {
         self.explore.tiles.clear();
         self.explore.actions.clear();
         let mut rect = self.layout_filters(cx, frame);
-        let history_indices = self.explore.selection.has_removed().then(|| {
-            self.explore
-                .selectable_history()
-                .map(|(i, _)| i)
-                .collect::<Vec<_>>()
-        });
-        let count = history_indices
-            .as_ref()
-            .map_or(self.explore.posts.len(), Vec::len);
-        let post_index = |i| history_indices.as_ref().map_or(i, |indices| indices[i]);
+        let heads = if let Some(stacks) = &self.explore.stacks {
+            Some(stacks.heads().collect::<Vec<_>>())
+        } else {
+            self.explore.selection.has_removed().then(|| {
+                self.explore
+                    .selectable_history()
+                    .map(|(i, _)| i)
+                    .collect::<Vec<_>>()
+            })
+        };
+        let count = heads.as_ref().map_or(self.explore.posts.len(), Vec::len);
+        let post_index = |i| heads.as_ref().map_or(i, |indices| indices[i]);
         let posts = (0..count).map(|i| {
             let post = &self.explore.posts[post_index(i)];
             (
@@ -659,11 +752,13 @@ impl Gallery {
         self.viewport = rect;
         self.explore.connect = None;
         self.explore.more_button = None;
+        let old_text = self.empty_text.color;
+        self.empty_text.color = Vec4f::from_u32(self.palette().muted_foreground);
         if self.explore.needs_setup
             || self.explore.no_accounts
             || (self.explore.history() && self.explore.tracking_off)
         {
-            self.draw_explore_empty(cx, rect, frame);
+            self.draw_collection_empty(cx, rect, frame);
         } else if count == 0 {
             let text = if self.explore.loading {
                 "Loading…"
@@ -683,9 +778,11 @@ impl Gallery {
                 text,
             );
         }
+
+        self.empty_text.color = old_text;
         if let Some(grid) = grid {
             let bottom = scroll + rect.size.y;
-            self.observe_reads(cx, &grid, scroll, bottom);
+            self.observe_reads(cx, &grid, heads.as_deref(), scroll, bottom);
             let id = self.explore.generation;
             let tiles: Vec<_> = grid
                 .visible(scroll, bottom)
@@ -701,7 +798,8 @@ impl Gallery {
             grid.draw_headings(self, cx, rect, scroll);
             self.draw_history_selection(cx);
             let mut visible = HashSet::new();
-            for (bounds, i) in tiles {
+            for (bounds, head) in tiles {
+                let i = self.explore.active_copy(head);
                 visible.insert(i);
                 if let Some(Some(texture)) = self.explore.images.get(&i) {
                     self.picture.border_radius = 8.;
@@ -725,8 +823,8 @@ impl Gallery {
                         }
                     }
                 }
-                self.draw_card_actions(cx, bounds, i);
-                self.draw_history_selection_check(cx, bounds, i);
+                self.draw_card_actions(cx, bounds, head, i);
+                self.draw_history_selection_check(cx, bounds, head);
             }
             self.explore.images.retain(|i, _| visible.contains(i));
             if self.explore.more_manually && self.explore.next.is_some() {
@@ -767,6 +865,29 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn searching_from_a_feed_keeps_even_an_explicit_empty_site_selection() {
+        for feed in [Feed::History, Feed::Subscriptions] {
+            for sites in [Some(vec!["configured".into()]), Some(Vec::new()), None] {
+                let mut state = State {
+                    feed,
+                    query: Search {
+                        tags: "old feed query".into(),
+                        site_ids: sites.clone(),
+                        window: crate::explore::Window::Week,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                };
+                assert!(state.select_tag("new_tag"));
+                assert!(state.feed == Feed::Search);
+                assert_eq!(state.query.tags, "new_tag");
+                assert_eq!(state.query.site_ids, sites);
+                assert_eq!(state.query.window, Search::default().window);
+            }
+        }
+    }
+
     #[test]
     fn tag_search_keeps_the_seed_and_selected_sites_and_resets_order() {
         let mut state = State {

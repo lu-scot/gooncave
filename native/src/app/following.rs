@@ -300,7 +300,8 @@ impl Gallery {
                     Action::Search(name) => self.open_explore(cx, Some(name)),
                     Action::OpenPool(site, id, name) => {
                         self.following.return_from_pool = true;
-                        self.open_followed_pool(cx, site, id, name);
+                        let sites = std::mem::take(&mut self.following.sites);
+                        self.open_followed_pool(cx, site, id, name, sites);
                     }
                     _ => self.chrome.settings = true,
                 }
@@ -436,6 +437,9 @@ impl Gallery {
             Hit::FingerUp(e) => {
                 s.drag = None;
                 if s.scrollbar.drag_offset.take().is_some()
+                    || e.cancelled
+                    || !e.is_over
+                    || !e.device.is_primary_hit()
                     || (e.abs - e.abs_start).length() >= AXIS_THRESHOLD
                 {
                     return;
@@ -482,6 +486,7 @@ pub(super) struct Fields {
 }
 impl App {
     pub(super) fn following_events(&mut self, cx: &mut Cx, event: &Event, g: &mut Gallery) -> bool {
+        let colors = g.palette();
         let s = &mut g.following;
         if !s.open && !self.following_fields.active {
             return false;
@@ -536,6 +541,9 @@ impl App {
         {
             let rect = if s.open { s.fields[i] } else { None };
             if self.following_fields.rects[i] != rect {
+                if rect.is_some() && self.following_fields.rects[i].is_none() {
+                    style_field(cx, input.clone(), colors);
+                }
                 accounts::fields::place(cx, view, rect);
                 self.following_fields.rects[i] = rect;
             }

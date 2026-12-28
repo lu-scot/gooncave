@@ -8,6 +8,15 @@ use jni::{
 };
 use std::path::Path;
 
+#[no_mangle]
+pub extern "system" fn Java_app_gooncave_nativepreview_MakepadApp_networkChanged(
+    _: jni::EnvUnowned,
+    _: jni::objects::JClass,
+    unmetered: bool,
+) {
+    gooncave_core::background::network_changed(unmetered);
+}
+
 pub(super) fn vm() -> Result<JavaVM, String> {
     let ptr = makepad_android_state::get_java_vm();
     if ptr.is_null() {

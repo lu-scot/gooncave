@@ -24,7 +24,7 @@ pub(super) async fn recover_interrupted(db: &Database) -> Result<()> {
     .await
 }
 
-pub(crate) async fn watch(db: Database) {
+pub async fn watch(db: Database) {
     restore_pauses(&db).await;
     if let Err(error) = recover_interrupted(&db).await {
         eprintln!("Cannot recover image searches: {error}");

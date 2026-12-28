@@ -33,11 +33,15 @@ use std::{
 };
 
 mod activity;
-pub(crate) use activity::CONSENT as ACTIVITY_CONSENT;
+pub use activity::{save_statistics_choice, statistics_choice};
 mod backups;
+pub use backups::{export_backup, import_backup_bytes, MAX_BACKUP_BYTES};
 mod routes;
 mod snapshot;
 mod state;
+pub use routes::{
+    connect_sync_webdav, disconnect_sync, read_sync_settings, request_sync, sync_status,
+};
 pub(crate) use {backups::*, routes::*};
 use {snapshot::*, state::*};
 
@@ -45,6 +49,7 @@ mod cycle;
 mod device;
 mod folder;
 mod google_drive;
+pub use google_drive::{cancel_google_sign_in, google_sign_in_state, start_google_sign_in};
 mod job;
 mod pending;
 pub(crate) use job::*;
@@ -400,6 +405,27 @@ pub(crate) async fn watch(db: Database) {
             _ = tokio::time::sleep(POLL) => {}
         }
     }
+}
+
+/// Runs the library sync and original-transfer workers until shutdown, then uploads pending
+/// changes using the same bounded close flush as the HTTP server. Dropping this future stops
+/// both workers immediately without flushing. A dropped shutdown sender also closes the workers.
+pub async fn watch_library_sync(db: Database, shutdown: tokio::sync::oneshot::Receiver<()>) {
+    {
+        let workers = async {
+            tokio::join!(watch(db.clone()), crate::originals::watch(db.clone()));
+        };
+        tokio::select! {
+            biased;
+            _ = shutdown => {},
+            () = workers => return,
+        }
+    }
+    // A cancelled cycle can have taken dirty records or started a database write. Wait for the
+    // write and compare every record again before the final upload.
+    drop(db.sync.writing.lock().await);
+    db.sync.mark_all_dirty();
+    db.upload_before_close().await;
 }
 
 /// Caps glibc at two malloc arenas. Call it before starting threads. By default glibc gives

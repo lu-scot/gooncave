@@ -14,6 +14,8 @@ mod auto_favorite;
 pub mod background;
 mod backup;
 mod best_quality;
+pub use best_quality::{progress as best_quality_progress, watch as watch_best_quality};
+pub use favorite_links::note_activity;
 mod booru_engines;
 mod booru_favorites;
 mod booru_http;
@@ -22,7 +24,8 @@ pub use booru_votes::vote_explore_post;
 mod boorus;
 pub use boorus::{
     account_catalog, account_create, account_detect, account_removal, account_remove,
-    account_sites, account_test, account_update, AccountDetection, AccountRemoval, AccountWrite,
+    account_sign_in, account_sites, account_test, account_update, AccountDetection, AccountRemoval,
+    AccountWrite,
 };
 pub mod browser;
 mod cache;
@@ -32,6 +35,11 @@ pub mod db;
 pub mod decoder;
 mod drive;
 mod duplicate_policy;
+pub use duplicate_policy::{
+    keeps_every_favorite, matching_images, matching_images_action, run_matching_images,
+    MatchingAction, MatchingChoice, MatchingCounts, MatchingImages, MatchingPreview,
+    MatchingProvider, MatchingResult, MatchingStatus,
+};
 mod duplicates;
 mod explore;
 pub use explore::{
@@ -43,17 +51,20 @@ pub use explore::{
     ExploreTag, ExploreWindow,
 };
 mod explore_copies;
+pub use explore_copies::ExploreCopyHistory;
 mod favorite_library;
 mod favorite_links;
 mod favorites;
 pub use favorites::{
-    cancel_favorites_sync, favorite_explore_post, favorites_sync_status, resume_explore_favorites,
-    run_favorites_sync, start_favorites_sync, unfavorite_explore_post, wait_for_favorites_start,
-    ExploreFavorite, ExploreUnfavorite, FavoritesSyncPhase, FavoritesSyncProgress,
-    FavoritesSyncProvider, FavoritesSyncStage, FavoritesSyncStart, FavoritesSyncStatus,
+    cancel_favorites_sync, favorite_explore_post, favorite_imports_need_reconciliation,
+    favorites_sync_status, resume_explore_favorites, run_favorites_sync, start_favorites_sync,
+    unfavorite_explore_post, wait_for_favorites_start, ExploreFavorite, ExploreUnfavorite,
+    FavoritesSyncPhase, FavoritesSyncProgress, FavoritesSyncProvider, FavoritesSyncStage,
+    FavoritesSyncStart, FavoritesSyncStatus,
 };
 pub mod files;
 mod gallery_matches;
+pub use gallery_matches::explore_gallery_favorite_matches;
 pub mod google;
 pub mod http;
 pub mod library;
@@ -62,8 +73,9 @@ pub mod media;
 pub mod native_share;
 mod originals;
 pub use originals::{
-    delete_checked, empty_trash, restore_file, set_trash_enabled, trash_enabled, trash_page,
-    watch_trash, TRASH_DAYS,
+    delete_checked, empty_trash, file_keep, keeps_every_file, preview_orig_settings,
+    read_orig_settings, release_original, restore_file, save_orig_settings, set_file_keep,
+    set_trash_enabled, trash_enabled, trash_page, watch_trash, FileKeep, TRASH_DAYS,
 };
 pub mod photos;
 mod post_comments;
@@ -89,6 +101,12 @@ pub use site_tags::{
 mod source_jobs;
 pub use source_jobs::refresh_file as refresh_file_tags;
 mod source_matches;
+pub use source_jobs::{run as run_file_provider, watch as watch_file_sources};
+pub use source_matches::source_threshold;
+pub use source_routes::{
+    file_providers, read_file_sources, read_source_credentials, retry_file_sources,
+    save_file_source_settings, save_source_credential,
+};
 mod source_remote;
 mod source_routes;
 mod source_store;
@@ -110,6 +128,12 @@ pub use subscriptions::{
 };
 mod sync;
 pub use sync::limit_memory_arenas;
+pub use sync::{
+    cancel_google_sign_in, connect_sync_webdav, disconnect_sync, export_backup,
+    google_sign_in_state, import_backup_bytes, read_sync_settings, request_sync,
+    save_statistics_choice, start_google_sign_in, statistics_choice, sync_status,
+    watch_library_sync, MAX_BACKUP_BYTES,
+};
 mod tags;
 pub use tags::{
     add_manual_tag, file_tags, normalize as normalize_tag, suggest_tags, suppress_file_tags,
@@ -117,6 +141,7 @@ pub use tags::{
 };
 pub mod transfers;
 mod wd14;
+pub use wd14::{set_tagging_enabled, tagging_status, watch as watch_tagging};
 pub mod wd14_inference;
 mod wd14_model;
 mod wd14_store;

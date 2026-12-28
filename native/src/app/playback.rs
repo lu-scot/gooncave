@@ -28,6 +28,7 @@ pub(super) struct Session {
     ready: bool,
     playing: bool,
     ended: bool,
+    decoder_exhausted: bool,
     seeking: bool,
     start: Cell<Instant>,
     position: Cell<u64>,
@@ -116,6 +117,7 @@ impl Session {
             ready: false,
             playing: true,
             ended: false,
+            decoder_exhausted: false,
             seeking: false,
             start: Cell::new(Instant::now()),
             position: Cell::new(0),
@@ -189,9 +191,10 @@ impl MediaPlaybackSession for Session {
         }
         let now = self.clock();
         loop {
-            if self.next.is_none() {
+            if self.next.is_none() && !self.decoder_exhausted {
                 match self.events.try_recv() {
                     Ok(Event::Frame(id, frame)) if id == self.generation => {
+                        self.decoder_exhausted = frame.is_none();
                         self.next = frame;
                     }
                     Ok(Event::Failed(error)) => {
@@ -208,7 +211,7 @@ impl MediaPlaybackSession for Session {
                 .next
                 .as_ref()
                 .map(|f| f.pts_100ns.max(0) as u64 / 10000);
-            match frame_action(pts, now, self.seeking, self.playing) {
+            match frame_action(pts, now, self.duration, self.seeking, self.playing) {
                 FrameAction::Wait => break,
                 FrameAction::Show => self.seeking = false,
                 FrameAction::Loop => {
@@ -277,6 +280,7 @@ impl MediaPlaybackSession for Session {
     fn seek_to(&mut self, ms: u64) {
         self.generation = self.generation.wrapping_add(1);
         self.ended = false;
+        self.decoder_exhausted = false;
         self.seeking = true;
         self.next = None;
         self.frame = None;

@@ -233,6 +233,15 @@ impl Gallery {
             }
             tiles.push(r);
         }
+        let colors = self.palette();
+        let accent = Vec4f::from_u32(colors.primary);
+        for shape in [&mut self.outline, &mut self.fillet] {
+            shape.draw_vars.set_dyn_instance(
+                cx,
+                id!(accent),
+                &[accent.x, accent.y, accent.z, accent.w],
+            );
+        }
         for (&tile, progress) in tiles.iter().zip(amounts) {
             let (room, origin) = corners(tile, &tiles);
             let outline = Rect {
@@ -248,7 +257,8 @@ impl Gallery {
                     .draw_abs(cx, scaled(r, dvec2(1., 1.) - center * 2., progress));
             });
         }
-        self.menu_surface.color = Vec4f::from_u32(0x000000ff);
+        let previous = self.menu_surface.color;
+        self.menu_surface.color = Vec4f::from_u32(colors.page);
         for r in cuts {
             self.menu_surface.draw_abs(
                 cx,
@@ -258,7 +268,7 @@ impl Gallery {
                 },
             );
         }
-        self.menu_surface.color = Vec4f::from_u32(super::SURFACE);
+        self.menu_surface.color = previous;
         cx.end_turtle();
     }
 }

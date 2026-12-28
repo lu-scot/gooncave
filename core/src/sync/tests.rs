@@ -7,6 +7,90 @@ use axum::{
 };
 use std::{path::Path, process::Command, sync::Arc};
 
+#[tokio::test]
+async fn native_library_workers_sync_and_flush_when_shutdown_is_requested() {
+    let (url, _) = serve().await;
+    let device = Device::open(&url, &[]).await;
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let workers = tokio::spawn(watch_library_sync(device.db.clone(), shutdown));
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while device.db.sync.snapshot()["state"] != "idle" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the native worker completed its initial sync");
+    device
+        .db
+        .call(|c| write_setting(c, "trash.enabled", &json!(true)))
+        .await
+        .unwrap();
+    stop.send(()).unwrap();
+    tokio::time::timeout(Duration::from_secs(20), workers)
+        .await
+        .expect("workers shut down")
+        .unwrap();
+
+    let other = Device::open(&url, &[]).await;
+    other.sync(Trigger::Full).await;
+    let enabled = other
+        .db
+        .call(|c| read_setting(c, "trash.enabled", &Value::Null))
+        .await
+        .unwrap();
+    assert_eq!(
+        enabled,
+        json!(true),
+        "shutdown uploaded the last local change"
+    );
+}
+
+#[tokio::test]
+async fn native_shutdown_cancels_the_active_cycle_and_bounds_the_final_upload() {
+    let (url, store) = serve().await;
+    let device = Device::open(&url, &[]).await;
+    let (stop, shutdown) = tokio::sync::oneshot::channel();
+    let workers = tokio::spawn(watch_library_sync(device.db.clone(), shutdown));
+    tokio::time::timeout(Duration::from_secs(20), async {
+        while device.db.sync.snapshot()["state"] != "idle" {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    device
+        .db
+        .call(|c| write_setting(c, "trash.enabled", &json!(true)))
+        .await
+        .unwrap();
+    store.1.lock().unwrap().silent = true;
+    device.db.sync.wake.notify_one();
+    let wait_for_reads = |count| {
+        let store = &store;
+        async move {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while store.1.lock().unwrap().silent_reads < count {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        }
+    };
+    wait_for_reads(1).await;
+    stop.send(()).unwrap();
+    // The final flush must start its own request after the active cycle is dropped.
+    wait_for_reads(2).await;
+    tokio::time::pause();
+    tokio::time::advance(CLOSE_TIMEOUT).await;
+    tokio::time::timeout(Duration::from_secs(1), workers)
+        .await
+        .expect("the final upload is bounded")
+        .unwrap();
+    assert!(device.db.sync.running.try_lock().is_ok());
+    assert!(device.db.sync.writing.try_lock().is_ok());
+}
+
 #[test]
 fn the_saved_password_only_goes_to_the_server_it_was_saved_for() {
     let saved = Webdav {
@@ -20,6 +104,34 @@ fn the_saved_password_only_goes_to_the_server_it_was_saved_for() {
     assert_eq!(kept("http://dav.example/remote.php/dav"), "");
     assert_eq!(kept("https://dav.example:8443/remote.php/dav"), "");
     assert_eq!(saved_password(None, "https://dav.example/"), "");
+}
+
+#[tokio::test]
+async fn native_sync_connection_reads_public_settings_and_rejects_bad_addresses() {
+    let (url, _) = serve().await;
+    let device = Device::open_unshared(&url, &[]).await;
+    let setup = connect_sync_webdav(
+        &device.db,
+        json!({
+            "url": url, "username": "fixture", "password": "test-secret"
+        }),
+    )
+    .await
+    .unwrap();
+    assert_eq!(setup["url"].as_str(), Some(url.as_str()));
+    assert_eq!(setup["hasPassword"], true);
+    assert!(setup.get("password").is_none());
+    assert_eq!(read_sync_settings(&device.db).await.unwrap(), setup);
+    assert!(
+        connect_sync_webdav(&device.db, json!({"url":"", "username": "fixture"}))
+            .await
+            .is_err()
+    );
+    assert_eq!(read_sync_settings(&device.db).await.unwrap(), setup);
+    request_sync(&device.db).await.unwrap();
+    assert!(disconnect_sync(&device.db).await.unwrap()["url"].is_null());
+    assert_eq!(sync_status(&device.db)["state"], "off");
+    assert!(request_sync(&device.db).await.is_err());
 }
 
 /// Path → (body, version used as the ETag).
@@ -47,6 +159,7 @@ struct Quirks {
     refused: Option<String>,
     /// Reads never get an answer.
     silent: bool,
+    silent_reads: usize,
     /// The files whose content was sent.
     sent: Vec<String>,
 }
@@ -83,7 +196,15 @@ async fn dav(
     body: Bytes,
 ) -> Response {
     let path = uri.path().to_owned();
-    if method == Method::GET && dav.1.lock().unwrap().silent {
+    let silent = {
+        let mut quirks = dav.1.lock().unwrap();
+        let silent = method == Method::GET && quirks.silent;
+        if silent {
+            quirks.silent_reads += 1;
+        }
+        silent
+    };
+    if silent {
         std::future::pending::<()>().await;
     }
     let mut files = dav.0.lock().unwrap();

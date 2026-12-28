@@ -1,4 +1,4 @@
-use super::{glyph, rect, Gallery, CHIP, INK, PRIMARY, SURFACE, WIDE};
+use super::{glyph, rect, Gallery, WIDE};
 use makepad_widgets::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -187,9 +187,21 @@ impl Gallery {
         }
         bar.layout(frame, count_width, &choices, menu_width);
         let bounds = bar.bounds.unwrap();
-        self.capsule.color = Vec4f::from_u32(SURFACE);
+        let colors = self.palette();
+        let previous = (
+            self.menu_surface.color,
+            self.active_more.color,
+            self.focus_pill.color,
+            self.nav_text.color,
+            self.bar_text.color,
+            self.menu_text.color,
+        );
+        self.menu_surface.color = Vec4f::from_u32(colors.popover);
+        self.active_more.color = Vec4f::from_u32(colors.muted);
+        self.focus_pill.color = Vec4f::from_u32(colors.ring);
+        self.capsule.color = Vec4f::from_u32(colors.section);
         self.capsule.draw_abs(cx, bounds);
-        self.nav_text.color = Vec4f::from_u32(0xffffffff);
+        self.nav_text.color = Vec4f::from_u32(colors.foreground);
         self.nav_text
             .draw_abs(cx, bounds.pos + dvec2(20., 20.), &count);
         let more = rect(bounds.pos + dvec2(bounds.size.x - 105., 9.), 44., 44.);
@@ -201,15 +213,15 @@ impl Gallery {
         for &(c, r) in bar.buttons.iter().chain(bar.open.then_some(&(More, more))) {
             let in_menu = bar.open && c != More && c != Cancel;
             let fg = if matches!(c, Delete | HistoryRemove) {
-                0xdc2828ff
+                colors.destructive
             } else {
-                0xffffffff
+                colors.foreground
             };
             if !in_menu {
                 self.capsule.color = Vec4f::from_u32(if matches!(c, Delete | HistoryRemove) {
-                    0x391c1cff
+                    colors.destructive & 0xffffff29
                 } else {
-                    CHIP
+                    colors.muted
                 });
                 if bar.open && c == More {
                     self.active_more.draw_abs(cx, r)
@@ -243,6 +255,14 @@ impl Gallery {
                 self.focus_pill.draw_abs(cx, r);
             }
         }
+        (
+            self.menu_surface.color,
+            self.active_more.color,
+            self.focus_pill.color,
+            self.nav_text.color,
+            self.bar_text.color,
+            self.menu_text.color,
+        ) = previous;
     }
 
     pub(in crate::app) fn selected_check(&mut self, cx: &mut Cx2d, r: Rect, index: usize) {
@@ -259,9 +279,16 @@ impl Gallery {
                 size * scale,
             )
         };
+        let colors = self.palette();
         self.pill(cx, square(68.), 0x00000040);
-        self.pill(cx, square(56.), PRIMARY);
-        glyph(cx, &mut self.check_icon, square(32.).pos, 32. * scale, INK);
+        self.pill(cx, square(56.), colors.primary);
+        glyph(
+            cx,
+            &mut self.check_icon,
+            square(32.).pos,
+            32. * scale,
+            colors.primary_foreground,
+        );
     }
 }
 

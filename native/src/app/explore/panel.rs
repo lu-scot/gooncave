@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::appearance::{Page, Quick};
 use crate::explore::{Query, Site, Sort, Window};
 use chrono::{Datelike, Days, Months, NaiveDate, Utc};
 
@@ -8,13 +9,6 @@ const PAD: f64 = 16.;
 const LABEL_HEIGHT: f64 = 19.5;
 const GAP: f64 = 6.;
 const SECTION_GAP: f64 = 14.;
-const PRIMARY: u32 = 0xffc87cff;
-const INK: u32 = 0x634000ff;
-const CHIP: u32 = 0x2e2e2eff;
-const SURFACE: u32 = 0x1a1a1aff;
-const BORDER: u32 = 0x363636ff;
-const MUTED: u32 = 0xa6a6a6ff;
-const WHITE: u32 = 0xffffffff;
 
 const SORTS: [(Sort, &str); 3] = [
     (Sort::Hot, "Hot"),
@@ -56,6 +50,7 @@ pub(in crate::app) enum Action {
     Dismiss,
     Configure,
     Subscribe,
+    Unread,
     Help,
 }
 
@@ -411,6 +406,8 @@ impl Scene {
         draft: &str,
         subscribed: bool,
         unread: bool,
+        quick: Quick,
+        tracking: bool,
         width: f64,
         height: f64,
         help: bool,
@@ -448,8 +445,13 @@ impl Scene {
             + usize::from(query.sort != Sort::New)
             + usize::from(active_sites < sites.len());
         let mut y = 0.;
-        if explore && !terms.is_empty() {
+        let subscribe_visible = explore && !terms.is_empty() && quick != Quick::Subscribe;
+        let unread_visible = !history && tracking && quick != Quick::Unread;
+        if subscribe_visible || unread_visible {
             section(&mut labels, &mut y, "Actions");
+        }
+        let mut left = 0.;
+        if subscribe_visible {
             let mut subscribe = Control::new(
                 rect(dvec2(0., y), if subscribed { 127. } else { 119. }, height),
                 if subscribed {
@@ -462,7 +464,25 @@ impl Scene {
             );
             subscribe.subscription = true;
             subscribe.muted = subscribed;
+            left = subscribe.bounds.size.x + GAP;
             choices.push(subscribe);
+        }
+        if unread_visible {
+            let w = 132.;
+            if left + w > width {
+                left = 0.;
+                y += height + GAP;
+            }
+            let mut toggle = Control::new(
+                rect(dvec2(left, y), w, height),
+                "Unread only",
+                Some(Action::Unread),
+                Face::Pill,
+            );
+            toggle.selected = unread;
+            choices.push(toggle);
+        }
+        if subscribe_visible || unread_visible {
             y += height + SECTION_GAP;
         }
         let reset_y = 0.;
@@ -621,6 +641,7 @@ impl Scene {
 
 impl Gallery {
     pub(in crate::app) fn draw_explore_panel(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
         let wide = frame.size.x >= chrome::WIDE;
         let edge = if wide { EDGE } else { 0. };
         let width = if wide { WIDTH } else { frame.size.x };
@@ -640,18 +661,10 @@ impl Gallery {
             &self.explore.query,
             &self.explore.sites,
             &self.explore.draft,
-            !history
-                && !subscriptions
-                && self.saved_searches.contains(
-                    &self
-                        .explore
-                        .draft
-                        .split_whitespace()
-                        .collect::<Vec<_>>()
-                        .join(" ")
-                        .to_lowercase(),
-                ),
+            !history && !subscriptions && self.search_subscribed(&self.explore.draft),
             self.explore.unread,
+            self.welcome.appearance.action(Page::Explore),
+            !self.explore.tracking_off,
             inside,
             if wide { 36. } else { 44. },
             self.explore.panel.help,
@@ -710,16 +723,16 @@ impl Gallery {
             self.surface.draw_abs(cx, frame);
             surface.size.y += 28.;
         }
-        self.sheet.color = Vec4f::from_u32(BORDER);
+        self.sheet.color = Vec4f::from_u32(colors.outline);
         self.sheet.draw_abs(cx, surface);
         let horizontal_border = if wide { 1. } else { 0. };
         let inset = dvec2(horizontal_border, 1.);
         surface.pos += inset;
         surface.size -= inset * 2.;
-        self.sheet.color = Vec4f::from_u32(SURFACE);
+        self.sheet.color = Vec4f::from_u32(colors.card);
         self.sheet.draw_abs(cx, surface);
         if !wide {
-            self.capsule.color = Vec4f::from_u32(0x383838ff);
+            self.capsule.color = Vec4f::from_u32(colors.button_hover);
             self.capsule
                 .draw_abs(cx, rect(bounds.pos + dvec2(width / 2. - 18., 9.), 36., 4.));
         }
@@ -734,7 +747,7 @@ impl Gallery {
                 Layout::default(),
             );
             for (pos, title) in &scene.labels {
-                self.counter.color = Vec4f::from_u32(MUTED);
+                self.counter.color = Vec4f::from_u32(colors.muted_foreground);
                 self.counter.draw_abs(cx, origin + *pos, title);
             }
             for control in &scene.choices {
@@ -745,14 +758,17 @@ impl Gallery {
                 }
                 if control.action == Some(Action::Help) {
                     let circle = rect(r.pos + dvec2(3., 3.), 14., 14.);
-                    self.capsule.color = Vec4f::from_u32(PRIMARY);
+                    self.capsule.color = Vec4f::from_u32(colors.primary);
                     self.capsule.draw_abs(cx, circle);
-                    self.chip_text.color = Vec4f::from_u32(INK);
+                    self.chip_text.color = Vec4f::from_u32(colors.primary_foreground);
                     let w = measure(cx, &mut self.chip_text, "?");
                     self.chip_text
                         .draw_abs(cx, circle.pos + dvec2((14. - w) / 2., -2.), "?");
                     if focused == control.action {
+                        let previous = self.focus_box.color;
+                        self.focus_box.color = Vec4f::from_u32(colors.ring);
                         self.focus_box.draw_abs(cx, r);
+                        self.focus_box.color = previous;
                     }
                     continue;
                 }
@@ -763,17 +779,21 @@ impl Gallery {
                         Face::Last => &mut self.last_segment,
                         _ => &mut self.capsule,
                     };
-                    fill.color = Vec4f::from_u32(if control.selected { PRIMARY } else { CHIP });
+                    fill.color = Vec4f::from_u32(if control.selected {
+                        colors.primary
+                    } else {
+                        colors.button
+                    });
                     fill.draw_abs(cx, r);
                 }
                 let ink = if control.selected {
-                    INK
+                    colors.primary_foreground
                 } else if control.action == Some(Action::Reset) {
-                    PRIMARY
+                    colors.primary
                 } else if control.muted {
-                    MUTED
+                    colors.muted_foreground
                 } else {
-                    WHITE
+                    colors.foreground
                 };
                 let icon_pos = r.pos + dvec2(14., r.size.y / 2. - 8.);
                 if let Some(Action::Site(index)) = control.action {
@@ -782,7 +802,23 @@ impl Gallery {
                         cx,
                         logo,
                         rect(icon_pos, 16., 16.),
-                        if control.selected { ink } else { 0xffffff99 },
+                        if control.selected {
+                            ink
+                        } else {
+                            colors.muted_foreground
+                        },
+                    );
+                } else if control.action == Some(Action::Unread) {
+                    chrome::glyph(
+                        cx,
+                        if control.selected {
+                            &mut self.hidden_icon
+                        } else {
+                            &mut self.eye_icon
+                        },
+                        icon_pos,
+                        16.,
+                        ink,
                     );
                 } else if control.subscription {
                     chrome::glyph(cx, &mut self.rss_icon, icon_pos, 16., ink);
@@ -803,7 +839,7 @@ impl Gallery {
                     }
                 }
                 let x = match control.action {
-                    Some(Action::Site(_)) => 38.,
+                    Some(Action::Site(_) | Action::Unread) => 38.,
                     _ if control.subscription => 38.,
                     Some(Action::Sort(Sort::Hot)) => (r.size.x - text_width) / 2. - 10.,
                     Some(Action::Configure) => 0.,
@@ -817,16 +853,19 @@ impl Gallery {
                 font.draw_abs(cx, r.pos + dvec2(x, y), &control.text);
                 font.text_style.font_size = font_size;
                 if control.action.is_some() && focused == control.action {
+                    let previous = self.focus_box.color;
+                    self.focus_box.color = Vec4f::from_u32(colors.ring);
                     self.focus_box.draw_abs(cx, r);
+                    self.focus_box.color = previous;
                 }
             }
             cx.end_turtle();
         }
         let Some(input) = input else { return };
-        self.counter.color = Vec4f::from_u32(MUTED);
+        self.counter.color = Vec4f::from_u32(colors.muted_foreground);
         self.counter
             .draw_abs(cx, input.pos - dvec2(0., LABEL_HEIGHT + GAP), "Search");
-        self.capsule.color = Vec4f::from_u32(CHIP);
+        self.capsule.color = Vec4f::from_u32(colors.button);
         self.capsule.draw_abs(cx, input);
         if has_text {
             chrome::glyph(
@@ -834,7 +873,7 @@ impl Gallery {
                 &mut self.close_icon,
                 clear_rect(input).pos + dvec2(12., 12.),
                 16.,
-                MUTED,
+                colors.muted_foreground,
             );
         }
         self.draw_completions(cx, frame, input, false);
@@ -859,6 +898,50 @@ mod tests {
         assert!(!can_advance(Window::Year, feb, march));
         assert_eq!(shift(Window::All, march, -1), None);
         assert!(period_label(Window::Week, feb).contains("Feb 26"));
+    }
+
+    #[test]
+    fn search_actions_only_move_out_of_the_panel_when_pinned() {
+        for (quick, tracking, draft, expected) in [
+            (Quick::Unread, true, "fox", vec![Action::Subscribe]),
+            (Quick::Subscribe, true, "fox", vec![Action::Unread]),
+            (
+                Quick::None,
+                true,
+                "fox",
+                vec![Action::Subscribe, Action::Unread],
+            ),
+            (Quick::None, false, "fox", vec![Action::Subscribe]),
+            (Quick::None, false, "", vec![]),
+        ] {
+            let scene = Scene::new(
+                &Query::default(),
+                &[],
+                draft,
+                false,
+                false,
+                quick,
+                tracking,
+                240.,
+                44.,
+                false,
+                false,
+                false,
+                |s| s.len() as f64 * 7.,
+            );
+            let buttons: Vec<_> = scene
+                .choices
+                .iter()
+                .filter(|c| matches!(c.action, Some(Action::Subscribe | Action::Unread)))
+                .collect();
+            assert_eq!(
+                buttons.iter().filter_map(|c| c.action).collect::<Vec<_>>(),
+                expected
+            );
+            if let [first, second] = buttons.as_slice() {
+                assert!(first.bounds.pos.y + first.bounds.size.y <= second.bounds.pos.y);
+            }
+        }
     }
 
     #[test]
@@ -892,6 +975,8 @@ mod tests {
             "cloud  -rain",
             true,
             false,
+            Quick::Unread,
+            true,
             358.,
             44.,
             false,
@@ -955,6 +1040,8 @@ mod tests {
                 "fox -rain",
                 true,
                 true,
+                Quick::Unread,
+                true,
                 width,
                 44.,
                 true,
@@ -1000,6 +1087,8 @@ mod tests {
             &sites,
             "fox -rain",
             true,
+            true,
+            Quick::Unread,
             true,
             358.,
             44.,

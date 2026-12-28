@@ -1,10 +1,11 @@
-use super::{filters, Filter, Gallery, Query, CHIP};
+use super::{filters, Filter, Gallery, Query};
 use makepad_widgets::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Action {
     ShowMedia,
     ClearFilters,
+    Connect,
     Add,
 }
 
@@ -13,6 +14,7 @@ impl Action {
         match self {
             Self::ShowMedia => "Show photos and videos",
             Self::ClearFilters => "Clear filters",
+            Self::Connect => "Connect an account",
             Self::Add => "Add files",
         }
     }
@@ -28,7 +30,7 @@ impl Action {
                 order: query.order,
                 ..Query::default()
             }),
-            Self::Add => None,
+            Self::Connect | Self::Add => None,
         }
     }
 }
@@ -61,7 +63,7 @@ impl<'a> Empty<'a> {
         match self {
             Self::Disabled => Some(Action::ShowMedia),
             Self::NoMatch => Some(Action::ClearFilters),
-            Self::Welcome if !cfg!(target_os = "ios") => Some(Action::Add),
+            Self::Welcome => Some(Action::Connect),
             _ => None,
         }
     }
@@ -123,40 +125,43 @@ impl Gallery {
                     4. * scale,
                     4. * scale,
                 ),
-                super::PRIMARY,
+                self.palette().primary,
             );
         }
         self.capsule.end_many_instances(cx);
     }
 
     pub(super) fn tap_empty(&mut self, cx: &mut Cx, abs: Vec2d) -> bool {
-        let Some((r, action)) = self.chrome.empty else {
+        let Some(&(_, action)) = self.chrome.empty.iter().find(|(r, _)| r.contains(abs)) else {
             return false;
         };
-        if !self.files.is_empty() || !r.contains(abs) {
+        if !self.files.is_empty() {
             return false;
         }
         if let Some(query) = action.query(&self.query) {
             self.apply_filters(cx, query);
+        } else if action == Action::Connect {
+            self.open_accounts(cx);
         } else {
             self.chrome.add = true;
         }
         true
     }
 
-    pub(in crate::app) fn draw_explore_empty(&mut self, cx: &mut Cx2d, rect: Rect, frame: Rect) {
+    pub(in crate::app) fn draw_collection_empty(&mut self, cx: &mut Cx2d, rect: Rect, frame: Rect) {
+        let colors = self.palette();
         let width = rect.size.x.clamp(1., 384.);
         let center = rect.pos.x + rect.size.x * 0.5;
         let mut y = rect.pos.y + frame.size.y * 0.1;
         let scale = (width / 144.).min(1.);
         let logos = super::rect(dvec2(center - 72. * scale, y), 144. * scale, 40. * scale);
-        let (title, description, button) = if self.explore.subscriptions() {
+        let (title, description, button) = if self.explore.open && self.explore.subscriptions() {
             super::glyph(
                 cx,
                 &mut self.rss_icon,
                 dvec2(center - 23., y),
                 46.,
-                super::MUTED,
+                colors.muted_foreground,
             );
             y += 6.;
             (
@@ -164,13 +169,13 @@ impl Gallery {
                 "Follow searches, artists and pools to see their latest posts here.",
                 "Configure subscriptions",
             )
-        } else if self.explore.history() {
+        } else if self.explore.open && self.explore.history() {
             super::glyph(
                 cx,
                 &mut self.history_icon,
                 dvec2(center - 23., y),
                 46.,
-                super::MUTED,
+                colors.muted_foreground,
             );
             y += 6.;
             (
@@ -205,11 +210,18 @@ impl Gallery {
                 self.picture.draw_abs(cx, logos);
             }
 
-            (
-                "Explore GoonCave",
-                "Connect a site to browse posts and search by tag or artist.",
-                "Connect an account",
-            )
+            let (title, description) = if self.explore.open {
+                (
+                    "Explore GoonCave",
+                    "Connect a site to browse posts and search by tag or artist.",
+                )
+            } else {
+                (
+                    "Welcome to GoonCave",
+                    "Keep your favorites from different sites together in one gallery.",
+                )
+            };
+            (title, description, Action::Connect.label())
         };
         let align = Align { x: 0.5, y: 0. };
         let row = |y, width| Walk {
@@ -219,11 +231,14 @@ impl Gallery {
             ..Default::default()
         };
         y += logos.size.y + 20.;
+        let title_color = self.info_title.color;
+        self.info_title.color = Vec4f::from_u32(colors.foreground);
         let old_size = self.info_title.text_style.font_size;
         self.info_title.text_style.font_size = 18.;
         self.info_title
             .draw_walk_with_wrap(cx, row(y, width), align, true, title);
         self.info_title.text_style.font_size = old_size;
+        self.info_title.color = title_color;
 
         y += 44.;
         let layout =
@@ -235,19 +250,46 @@ impl Gallery {
 
         let button_width = width.min(224.);
         let bounds = super::rect(dvec2(center - button_width * 0.5, y), button_width, 36.);
-        self.pill(cx, bounds, super::PRIMARY);
+        self.pill(cx, bounds, colors.primary);
         let old_size = self.empty_label.text_style.font_size;
         let old_color = self.empty_label.color;
         self.empty_label.text_style.font_size = 10.5;
-        self.empty_label.color = Vec4f::from_u32(super::INK);
+        self.empty_label.color = Vec4f::from_u32(colors.primary_foreground);
         self.empty_label
             .draw_walk(cx, row(y + 8., button_width), align, button);
         self.empty_label.text_style.font_size = old_size;
         self.empty_label.color = old_color;
-        self.explore.connect = Some(bounds);
+        if self.explore.open {
+            self.explore.connect = Some(bounds);
+            return;
+        }
+        self.chrome.empty.push((bounds, Action::Connect));
+        if !cfg!(target_os = "ios") {
+            let add = super::rect(
+                bounds.pos + dvec2(0., bounds.size.y + 12.),
+                button_width,
+                36.,
+            );
+            self.pill(cx, add, colors.button);
+            let label = Action::Add.label();
+            self.empty_label.text_style.font_size = 10.5;
+            self.empty_label.color = Vec4f::from_u32(colors.foreground);
+            let text_width = self
+                .empty_label
+                .layout(cx, 0., 0., None, false, align, label)
+                .size_in_lpxs
+                .width as f64;
+            let icon = dvec2(center - (26. + text_width) * 0.5, add.pos.y + 9.);
+            super::glyph(cx, &mut self.add_icon, icon, 18., colors.foreground);
+            self.empty_label.draw_abs(cx, icon + dvec2(26., -1.), label);
+            self.empty_label.text_style.font_size = old_size;
+            self.empty_label.color = old_color;
+            self.chrome.empty.push((add, Action::Add));
+        }
     }
 
     pub(in crate::app) fn draw_empty(&mut self, cx: &mut Cx2d, rect: Rect, frame: Rect) {
+        let colors = self.palette();
         let state = Empty::state(
             &self.query,
             self.loading || !self.ready || self.scanning,
@@ -256,7 +298,7 @@ impl Gallery {
         if state != Empty::Loading {
             self.chrome.wave_start = None;
         }
-        let welcome = state == Empty::Welcome;
+
         let action = state.action();
         let width = rect.size.x.max(1.);
         let center = rect.pos.x + width * 0.5;
@@ -275,24 +317,11 @@ impl Gallery {
                 &error
             }
             Empty::Welcome => {
-                y = rect.pos.y - self.grid_scroll + frame.size.y * 0.1;
-                self.title.draw_walk_with_wrap(
-                    cx,
-                    Walk {
-                        abs_pos: Some(dvec2(rect.pos.x, y)),
-                        width: Size::Fixed(width),
-                        height: Size::fit(),
-                        ..Default::default()
-                    },
-                    Align { x: 0.5, y: 0. },
-                    true,
-                    "Welcome to GoonCave",
-                );
-                y += 44.;
-                "Keep your favorites from different sites together in one gallery."
+                let mut area = rect;
+                area.pos.y -= self.grid_scroll;
+                return self.draw_collection_empty(cx, area, frame);
             }
         };
-        let width = if welcome { width.min(384.) } else { width };
         let align = Align { x: 0.5, y: 0. };
         let layout = self
             .empty_text
@@ -310,19 +339,18 @@ impl Gallery {
         y += 24. * layout.rows.len() as f64 + 8.;
         if let Some(action) = action {
             let label = action.label();
-            let button_width = if action == Action::Add {
-                224.
-            } else {
-                self.empty_label
-                    .layout(cx, 0., 0., None, false, align, label)
-                    .size_in_lpxs
-                    .width as f64
-                    + 24.
-            };
-            let w = button_width.min(width);
-            let h = if action == Action::Add { 44. } else { 32. };
+            let w = (self
+                .empty_label
+                .layout(cx, 0., 0., None, false, align, label)
+                .size_in_lpxs
+                .width as f64
+                + 24.)
+                .min(width);
+            let h = 32.;
             let bounds = super::rect(dvec2(center - w * 0.5, y), w, h);
-            self.pill(cx, bounds, CHIP);
+            self.pill(cx, bounds, colors.button);
+            let previous = self.empty_label.color;
+            self.empty_label.color = Vec4f::from_u32(colors.foreground);
             self.empty_label.draw_walk(
                 cx,
                 Walk {
@@ -334,7 +362,8 @@ impl Gallery {
                 align,
                 label,
             );
-            self.chrome.empty = Some((bounds, action));
+            self.empty_label.color = previous;
+            self.chrome.empty.push((bounds, action));
         }
     }
 }
@@ -383,7 +412,10 @@ mod tests {
                 ..Query::default()
             }
         );
-        assert_eq!(Empty::state(&cleared, false, None), Empty::Welcome);
+        assert_eq!(
+            Empty::state(&cleared, false, None).action(),
+            Some(Action::Connect)
+        );
     }
 
     #[test]

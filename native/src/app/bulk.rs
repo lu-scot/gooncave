@@ -1,9 +1,11 @@
 use super::chrome::bar::Choice;
 use super::chrome::prompt::{Prompt, PromptAction};
 use super::imports::Notice;
+use super::viewer_actions::{vote, StarFields};
 use super::{App, Gallery, Request};
-use gooncave_core::{add_manual_tag, db::Database, files::change_star, suppress_file_tags};
+use gooncave_core::{add_manual_tag, db::Database, suppress_file_tags};
 use makepad_widgets::*;
+use std::collections::HashMap;
 
 #[derive(Debug)]
 pub enum Edit {
@@ -19,7 +21,12 @@ pub struct Batch {
 }
 
 impl Edit {
-    async fn apply(&self, db: &Database, id: &str) -> Result<(), String> {
+    async fn apply(
+        &self,
+        db: &Database,
+        id: &str,
+        votes: &mut HashMap<String, StarFields>,
+    ) -> Result<(), String> {
         let found = match self {
             Edit::Add(text) => {
                 for tag in text.split_whitespace() {
@@ -40,17 +47,12 @@ impl Edit {
                     .is_some()
             }
             Edit::Star => {
-                let vote = change_star(db, id.into(), 1)
-                    .await
-                    .map_err(|e| e.to_string())?;
-                if let Some(message) = vote
-                    .as_ref()
-                    .and_then(|v| v.get("error"))
-                    .and_then(|v| v.as_str())
-                {
-                    return Err(message.into());
+                let result = vote(db, id.into()).await?;
+                votes.insert(id.into(), result.fields);
+                if let Some(message) = result.error {
+                    return Err(message);
                 }
-                vote.is_some()
+                true
             }
         };
         found.then_some(()).ok_or_else(|| "File not found".into())
@@ -58,12 +60,13 @@ impl Edit {
 }
 
 impl Batch {
-    pub async fn run(self, db: &Database) -> Notice {
+    pub async fn run(self, db: &Database) -> (Notice, HashMap<String, StarFields>) {
+        let mut votes = HashMap::new();
         let total = self.ids.len();
         let mut failed = Vec::new();
         let mut first = None;
         for id in self.ids {
-            if let Err(message) = self.edit.apply(db, &id).await {
+            if let Err(message) = self.edit.apply(db, &id, &mut votes).await {
                 first.get_or_insert(message);
                 failed.push(id);
             }
@@ -85,7 +88,7 @@ impl Batch {
                 if total == 1 { "item" } else { "items" }
             )
         };
-        if failed.is_empty() {
+        let notice = if failed.is_empty() {
             Notice::Success(message)
         } else {
             Notice::Retry(
@@ -95,7 +98,8 @@ impl Batch {
                     edit: self.edit,
                 },
             )
-        }
+        };
+        (notice, votes)
     }
 }
 
@@ -159,6 +163,7 @@ impl App {
                     g.completion.dismiss(cx, true);
                     g.selection.cancel(cx);
                     g.bulk.adding = Some(adding);
+                    super::style_field(cx, input.clone(), g.palette());
                     input.set_text(cx, "");
                     g.bulk.can_submit = false;
                     g.area.redraw(cx);
@@ -240,7 +245,8 @@ mod tests {
             ids: vec!["missing".into(), id.clone()],
             edit: Edit::Add("circle   blue".into()),
         };
-        let report = batch.run(&db).await;
+        let (report, votes) = batch.run(&db).await;
+        assert!(votes.is_empty());
         assert_eq!(report.duration(), 10.);
         let Notice::Retry(message, batch) = report else {
             panic!("missing retry")
@@ -258,11 +264,11 @@ mod tests {
         };
         assert_eq!(count().await.unwrap(), 2);
         Edit::Remove("circle blue".into())
-            .apply(&db, &id)
+            .apply(&db, &id, &mut HashMap::new())
             .await
             .unwrap();
         assert_eq!(count().await.unwrap(), 0);
-        let success = Batch {
+        let (success, votes) = Batch {
             ids: vec![id.clone()],
             edit: Edit::Star,
         }
@@ -270,10 +276,26 @@ mod tests {
         .await;
         assert_eq!(success.duration(), 4.);
         assert!(matches!(success,Notice::Success(text) if text=="Starred 1 item"));
-        assert!(Edit::Star
-            .apply(&db, &id)
+        let mut file = page(&db, Default::default(), 0)
             .await
-            .unwrap_err()
-            .contains("24 hours"));
+            .unwrap()
+            .files
+            .remove(0);
+        let deadline = file.next_star_at.take().unwrap();
+        file.stars = None;
+        votes[&id].apply(&mut file);
+        assert_eq!(file.stars, Some(1));
+        assert_eq!(file.next_star_at.as_ref(), Some(&deadline));
+        let (retry, refused) = Batch {
+            ids: vec![id.clone(), "missing".into()],
+            edit: Edit::Star,
+        }
+        .run(&db)
+        .await;
+        assert!(matches!(retry, Notice::Retry(text, _) if text.contains("24 hours")));
+        assert_eq!(refused.len(), 1);
+        file.next_star_at = None;
+        refused[&id].apply(&mut file);
+        assert_eq!(file.next_star_at, Some(deadline));
     }
 }

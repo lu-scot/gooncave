@@ -109,7 +109,16 @@ fn document(
         }
     })?
     .unwrap_or_default();
-    let mode = env.new_string("r")?;
+    Ok((open_descriptor(env, resolver, uri, "r")?, name, ext))
+}
+
+fn open_descriptor(
+    env: &mut Env,
+    resolver: &JObject,
+    uri: &JObject,
+    mode: &str,
+) -> JavaResult<File> {
+    let mode = env.new_string(mode)?;
     let descriptor = env
         .call_method(
             resolver,
@@ -125,7 +134,50 @@ fn document(
         return Err(Error::WrongObjectType);
     }
     // detachFd transfers ownership to the caller, including for provider pipes.
-    Ok((unsafe { File::from_raw_fd(fd) }, name, ext))
+    Ok(unsafe { File::from_raw_fd(fd) })
+}
+pub(in crate::app) fn open_picked_document(
+    path: &std::path::Path,
+    write: bool,
+) -> Result<File, String> {
+    let address = path
+        .to_str()
+        .filter(|s| s.starts_with("content://"))
+        .ok_or("Choose a document in Android Files.")?;
+    vm()?
+        .attach_current_thread_for_scope(|env| -> JavaResult<_> {
+            let result = (|| {
+                let raw: jni::sys::jobject = makepad_android_state::get_activity().cast();
+                if raw.is_null() {
+                    return Err(Error::WrongObjectType);
+                }
+                // Borrow the current Activity only for the content resolver lookup.
+                let activity = unsafe { env.as_cast_raw::<JObject>(&raw)? };
+                let resolver = env
+                    .call_method(
+                        &*activity,
+                        jni_str!("getContentResolver"),
+                        jni_sig!("()Landroid/content/ContentResolver;"),
+                        &[],
+                    )?
+                    .l()?;
+                let value = env.new_string(address)?;
+                let uri = env
+                    .call_static_method(
+                        jni_str!("android/net/Uri"),
+                        jni_str!("parse"),
+                        jni_sig!("(Ljava/lang/String;)Landroid/net/Uri;"),
+                        &[(&value).into()],
+                    )?
+                    .l()?;
+                open_descriptor(env, &resolver, &uri, if write { "wt" } else { "r" })
+            })();
+            if result.is_err() {
+                env.exception_clear();
+            }
+            result
+        })
+        .map_err(|error| error.to_string())
 }
 
 struct Batch {

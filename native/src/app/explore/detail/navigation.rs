@@ -125,7 +125,7 @@ impl Gallery {
             .unwrap_or(self.explore.posts.len());
         let extra = index == self.explore.posts.len();
         if extra {
-            self.post_favorites.reflect(&mut post);
+            self.post_favorites.reflect(&mut post, &self.explore.sites);
             if let Some(vote) = self.explore.session_votes.get(&key) {
                 post.voted = *vote;
             }

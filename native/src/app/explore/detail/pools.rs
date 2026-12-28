@@ -7,9 +7,6 @@ const GAP: f64 = 8.;
 const ROW_HEIGHT: f64 = 46.;
 const STEP_HEIGHT: f64 = ROW_HEIGHT - 2. * EDGE;
 const ICON: f64 = 16.;
-const INK: u32 = 0xffffffff;
-const MUTED: u32 = 0xa6a6a6ff;
-const ACCENT_LINK: u32 = 0x8bb5f8ff;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(in crate::app::explore) enum PoolAction {
@@ -65,7 +62,7 @@ impl Pools {
         let name = g.empty_text.color;
         for (index, pool) in self.items.iter().enumerate() {
             let row = within(dvec2(left, y), width, ROW_HEIGHT);
-            g.capsule.color = Vec4f::from_u32(0x1a1a1aff);
+            g.capsule.color = Vec4f::from_u32(g.palette().section);
             g.capsule.draw_abs(cx, row);
             let prev = within(row.pos + dvec2(EDGE, EDGE), prev_width, STEP_HEIGHT);
             let next = within(
@@ -109,14 +106,22 @@ fn draw_step(
     enabled: bool,
     show_label: bool,
 ) {
-    g.capsule.color = Vec4f::from_u32(if enabled { 0x2e2e2eff } else { 0x222222ff });
+    g.capsule.color = Vec4f::from_u32(if enabled {
+        g.palette().muted
+    } else {
+        g.palette().card
+    });
     g.capsule.draw_abs(cx, bounds);
+    let ink = if enabled {
+        g.palette().foreground
+    } else {
+        g.palette().muted_foreground
+    };
     let (label, icon) = if previous {
         ("Prev", &mut g.back_icon)
     } else {
         ("Next", &mut g.account_next_icon)
     };
-    let ink = if enabled { INK } else { 0x767676ff };
     let x = if !show_label {
         ((bounds.size.x - ICON) * 0.5).max(0.)
     } else if previous {
@@ -155,9 +160,9 @@ fn draw_name(g: &mut Gallery, cx: &mut Cx2d, bounds: Rect, pool: &ExplorePoolNav
     }
     let gap = if name_width > 0. { GAP } else { 0. };
     let x = (bounds.size.x - name_width - gap - count_width) * 0.5;
-    g.empty_text.color = Vec4f::from_u32(ACCENT_LINK);
+    g.empty_text.color = Vec4f::from_u32(g.palette().accent_link);
     g.empty_text.draw_abs(cx, bounds.pos + dvec2(x, 4.), &name);
-    g.info_value.color = Vec4f::from_u32(MUTED);
+    g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
     g.info_value
         .draw_abs(cx, bounds.pos + dvec2(x + name_width + gap, 5.), &count);
 }

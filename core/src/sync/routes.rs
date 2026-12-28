@@ -58,7 +58,12 @@ fn public(c: &Connection) -> Result<Json<Value>> {
 }
 
 pub(super) async fn get_settings(State(db): State<Database>) -> Result<Json<Value>> {
-    db.call(|c| public(c)).await
+    Ok(Json(read_sync_settings(&db).await?))
+}
+
+/// Reads the public connection summary without disclosing credentials.
+pub async fn read_sync_settings(db: &Database) -> Result<Value> {
+    Ok(db.call(|c| public(c)).await?.0)
 }
 
 /// The saved password, only for the server it was saved for: a new address must not receive it.
@@ -78,6 +83,13 @@ pub(super) async fn put_settings(
     let invalid =
         || Error::Invalid("Send the folder address, a user name and optionally a password.".into());
     let body: Value = serde_json::from_slice(&body).map_err(|_| invalid())?;
+    Ok(Json(connect_sync_webdav(&db, body).await?))
+}
+
+/// Validates and tests a WebDAV folder before replacing the local connection.
+pub async fn connect_sync_webdav(db: &Database, body: Value) -> Result<Value> {
+    let invalid =
+        || Error::Invalid("Send the folder address, a user name and optionally a password.".into());
     let url = body["url"]
         .as_str()
         .filter(|u| !u.trim().is_empty() && u.len() <= 2048)
@@ -105,25 +117,41 @@ pub(super) async fn put_settings(
         username,
         password,
     });
-    save_connection(&db, Some(&saved)).await?;
+    save_connection(db, Some(&saved)).await?;
     db.sync.wake.notify_one();
-    db.call(|c| public(c)).await
+    read_sync_settings(db).await
 }
 
 pub(super) async fn disconnect(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(disconnect_sync(&db).await?))
+}
+
+/// Clears the local connection, including any pending Google sign-in.
+pub async fn disconnect_sync(db: &Database) -> Result<Value> {
     google_drive::stop_sign_in(&db.sync);
-    save_connection(&db, None).await?;
+    save_connection(db, None).await?;
     *db.sync.drive.lock().unwrap_or_else(|p| p.into_inner()) = None;
     db.sync
         .set_status(json!({"state": "off", "lastSyncAt": null, "error": null}));
-    db.call(|c| public(c)).await
+    read_sync_settings(db).await
 }
 
 pub(super) async fn status(State(db): State<Database>) -> Json<Value> {
-    Json(db.sync.snapshot())
+    Json(sync_status(&db))
+}
+
+/// Returns the current progress of the shared sync worker without network I/O.
+pub fn sync_status(db: &Database) -> Value {
+    db.sync.snapshot()
 }
 
 pub(super) async fn sync_now(State(db): State<Database>) -> Result<Json<Value>> {
+    request_sync(&db).await?;
+    Ok(Json(json!({"status": "queued"})))
+}
+
+/// Wakes the sync worker if this device is connected to a folder.
+pub async fn request_sync(db: &Database) -> Result<()> {
     let configured = db.call(|c| stored_connection(c)).await?.is_some();
     if !configured {
         return Err(Error::Invalid(
@@ -131,5 +159,5 @@ pub(super) async fn sync_now(State(db): State<Database>) -> Result<Json<Value>> 
         ));
     }
     db.sync.wake.notify_one();
-    Ok(Json(json!({"status": "queued"})))
+    Ok(())
 }

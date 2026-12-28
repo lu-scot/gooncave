@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+base64 = "0.22"
 url = "2"
 tempfile = "3"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
@@ -14,11 +15,15 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 uuid = "1"
 
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process", "io-util", "sync"] }
 image = { version = "0.25", default-features = false, features = ["png","jpeg","webp","gif"] }
 
 
 [target.'cfg(target_os = "linux")'.dependencies]
+gtk = '0.18'
+javascriptcore = { package = 'javascriptcore-rs', version = '1.1' }
+webkit2gtk = { version = '2.0.2', features = ['v2_40'] }
+soup = { package = 'soup3', version = '0.5' }
 makepad-mp4-session = { git = "https://github.com/makepad/makepad", rev = "15cf31c3a0f67f762acf7c382b8322554b6415d3" }
 
 [package.metadata.packager]
@@ -26,6 +31,10 @@ identifier = "app.gooncave.nativepreview"
 product_name = "GoonCave Preview"
 
 [target.'cfg(target_os = "ios")'.dependencies]
+dispatch2 = "0.3"
+objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIWindow", "UIAction", "UIBarButtonItem", "UIBarItem", "UIColor", "UIGeometry", "UIImage", "UILabel", "UIMenuElement", "UINavigationController", "UINavigationItem", "UIResponder", "UIStackView", "UIView", "UIViewController", "block2", "objc2-core-foundation"] }
+objc2-web-kit = { version = "0.3", features = ["WKContentWorld", "WKFrameInfo", "WKHTTPCookieStore", "WKNavigation", "WKNavigationDelegate", "WKNavigationResponse", "WKWebViewConfiguration", "WKWebsiteDataStore", "block2", "objc2-core-foundation"] }
+libloading = "0.9"
 block2 = "0.6"
 objc2 = "0.6"
 objc2-av-foundation = { version = "0.3", features = ["AVAsset", "AVAssetImageGenerator", "AVAssetReader", "AVAssetReaderOutput", "AVAssetTrack", "AVAssetWriter", "AVAssetWriterInput", "AVMediaFormat", "AVVideoSettings", "objc2-core-graphics", "objc2-core-media", "objc2-core-video"] }

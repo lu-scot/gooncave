@@ -8,7 +8,7 @@ use serde::Deserialize;
 use std::path::PathBuf;
 
 #[cfg(target_os = "android")]
-mod android;
+pub(super) mod android;
 
 #[derive(Deserialize, Default)]
 struct Report {
@@ -132,7 +132,7 @@ fn pick_files(cx: &mut Cx) {
         .set_title("Add files".into())
         .set_id(live_id!(add_files))
         .set_multiple(true);
-    cx.open_select_file_dialog(dialog);
+    crate::file_dialog::select(cx, dialog);
 }
 
 impl App {
@@ -179,6 +179,14 @@ impl App {
         }
     }
     pub(super) fn notice_events(&self, cx: &mut Cx, event: &Event, gallery: &mut Gallery) {
+        if let Event::Actions(actions) = event {
+            for action in actions {
+                if let Some(error) = action.downcast_ref::<crate::file_dialog::PickerError>() {
+                    gallery.notices.push_back(Notice::Error(error.0.clone()));
+                    gallery.area.redraw(cx);
+                }
+            }
+        }
         if gallery
             .notice_timer
             .is_some_and(|timer| timer.is_event(event).is_some())

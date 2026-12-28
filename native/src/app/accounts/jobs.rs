@@ -10,6 +10,7 @@ pub(in crate::app) enum Job {
     List,
     Detect(DetectRequest),
     Check(String),
+    SignIn(String),
     Removal(String),
     Write(Action),
     Options(String, serde_json::Value),
@@ -18,6 +19,7 @@ pub(in crate::app) enum Outcome {
     List(Vec<Site>),
     Detection(DetectRequest, Result<Detection, String>),
     Checked(String, Access),
+    Cancelled,
     Confirm(String, Removal),
     Saved(Site, bool),
     Options(Site),
@@ -25,7 +27,7 @@ pub(in crate::app) enum Outcome {
 }
 impl Job {
     pub(in crate::app) fn probe(&self) -> bool {
-        !matches!(self, Self::Write(_) | Self::Options(..))
+        !matches!(self, Self::Write(_) | Self::Options(..) | Self::SignIn(_))
     }
     pub(in crate::app) async fn run(self, db: &Database) -> Result<Outcome, String> {
         Ok(match self {
@@ -39,6 +41,19 @@ impl Job {
                 .unwrap_or_else(|_| Err("Engine detection timed out. Try again.".into()));
                 Outcome::Detection(request, result)
             }
+            Self::SignIn(id) => match gooncave_core::account_sign_in(db, id.clone())
+                .await
+                .map_err(|e| e.to_string())?
+            {
+                Some((cookie, username)) => {
+                    let mut patch = serde_json::json!({"sessionCookie": cookie});
+                    if let Some(username) = username {
+                        patch["username"] = username.into();
+                    }
+                    Outcome::Saved(accounts::update(db, id, patch).await?, true)
+                }
+                None => Outcome::Cancelled,
+            },
             Self::Check(id) => Outcome::Checked(id.clone(), accounts::test(db, id).await?),
             Self::Removal(id) => Outcome::Confirm(id.clone(), accounts::removal(db, id).await?),
             Self::Options(id, patch) => Outcome::Options(accounts::update(db, id, patch).await?),

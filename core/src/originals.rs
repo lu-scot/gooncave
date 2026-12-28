@@ -36,7 +36,11 @@ mod previews;
 mod queue;
 mod routes;
 mod trash;
-pub use routes::{empty_trash, restore_file, set_trash_enabled, trash_enabled, trash_page};
+pub use routes::{
+    empty_trash, file_keep, preview_orig_settings, read_orig_settings, release_original,
+    restore_file, save_orig_settings, set_file_keep, set_trash_enabled, trash_enabled, trash_page,
+    FileKeep,
+};
 pub use trash::{delete_checked, watch_trash};
 pub(crate) use {motion::*, previews::*, queue::*, routes::*, trash::*};
 
@@ -223,6 +227,10 @@ fn settings(c: &Connection) -> Result<Settings> {
         upload: saved["upload"].as_bool().unwrap_or(false),
         keep_all: saved["keepAll"].as_bool().unwrap_or(DEFAULT_KEEP_ALL),
     })
+}
+
+pub fn keeps_every_file(c: &Connection) -> Result<bool> {
+    Ok(settings(c)?.keep_all)
 }
 
 /// Whether this device uploads its originals to the sync folder.

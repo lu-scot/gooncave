@@ -92,6 +92,7 @@ impl App {
         if !g.accounts.open && !self.account_fields.active {
             return false;
         }
+        let colors = g.palette();
         let state = &mut g.accounts;
         if self.account_fields.active != state.open {
             self.account_fields.active = state.open;
@@ -123,6 +124,9 @@ impl App {
                 }
             }
             if self.account_fields.rects[i] != rect {
+                if rect.is_some() && self.account_fields.rects[i].is_none() {
+                    style_field(cx, input.clone(), colors);
+                }
                 place(cx, bar, rect);
                 self.account_fields.rects[i] = rect;
             }
@@ -148,6 +152,7 @@ impl App {
             place(cx, self.ui.view(cx, ids!(account_engine_bar)), rect);
             if rect.is_some() && self.account_fields.engine.is_none() {
                 if let Some(catalog) = &state.catalog {
+                    style_dropdown(cx, dropdown.clone(), colors);
                     dropdown.set_labels(
                         cx,
                         std::iter::once("Choose engine".to_owned())

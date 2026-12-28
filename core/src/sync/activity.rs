@@ -12,9 +12,17 @@ pub(super) async fn save(
     State(db): State<Database>,
     Json(allowed): Json<bool>,
 ) -> Result<Json<bool>> {
+    save_statistics_choice(&db, allowed).await.map(Json)
+}
+
+pub fn statistics_choice(c: &Connection) -> Result<Option<bool>> {
+    Ok(read_setting(c, CONSENT, &Value::Null)?.as_bool())
+}
+
+pub async fn save_statistics_choice(db: &Database, allowed: bool) -> Result<bool> {
     db.call(move |c| write_setting(c, CONSENT, &json!(allowed)))
         .await?;
-    Ok(Json(allowed))
+    Ok(allowed)
 }
 
 pub(super) fn parse_seed(value: &Value) -> Option<Uuid> {
@@ -48,7 +56,7 @@ fn event(c: &Connection, day: &str, linked: bool) -> Result<Value> {
 }
 
 fn pending(c: &Connection, job: &Job, day: &str) -> Result<Value> {
-    if read_setting(c, CONSENT, &Value::Null)? != true {
+    if statistics_choice(c)? != Some(true) {
         return Ok(json!("disabled"));
     }
     let linked = connection(c)?.is_some();

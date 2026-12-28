@@ -119,9 +119,10 @@ pub(crate) fn network_changed(unmetered_now: bool) {
 
 /// Whether the network costs nothing per byte, as far as this device knows.
 pub(crate) fn on_unmetered() -> bool {
-    unmetered()
-        .get()
-        .is_none_or(|unmetered| unmetered.load(Ordering::Relaxed))
+    unmetered().get().map_or(
+        !cfg!(any(target_os = "android", target_os = "ios")),
+        |unmetered| unmetered.load(Ordering::Relaxed),
+    )
 }
 
 /// What a file's extension says about it.
@@ -1185,7 +1186,7 @@ async fn round(
 
 /// Checks the library in the background: rounds one after another while posts are due, then a
 /// rest of [`PERIOD`].
-pub(crate) async fn watch(db: Database) {
+pub async fn watch(db: Database) {
     let t = Transport::default();
     loop {
         live(|l| {
@@ -1216,6 +1217,10 @@ pub(crate) fn routes() -> Router<Database> {
 }
 
 async fn status(State(db): State<Database>) -> Result<Json<Value>> {
+    progress(&db).await.map(Json)
+}
+
+pub async fn progress(db: &Database) -> Result<Value> {
     let mut summary = db.call(summary).await?;
     let l = live_state()
         .lock()
@@ -1223,7 +1228,7 @@ async fn status(State(db): State<Database>) -> Result<Json<Value>> {
     summary["state"] = json!(l.state);
     summary["nextRoundAt"] = json!(l.next_round_at);
     summary["waitingForWifi"] = json!(l.waiting_wifi);
-    Ok(Json(summary))
+    Ok(summary)
 }
 
 /// What the library holds for the progress panel: pictures with a post to compare, those

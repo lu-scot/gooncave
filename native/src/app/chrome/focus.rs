@@ -12,11 +12,12 @@ pub(super) enum Target {
     Lens,
     Chip(usize),
     Remove(usize),
-    Empty,
+    Empty(super::empty::Action),
     Tile(usize),
     ClosePanel,
     Reset,
     Folder,
+    Sync,
     Media(usize),
     Order(usize),
     Input,
@@ -29,13 +30,13 @@ impl Chrome {
     fn controls(&self, frame: Rect, reset: bool, stars: bool) -> Vec<(Target, Rect)> {
         let mut controls = Vec::new();
         if self.filters {
-            let panel = Panel::new(frame);
+            let panel = Panel::new(frame, self.actions);
             controls.push((ClosePanel, panel.grabber()));
             if reset {
                 controls.push((Reset, panel.reset()));
             }
-            if panel.folder {
-                controls.push((Folder, panel.row(3)));
+            for (action, r) in panel.buttons() {
+                controls.push((action.into(), r));
             }
             for i in 0..3 {
                 controls.push((Media(i), panel.segment(2, i, 3)));
@@ -76,7 +77,9 @@ impl Chrome {
             ));
         }
         let button = lens(frame);
-        controls.push((Add, rect(button.pos - dvec2(52., -9.), 44., 44.)));
+        if let Some(action) = self.actions.shortcut() {
+            controls.push((action.into(), super::shortcut_rect(button)));
+        }
         controls.push((Lens, button));
         for (i, c) in self.chips.iter().enumerate() {
             let mut r = c.bounds;
@@ -89,8 +92,8 @@ impl Chrome {
                 controls.push((Remove(i), rect(r.pos + dvec2(r.size.x, 0.), 32., r.size.y)));
             }
         }
-        if let Some((r, _)) = self.empty {
-            controls.push((Empty, r));
+        for &(r, action) in &self.empty {
+            controls.push((Empty(action), r));
         }
         controls
     }
@@ -212,7 +215,7 @@ impl Gallery {
                 self.completion.dismiss(cx, false);
                 cx.set_key_focus(self.area);
             }
-            if matches!(target, Tile(_) | Chip(_) | Remove(_) | Empty) {
+            if matches!(target, Tile(_) | Chip(_) | Remove(_) | Empty(_)) {
                 if let Some(r) = self.focus_bounds(target, &controls) {
                     let top = frame.pos.y + 52.;
                     let bottom = frame.pos.y + frame.size.y;
@@ -252,7 +255,7 @@ impl Gallery {
                 if self.chrome.filters != filters {
                     self.chrome.focus = Some(if self.chrome.filters { Input } else { Lens });
                 }
-                if matches!(target, Remove(_) | Reset | Empty) {
+                if matches!(target, Remove(_) | Reset | Empty(_)) {
                     self.chrome.focus = None;
                 }
             }
@@ -283,12 +286,16 @@ impl Gallery {
         };
         r.pos -= dvec2(pad, pad);
         r.size += dvec2(pad * 2., pad * 2.);
-        let ring = if matches!(target, Nav(_) | Add | Lens | Folder | Empty) {
+        let color = self.palette().ring;
+        let ring = if matches!(target, Nav(_) | Add | Sync | Lens | Folder | Empty(_)) {
             &mut self.focus_pill
         } else {
             &mut self.focus_box
         };
+        let old = ring.color;
+        ring.color = Vec4f::from_u32(color);
         ring.draw_abs(cx, r);
+        ring.color = old;
     }
 
     pub(in crate::app) fn pointer_opened(&mut self, was_drawer: bool, was_filters: bool) {
@@ -301,9 +308,37 @@ impl Gallery {
     }
 }
 
+impl From<super::LibraryAction> for Target {
+    fn from(value: super::LibraryAction) -> Self {
+        match value {
+            super::LibraryAction::Add => Add,
+            super::LibraryAction::Sync => Sync,
+            super::LibraryAction::Folder => Folder,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn library_connection_and_import_have_separate_tab_stops() {
+        use super::super::empty::Action;
+        let mut chrome = Chrome::default();
+        for action in [Action::Connect, Action::Add] {
+            chrome.empty.push((Rect::default(), action));
+        }
+        let controls = chrome.controls(rect(dvec2(0., 0.), 390., 844.), false, false);
+        assert_eq!(
+            next(&controls, 0, Some(Empty(Action::Connect)), false),
+            Empty(Action::Add)
+        );
+        assert_eq!(
+            next(&controls, 0, Some(Empty(Action::Add)), true),
+            Empty(Action::Connect)
+        );
+    }
+
     #[test]
     fn panel_tabs_wrap_and_skip_absent_controls() {
         let c = Chrome {
@@ -326,7 +361,7 @@ mod tests {
         assert_eq!(next(&extra, 0, Some(Input), false), ClearSearch);
         assert_eq!(next(&extra, 0, Some(ClearSearch), false), ClosePanel);
         for w in [390., 1024.] {
-            let panel = Panel::new(rect(dvec2(0., 0.), w, 768.));
+            let panel = Panel::new(rect(dvec2(0., 0.), w, 768.), Default::default());
             assert!(!panel.editor(true).contains(panel.clear().pos));
             assert_eq!(panel.editor(false), panel.input);
         }

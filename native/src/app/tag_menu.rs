@@ -63,14 +63,16 @@ struct Bounds {
 impl Bounds {
     fn new(frame: Rect, origin: Origin, title_width: f64) -> Self {
         let items = origin.items();
-        let explore = origin == Origin::Explore;
-        let width = if explore && frame.size.x < 640. {
+        let width = if frame.size.x < 640. {
             (frame.size.x - 32.).max(80.)
         } else {
             (frame.size.x - 32.).clamp(80., 320.)
         };
         let row_step = 38.;
-        let height = if explore { 264. } else { 294. };
+        let group_rows = items.len() - 3; // Blacklist, Cancel and the header copy button sit outside the group.
+        let first = 73.;
+        let cancel = first + row_step * group_rows as f64 + 12. + row_step + 8.;
+        let height = cancel + 32. + 25.;
         let size = dvec2(width, height);
         let panel = Rect {
             pos: frame.pos + (frame.size - size) * 0.5,
@@ -82,34 +84,20 @@ impl Bounds {
             .enumerate()
             .map(|(index, item)| {
                 let bounds = if item == Item::Copy {
-                    let pos = if explore {
-                        let title = title_width.min((width - 86.).max(0.));
-                        dvec2((width + title + 4. - 32.) / 2., 25.)
-                    } else {
-                        dvec2(width - 55., 19.)
-                    };
+                    let title = title_width.min((width - 88.).max(0.));
+                    let pos = dvec2((width + title + 4. - 32.) / 2., 25.);
                     Rect {
                         pos: panel.pos + pos,
                         size: dvec2(32., 32.),
                     }
                 } else {
-                    let separated = if matches!(item, Item::Blacklist | Item::Cancel) {
-                        12.
-                    } else {
-                        0.
+                    let y = match item {
+                        Item::Cancel => cancel,
+                        Item::Blacklist => first + row_step * index as f64 + 12.,
+                        _ => first + row_step * index as f64,
                     };
                     Rect {
-                        pos: panel.pos
-                            + dvec2(
-                                25.,
-                                match (origin, item) {
-                                    (Origin::Explore, Item::Cancel) => 207.,
-                                    (Origin::Explore, _) => {
-                                        73. + row_step * index as f64 + separated
-                                    }
-                                    _ => 68. + row_step * index as f64 + separated,
-                                },
-                            ),
+                        pos: panel.pos + dvec2(25., y),
                         size: dvec2(width - 50., if item == Item::Cancel { 32. } else { 36. }),
                     }
                 };
@@ -142,11 +130,7 @@ impl Menu {
             name,
             artist,
             origin,
-            focus: if origin == Origin::Explore {
-                origin.items().len() - 1
-            } else {
-                0
-            },
+            focus: origin.items().len() - 1,
             title_width: Cell::new(0.),
             press: None,
         }
@@ -282,10 +266,17 @@ impl Gallery {
             return;
         };
         let mut bounds = Bounds::new(frame, menu.origin, menu.title_width.get());
-        let explore = menu.origin == Origin::Explore;
+        let colors = self.palette();
         self.surface.color = Vec4f::from_u32(0x00000080);
         self.surface.draw_abs(cx, frame);
-        self.prompt_surface.draw_abs(cx, bounds.panel);
+        chrome::prompt::draw_panel(cx, &mut self.suggestion_surface, bounds.panel, colors);
+        let previous = (
+            self.prompt_title.color,
+            self.bar_text.color,
+            self.focus_pill.color,
+        );
+        self.prompt_title.color = Vec4f::from_u32(colors.foreground);
+        self.focus_pill.color = Vec4f::from_u32(colors.ring);
         let blocked = self
             .blacklist
             .contains(&gooncave_core::normalize_tag(&menu.name));
@@ -313,15 +304,9 @@ impl Gallery {
             name.into()
         };
         let text_width = measure(cx, title, &text);
-        if explore {
-            menu.title_width.set(text_width);
-            bounds = Bounds::new(frame, menu.origin, text_width);
-        }
-        let title_pos = if explore {
-            dvec2((bounds.panel.size.x - text_width - 36.) / 2., 29.)
-        } else {
-            dvec2(25., 25.)
-        };
+        menu.title_width.set(text_width);
+        bounds = Bounds::new(frame, menu.origin, text_width);
+        let title_pos = dvec2((bounds.panel.size.x - text_width - 36.) / 2., 29.);
         title.draw_abs(cx, bounds.panel.pos + title_pos, &text);
         for (i, (r, item)) in bounds.buttons.iter().copied().enumerate() {
             if i == menu.focus {
@@ -329,14 +314,7 @@ impl Gallery {
                     pos: r.pos - dvec2(3., 3.),
                     size: r.size + dvec2(6., 6.),
                 };
-                if explore && item == Item::Copy {
-                    let color = self.focus_pill.color;
-                    self.focus_pill.color = Vec4f::from_u32(0x93744bff);
-                    self.focus_pill.draw_abs(cx, frame);
-                    self.focus_pill.color = color;
-                } else {
-                    self.focus_pill.draw_abs(cx, frame);
-                }
+                self.focus_pill.draw_abs(cx, frame);
             }
             let label = match item {
                 Item::Search => "Search in Library",
@@ -351,44 +329,49 @@ impl Gallery {
                         &mut self.copy_icon,
                         r.pos + dvec2(8., 8.),
                         16.,
-                        if explore { 0xa6a6a6ff } else { 0xffffffff },
+                        colors.muted_foreground,
                     );
                     continue;
                 }
             };
-            if item != Item::Cancel {
-                let destructive = (item == Item::Blacklist && !blocked)
-                    || (!explore && item == Item::Subscription && is_subscribed);
-                let fill = Vec4f::from_u32(if destructive { 0xdc2828ff } else { 0x2e2e2eff });
-                if explore && item == Item::Blacklist {
-                    self.capsule.color = fill;
+            let ink = match item {
+                Item::Blacklist => {
+                    let (fill, ink) = if blocked {
+                        (colors.primary, colors.primary_foreground)
+                    } else {
+                        (colors.destructive, 0xffffffff)
+                    };
+                    self.capsule.color = Vec4f::from_u32(fill);
                     self.capsule.draw_abs(cx, r);
-                } else {
-                    self.menu_surface.color = fill;
-                    self.menu_surface.draw_abs(cx, r);
-                    if explore {
-                        self.segment.color = fill;
-                        let y = if item == Item::Explore { 10. } else { 0. };
-                        self.segment.draw_abs(
-                            cx,
-                            Rect {
-                                pos: r.pos + dvec2(0., y),
-                                size: dvec2(r.size.x, r.size.y - 10.),
-                            },
-                        );
+                    ink
+                }
+                Item::Cancel => colors.foreground,
+                _ => {
+                    let top = if i == 0 { 10. } else { 4. };
+                    let bottom = if item == Item::Subscription { 10. } else { 4. };
+                    let row = &mut self.account_card_surface;
+                    row.color = Vec4f::from_u32(colors.muted);
+                    row.draw_vars
+                        .set_dyn_instance(cx, id!(radii), &[top, bottom]);
+                    row.draw_vars.set_dyn_instance(cx, id!(outline), &[0.; 4]);
+                    row.draw_abs(cx, r);
+                    if item == Item::Subscription && is_subscribed {
+                        colors.destructive
+                    } else {
+                        colors.foreground
                     }
                 }
-            }
-            self.bar_text.color =
-                Vec4f::from_u32(if explore && item == Item::Subscription && is_subscribed {
-                    0xff6d6dff
-                } else {
-                    0xffffffff
-                });
+            };
+            self.bar_text.color = Vec4f::from_u32(ink);
             let x = (r.size.x - measure(cx, &mut self.bar_text, label)) * 0.5;
             self.bar_text
                 .draw_abs(cx, r.pos + dvec2(x, (r.size.y - 18.) * 0.5), label);
         }
+        (
+            self.prompt_title.color,
+            self.bar_text.color,
+            self.focus_pill.color,
+        ) = previous;
     }
 }
 
@@ -420,16 +403,21 @@ fn menu_buttons_follow_the_current_surface_without_overlap() {
                 ],
             };
             assert_eq!(visible, expected);
-            if origin == Origin::Explore {
-                assert_eq!(
-                    bounds.panel.size,
-                    dvec2(if width < 640. { width - 32. } else { 320. }, 264.)
-                );
-                assert_eq!(bounds.buttons[0].0.pos.y - bounds.panel.pos.y, 73.);
-                assert_eq!(
-                    bounds.buttons[4].0.pos.x - bounds.panel.pos.x,
-                    (bounds.panel.size.x + 60.) / 2.
-                );
+            let copy = bounds.buttons.last().unwrap().0;
+            let title_end = bounds.panel.pos.x + (bounds.panel.size.x + 88. - 36.) / 2.;
+            assert_eq!(copy.pos.x, title_end + 4.);
+            assert_eq!(
+                bounds.panel.size.x,
+                if width < 640. { width - 32. } else { 320. }
+            );
+            let cancel = bounds.buttons[bounds.buttons.len() - 2].0;
+            assert_eq!(
+                cancel.pos.y + cancel.size.y + 25.,
+                bounds.panel.pos.y + bounds.panel.size.y
+            );
+            for pair in bounds.buttons[..bounds.buttons.len() - 1].windows(2) {
+                let (above, below) = (pair[0].0, pair[1].0);
+                assert!(above.pos.y + above.size.y < below.pos.y);
             }
             for (r, item) in &bounds.buttons {
                 assert_eq!(bounds.target(r.pos + r.size * 0.5), Some(*item));

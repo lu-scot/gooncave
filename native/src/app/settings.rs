@@ -1,5 +1,15 @@
+pub(super) mod backup;
+pub(super) mod device_sync;
 mod extra;
+pub(super) mod file_sources;
+mod matching;
+pub(super) mod report;
 mod root;
+pub(in crate::app) mod shortcuts;
+pub(super) mod storage;
+pub(super) use extra::quality::Quality;
+pub(super) use extra::tagging;
+pub(super) use root::Action as RootAction;
 
 use super::{App, Gallery, Order, Request};
 use crate::viewer::DoubleTap;
@@ -9,11 +19,14 @@ use serde_json::json;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Change {
+    Statistics(bool),
     Columns(usize),
     FullscreenActions(bool),
     PullFullscreen(bool),
     DoubleTap(DoubleTap),
     VideoSkip(u32),
+    StackDuplicates(bool),
+    KeepBestQuality(bool),
     DebugInfo(bool),
     CacheLimit(u64),
     Stars(bool),
@@ -25,6 +38,12 @@ pub enum Change {
 impl Change {
     pub async fn save(self, db: &Database) -> Result<Self, String> {
         let patch = match self {
+            Self::Statistics(allowed) => {
+                return gooncave_core::save_statistics_choice(db, allowed)
+                    .await
+                    .map(Self::Statistics)
+                    .map_err(|e| e.to_string())
+            }
             Self::History(enabled) => {
                 return gooncave_core::set_explore_history_enabled(db, enabled)
                     .await
@@ -38,6 +57,8 @@ impl Change {
                     .map_err(|e| e.to_string())
             }
             Self::Columns(value) => json!({"maxGridColumns":value}),
+            Self::StackDuplicates(value) => json!({"exploreStackDuplicates":value}),
+            Self::KeepBestQuality(value) => json!({"keepBestQuality":value}),
             Self::DebugInfo(value) => json!({"debugInfo":value}),
             Self::CacheLimit(value) => json!({"cacheLimitGb":value}),
             Self::FullscreenActions(value) => json!({"fullscreenActions":value}),
@@ -57,12 +78,26 @@ impl Change {
 #[derive(Default)]
 pub(super) struct Panel {
     pub open: bool,
+    pub(super) appearance: bool,
     pub(super) open_extra: bool,
     pub(super) extra: bool,
     pub(super) from_trash: bool,
     root: root::Root,
+    pub(super) matching: matching::Matching,
+    pub(super) backup: backup::Backup,
+    pub(super) file_sources: file_sources::FileSources,
+    pub(super) report: report::Panel,
+    pub(super) shortcuts: shortcuts::Shortcuts,
+    storage: storage::Storage,
+    device_sync: device_sync::DeviceSync,
     extra_ui: extra::Extra,
     pub tracking: bool,
+    pub statistics: Option<bool>,
+    pub keep_best_quality: bool,
+    pub quality: Option<Result<Box<Quality>, String>>,
+    pub quality_busy: bool,
+    quality_timer: Option<Timer>,
+    quality_paused: bool,
     pub debug_info: bool,
     pub cache_usage: Option<Result<u64, String>>,
     pub cache_limit: u64,
@@ -77,6 +112,36 @@ pub(super) struct Panel {
 }
 
 impl Gallery {
+    fn quality_event(&mut self, cx: &mut Cx, event: &Event) {
+        let s = &mut self.settings;
+        match event {
+            Event::Pause => s.quality_paused = true,
+            Event::Resume => s.quality_paused = false,
+            _ => {}
+        }
+        if !(s.open && s.extra && s.keep_best_quality && s.debug_info && !s.quality_paused) {
+            if let Some(timer) = s.quality_timer.take() {
+                cx.stop_timer(timer);
+            }
+            if s.quality.take().is_some() {
+                self.area.redraw(cx);
+            }
+            return;
+        }
+        if s.quality_timer.is_none() {
+            s.quality_timer = Some(cx.start_interval(2.));
+        } else if !s
+            .quality_timer
+            .is_some_and(|timer| timer.is_event(event).is_some())
+        {
+            return;
+        }
+        if !s.quality_busy {
+            s.quality_busy = true;
+            self.request(cx, Request::QualityProgress);
+        }
+    }
+
     fn refresh_cache_usage(&mut self, cx: &Cx) {
         self.settings.cache_usage = None;
         if self.settings.debug_info && self.settings.extra {
@@ -86,7 +151,10 @@ impl Gallery {
 
     fn apply_setting(&mut self, cx: &mut Cx, change: Change) {
         match change {
+            Change::Statistics(allowed) => self.settings.statistics = Some(allowed),
             Change::History(enabled) => self.settings.tracking = enabled,
+            Change::StackDuplicates(value) => self.explore_stack_duplicates = value,
+            Change::KeepBestQuality(value) => self.settings.keep_best_quality = value,
             Change::DebugInfo(value) => {
                 self.settings.debug_info = value;
                 self.refresh_cache_usage(cx);
@@ -121,6 +189,7 @@ impl Gallery {
 
 impl App {
     fn navigate_from_settings(&self, cx: &mut Cx, g: &mut Gallery, i: usize) {
+        g.tagging_stop(cx);
         use super::explore::Feed;
         g.settings.open = false;
         g.settings.extra = false;
@@ -137,6 +206,8 @@ impl App {
     pub(super) fn settings_events(&self, cx: &mut Cx, event: &Event, g: &mut Gallery) -> bool {
         let opening = !g.settings.open;
         if opening {
+            g.quality_event(cx, event);
+            g.tagging_event(cx, event);
             if !std::mem::take(&mut g.chrome.settings) {
                 return false;
             }
@@ -150,7 +221,9 @@ impl App {
             g.settings.open = true;
             g.settings.extra = std::mem::take(&mut g.settings.open_extra);
             g.refresh_cache_usage(cx);
-            g.settings.extra_ui = extra::Extra::default();
+            if !g.settings.extra {
+                g.settings.extra_ui = extra::Extra::default();
+            }
             g.settings.error = None;
             g.completion.dismiss(cx, true);
             g.selection.cancel(cx);
@@ -170,7 +243,40 @@ impl App {
             }
             g.area.redraw(cx);
         }
+        g.quality_event(cx, event);
+        g.tagging_event(cx, event);
+        if g.settings.matching.open {
+            g.matching_timer(cx, event);
+        }
         let mut close = !opening && super::dismiss_requested(event);
+        if g.settings.report.open && close {
+            g.close_report(cx);
+            return true;
+        }
+        if g.settings.file_sources.open && close {
+            g.close_file_sources(cx);
+            return true;
+        }
+        if g.settings.backup.open && close {
+            if g.sync_confirm(cx, false) {
+                return true;
+            }
+            if g.settings.storage.confirm.take().is_some() {
+                g.dialog = None;
+                g.storage_request(cx, storage::Job::Read);
+            } else if g.dismiss_sync_editor(cx) {
+                return true;
+            } else {
+                g.close_backup(cx);
+            }
+            g.area.redraw(cx);
+            return true;
+        }
+        if g.settings.appearance && close {
+            g.settings.appearance = false;
+            g.area.redraw(cx);
+            return true;
+        }
         if !g.settings.extra && close && g.chrome.drawer {
             g.chrome.close_overlay(true);
             close = false;
@@ -186,6 +292,12 @@ impl App {
                     .find_map(|action| action.downcast_ref::<root::Action>().copied())
                 {
                     match action {
+                        root::Action::Appearance => {
+                            g.settings.appearance = true;
+                            g.welcome.reset_controls();
+                            g.area.redraw(cx);
+                            return true;
+                        }
                         root::Action::Accounts => {
                             g.settings.open = false;
                             g.open_accounts(cx);
@@ -193,6 +305,26 @@ impl App {
                         }
                         root::Action::Subscriptions => {
                             g.open_following(cx);
+                            return true;
+                        }
+                        root::Action::Shortcuts => {
+                            g.open_shortcuts(cx);
+                            return true;
+                        }
+                        root::Action::Report => {
+                            g.open_report(cx);
+                            return true;
+                        }
+                        root::Action::FileSources => {
+                            g.open_file_sources(cx);
+                            return true;
+                        }
+                        root::Action::Backup => {
+                            g.open_backup(cx);
+                            return true;
+                        }
+                        root::Action::MatchingImages => {
+                            g.open_matching(cx);
                             return true;
                         }
                         root::Action::Blacklist => {
@@ -206,17 +338,13 @@ impl App {
                             return false;
                         }
                         root::Action::Extra => {
+                            g.tagging_stop(cx);
                             g.settings.extra = true;
                             g.refresh_cache_usage(cx);
                             g.settings.extra_ui = extra::Extra::default();
+                            g.tagging_event(cx, event);
                             g.area.redraw(cx);
                             return true;
-                        }
-                        root::Action::Unavailable(name) => {
-                            g.notices.push_back(super::imports::Notice::Error(format!(
-                                "{name} is unavailable in the native preview. Open the installed app to use it."
-                            )));
-                            g.area.redraw(cx);
                         }
                         root::Action::Navigate(i) => {
                             self.navigate_from_settings(cx, g, i);
@@ -224,6 +352,14 @@ impl App {
                         }
                     }
                 }
+            }
+            if g.settings.matching.open
+                || g.settings.backup.open
+                || g.settings.file_sources.open
+                || g.settings.report.open
+                || g.settings.shortcuts.open
+            {
+                return true;
             }
             if close && g.settings.pending == 0 {
                 g.settings.open = false;
@@ -262,6 +398,17 @@ impl App {
             {
                 match action {
                     extra::Action::Back => close = true,
+                    extra::Action::OpenReplacement(index) if g.settings.pending == 0 => {
+                        if let Some(id) = g
+                            .settings
+                            .quality
+                            .as_ref()
+                            .and_then(|result| result.as_ref().ok())
+                            .and_then(|q| q.file_id(index))
+                        {
+                            g.open_local_history_file(cx, id);
+                        }
+                    }
                     extra::Action::Navigate(i) if g.settings.pending == 0 => {
                         self.navigate_from_settings(cx, g, i);
                         return false;
@@ -278,6 +425,8 @@ impl App {
                     extra::Action::Select(kind) if g.settings.pending == 0 => {
                         g.open_extra_picker(kind);
                     }
+                    extra::Action::Tagging(enabled) => g.tagging_set(cx, enabled),
+                    extra::Action::TaggingRetry => g.tagging_retry(cx),
                     extra::Action::Unavailable(name) => {
                         g.notices.push_back(super::imports::Notice::Error(format!(
                             "{name} is unavailable in the native preview. Open the installed app to use it."
@@ -289,6 +438,7 @@ impl App {
             }
         }
         if close && g.settings.pending == 0 {
+            g.tagging_stop(cx);
             g.settings.extra = false;
             g.settings.extra_ui = extra::Extra::default();
             cx.set_key_focus(g.area);
@@ -302,6 +452,27 @@ impl App {
 mod tests {
     use super::*;
     use crate::query::Preferences;
+
+    #[tokio::test]
+    async fn declining_survives_restart_and_changing_consent_never_creates_a_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let files = dir.path().join("files");
+        let mut db = Database::open(&data, &files).unwrap();
+        assert_eq!(Preferences::load(&db).await.unwrap().statistics, None);
+        for allowed in [false, true, false] {
+            Change::Statistics(allowed).save(&db).await.unwrap();
+            drop(db);
+            db = Database::open(&data, &files).unwrap();
+            assert_eq!(
+                Preferences::load(&db).await.unwrap().statistics,
+                Some(allowed)
+            );
+            assert_eq!(db.profile().await.unwrap()["statistics"], allowed);
+            let reports = db.call(|c| Ok(c.query_row("SELECT COUNT(*) FROM user_settings WHERE key IN ('activity.installation','activity.sent','activity.group')",[], |r|r.get::<_, i64>(0))?)).await.unwrap();
+            assert_eq!(reports, 0);
+        }
+    }
 
     #[tokio::test]
     async fn history_switch_preserves_unread_filter_across_restarts() {
@@ -346,6 +517,15 @@ mod tests {
         assert!(Preferences::load(&db).await.unwrap().read_tracking_enabled);
         Change::History(false).save(&db).await.unwrap();
         Change::AutoVote(false).save(&db).await.unwrap();
+        assert!(
+            !Preferences::load(&db)
+                .await
+                .unwrap()
+                .explore_stack_duplicates
+        );
+        assert!(!Preferences::load(&db).await.unwrap().keep_best_quality);
+        Change::KeepBestQuality(true).save(&db).await.unwrap();
+        Change::StackDuplicates(true).save(&db).await.unwrap();
         Change::DebugInfo(true).save(&db).await.unwrap();
         Change::CacheLimit(0).save(&db).await.unwrap();
         assert!(Change::CacheLimit(2).save(&db).await.is_err());
@@ -373,7 +553,9 @@ mod tests {
         assert!(!saved.fullscreen_actions);
         assert!(!saved.pull_fullscreen);
         assert_eq!(saved.cache_limit_gb, 0);
+        assert!(saved.keep_best_quality);
         assert!(saved.debug_info);
+        assert!(saved.explore_stack_duplicates);
         assert_eq!(saved.video_skip_seconds, 15);
         assert!(!gooncave_core::trash_enabled(&db).await.unwrap());
         Change::Trash(true).save(&db).await.unwrap();

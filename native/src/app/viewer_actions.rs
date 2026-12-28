@@ -1,4 +1,5 @@
 use super::*;
+use crate::appearance::{Page, Quick};
 use chrono::{DateTime, Utc};
 use gooncave_core::db::Database;
 use serde::Deserialize;
@@ -8,9 +9,13 @@ const DELETE_UNDO_SECONDS: f64 = 8.;
 
 #[derive(Default)]
 pub(super) struct State {
+    pub(super) keep_all: bool,
+    keeping: HashSet<String>,
     menu: bool,
     focus: Option<Action>,
     quit_after_write: bool,
+    stopping_sync: bool,
+    sync_stopped: bool,
     star: Option<PendingStar>,
     votes: HashMap<String, StarFields>,
     clock: Option<Timer>,
@@ -18,8 +23,10 @@ pub(super) struct State {
     deleting: HashSet<String>,
 }
 
-struct StarFields {
+#[derive(Debug, Deserialize)]
+pub(super) struct StarFields {
     stars: Option<i64>,
+    #[serde(rename = "nextStarAt")]
     next: Option<String>,
 }
 
@@ -39,9 +46,16 @@ struct PendingDelete {
 #[derive(Deserialize, Debug)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Vote {
-    stars: i64,
-    next_star_at: Option<String>,
-    error: Option<String>,
+    #[serde(flatten)]
+    pub(super) fields: StarFields,
+    pub(super) error: Option<String>,
+}
+
+impl StarFields {
+    pub(super) fn apply(&self, file: &mut File) {
+        file.stars = self.stars;
+        file.next_star_at.clone_from(&self.next);
+    }
 }
 
 pub(super) async fn vote(db: &Database, id: String) -> Result<Vote, String> {
@@ -77,6 +91,8 @@ pub(in crate::app) fn fullscreen_more_bounds(toggle: Rect) -> Rect {
 enum Action {
     More,
     GiveStar,
+    Share,
+    Keep,
     Delete,
     UndoStar,
     UndoDelete,
@@ -85,8 +101,8 @@ enum Action {
 struct Bounds {
     more: Rect,
     panel: Option<Rect>,
-    star: Option<Rect>,
-    delete: Option<Rect>,
+    shortcut: Option<(Action, Rect)>,
+    rows: Vec<(Action, Rect)>,
 }
 
 impl Bounds {
@@ -97,8 +113,9 @@ impl Bounds {
         actions: &State,
         stars_enabled: bool,
         fullscreen_actions: bool,
+        quick: Quick,
     ) -> Option<Self> {
-        if detail.video.is_some() || (detail.fullscreen && !fullscreen_actions) {
+        if detail.fullscreen && !fullscreen_actions {
             return None;
         }
         let edge = if frame.size.x >= 1024. { 24. } else { 20. };
@@ -114,49 +131,93 @@ impl Bounds {
         let show_star = stars_enabled
             && (actions.star.is_some()
                 || cooldown(file.next_star_at.as_deref(), Utc::now()).is_none());
-        let count = if show_star { 2. } else { 1. };
-        let panel = actions.menu.then(|| {
+        let pinned = if detail.fullscreen {
+            None
+        } else {
+            match quick {
+                Quick::Share => Some(Action::Share),
+                Quick::Delete => Some(Action::Delete),
+                Quick::Vote if show_star => Some(Action::GiveStar),
+                Quick::Keep if !actions.keep_all => Some(Action::Keep),
+                _ => None,
+            }
+        };
+        let shortcut = pinned.map(|action| (action, rect(more.pos + dvec2(-56., 7.), 48., 48.)));
+        let available = [
+            show_star.then_some(Action::GiveStar),
+            (!actions.keep_all).then_some(Action::Keep),
+            Some(Action::Share),
+            Some(Action::Delete),
+        ];
+        let options = available
+            .into_iter()
+            .flatten()
+            .filter(|a| Some(*a) != pinned);
+        let count = options.clone().count() as f64;
+        let width = if !actions.keep_all && pinned != Some(Action::Keep) {
+            210.
+        } else {
+            166.
+        };
+        let panel = (actions.menu && count > 0.).then(|| {
             rect(
-                more.pos + dvec2(more.size.x - 166., -(50. * count + 23.)),
-                166.,
+                more.pos + dvec2(more.size.x - width, -(50. * count + 23.)),
+                width,
                 50. * count + 11.,
             )
         });
-        let star = panel
-            .filter(|_| show_star)
-            .map(|p| rect(p.pos + dvec2(6., 6.), 154., 48.));
-        let delete = panel.map(|p| rect(p.pos + dvec2(6., p.size.y - 54.), 154., 48.));
+        let rows = panel
+            .map(|p| {
+                options
+                    .enumerate()
+                    .map(|(i, a)| {
+                        (
+                            a,
+                            rect(p.pos + dvec2(6., 6. + i as f64 * 50.), width - 12., 48.),
+                        )
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
         Some(Self {
             more,
             panel,
-            star,
-            delete,
+            shortcut,
+            rows,
         })
     }
 
     fn focus(&self, current: Option<Action>, step: isize) -> Action {
-        let options = if self.star.is_some() {
-            &[Action::GiveStar, Action::Delete][..]
-        } else {
-            &[Action::Delete][..]
-        };
-        let index = current.and_then(|action| options.iter().position(|choice| *choice == action));
-        options[index.map_or(if step < 0 { options.len() - 1 } else { 0 }, |i| {
-            (i as isize + step).rem_euclid(options.len() as isize) as usize
+        let n = self.rows.len();
+        if n == 0 {
+            return Action::More;
+        }
+        let index =
+            current.and_then(|action| self.rows.iter().position(|(choice, _)| *choice == action));
+        self.rows[index.map_or(if step < 0 { n - 1 } else { 0 }, |i| {
+            (i as isize + step).rem_euclid(n as isize) as usize
         })]
+        .0
     }
 
     fn target(&self, pos: Vec2d) -> Option<Action> {
         if self.more.contains(pos) {
-            Some(Action::More)
-        } else if self.star.is_some_and(|r| r.contains(pos)) {
-            Some(Action::GiveStar)
-        } else if self.delete.is_some_and(|r| r.contains(pos)) {
-            Some(Action::Delete)
-        } else {
-            None
+            return Some(Action::More);
         }
+        self.rows
+            .iter()
+            .chain(self.shortcut.iter())
+            .find_map(|(a, r)| r.contains(pos).then_some(*a))
     }
+}
+
+fn shows_delete_undo(file: &File) -> bool {
+    use gooncave_core::media::{detect_kind, MediaKind};
+    file.media_type.as_deref() != Some("VIDEO")
+        && !matches!(
+            detect_kind(std::path::Path::new(&file.path)),
+            Some(MediaKind::Video)
+        )
 }
 
 fn undo_bounds(frame: Rect, fullscreen: bool, deleting: bool, also_star: bool) -> (Rect, Rect) {
@@ -172,6 +233,10 @@ fn undo_bounds(frame: Rect, fullscreen: bool, deleting: bool, also_star: bool) -
 }
 
 impl Gallery {
+    pub(in crate::app) fn viewer_menu_open(&self) -> bool {
+        self.viewer_actions.menu
+    }
+
     pub(super) fn viewer_file_hidden(&self, index: usize) -> bool {
         self.files
             .get(index)
@@ -200,12 +265,82 @@ impl Gallery {
         }
     }
 
+    fn toggle_keep(&mut self, cx: &mut Cx) {
+        let Some(detail) = self.detail.as_ref() else {
+            return;
+        };
+        let Some(kept) = detail.kept else {
+            return;
+        };
+        let file = &self.files[detail.index];
+        if self.viewer_actions.keep_all || !self.viewer_actions.keeping.insert(file.sha256.clone())
+        {
+            return;
+        }
+        let sha = file.sha256.clone();
+        let request = Request::SetKeep(file.id.clone(), sha.clone(), !kept);
+        if !self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.send.send(request).is_ok())
+        {
+            self.keep_reply(
+                cx,
+                sha,
+                Err("Library unavailable. Restart GoonCave.".into()),
+            );
+        }
+    }
+
+    pub(super) fn keep_reply(
+        &mut self,
+        cx: &mut Cx,
+        sha: String,
+        result: Result<gooncave_core::FileKeep, String>,
+    ) {
+        self.viewer_actions.keeping.remove(&sha);
+        let current = self
+            .detail
+            .as_mut()
+            .filter(|d| self.files[d.index].sha256 == sha);
+        let active = current.is_some();
+        let notice = match result {
+            Ok(status) => {
+                if let Some(detail) = current {
+                    detail.kept = Some(status.kept);
+                    if status.kept && detail.failed {
+                        detail.failed = false;
+                    }
+                }
+                self.updated = true;
+                imports::Notice::Success(
+                    if status.kept {
+                        "Downloaded and kept on this device"
+                    } else if status.location_type == "REMOTE" {
+                        "No longer kept: removed from this device"
+                    } else {
+                        "No longer kept: it can be removed from this device to free space"
+                    }
+                    .into(),
+                )
+            }
+            Err(error) => imports::Notice::Error(format!(
+                "The file could not be kept on this device: {error}"
+            )),
+        };
+        if active {
+            self.close_viewer_menu();
+        }
+        self.notices.push_back(notice);
+        self.area.redraw(cx);
+        self.finish_viewer_quit(cx);
+    }
+
     fn give_star(&mut self, cx: &mut Cx) {
         let Some(detail) = &self.detail else { return };
         let file = &mut self.files[detail.index];
         let now = Utc::now();
-        if detail.video.is_some()
-            || !self.stars_enabled
+        if !self.stars_enabled
             || self.viewer_actions.star.is_some()
             || self.viewer_actions.votes.contains_key(&file.id)
             || cooldown(file.next_star_at.as_deref(), now).is_some()
@@ -279,13 +414,7 @@ impl Gallery {
                 if vote.error.is_none() && self.query.order == Order::Stars {
                     self.refresh = true;
                 }
-                (
-                    Some(StarFields {
-                        stars: Some(vote.stars),
-                        next: vote.next_star_at,
-                    }),
-                    vote.error,
-                )
+                (Some(vote.fields), vote.error)
             }
             Err(error) => (previous, Some(error)),
         };
@@ -296,8 +425,7 @@ impl Gallery {
                 .chain(self.explore.local_history.library.iter_mut().flatten())
             {
                 if file.id == id {
-                    file.stars = values.stars;
-                    file.next_star_at.clone_from(&values.next);
+                    values.apply(file);
                 }
             }
         }
@@ -310,8 +438,12 @@ impl Gallery {
         self.finish_viewer_quit(cx);
     }
 
-    fn update_viewer_info(&mut self, cx: &mut Cx) {
-        if let Some(detail) = &mut self.detail {
+    pub(super) fn update_viewer_info(&mut self, cx: &mut Cx) {
+        if let Some(detail) = self
+            .detail
+            .as_mut()
+            .filter(|_| self.welcome.appearance.shows(Section::Info))
+        {
             detail.info = info::rows(&self.files[detail.index], self.stars_enabled);
         }
         self.area.redraw(cx);
@@ -327,9 +459,6 @@ impl Gallery {
             }
             return;
         };
-        if detail.video.is_some() {
-            return;
-        }
         let file = &self.files[detail.index];
         self.trash.confirm = Some(trash::Change::Delete {
             files: vec![(file.id.clone(), file.sha256.clone())],
@@ -361,7 +490,7 @@ impl Gallery {
             let next = self
                 .viewer_step_index(detail.index, 1)
                 .or_else(|| self.viewer_step_index(detail.index, -1));
-            if let Some(index) = next {
+            if let Some(index) = next.filter(|&index| shows_delete_undo(&self.files[index])) {
                 let fullscreen = detail.fullscreen;
                 self.open(cx, index);
                 if let Some(detail) = &mut self.detail {
@@ -455,15 +584,39 @@ impl Gallery {
         self.finish_viewer_quit(cx);
     }
 
-    fn finish_viewer_quit(&mut self, cx: &mut Cx) {
+    pub(super) fn finish_viewer_quit(&mut self, cx: &mut Cx) {
         if self.viewer_actions.quit_after_write && !self.viewer_writes_pending() {
             self.viewer_actions.quit_after_write = false;
-            cx.quit();
+            if !self.stop_library_sync(cx) {
+                cx.quit();
+            }
         }
     }
 
+    fn stop_library_sync(&mut self, cx: &mut Cx) -> bool {
+        if self.worker.is_none() || self.viewer_actions.sync_stopped {
+            return false;
+        }
+        if !self.viewer_actions.stopping_sync {
+            self.viewer_actions.stopping_sync = true;
+            self.flush_reads(cx);
+            self.request(cx, Request::StopLibrarySync);
+        }
+        true
+    }
+
+    pub(super) fn library_sync_stopped(&mut self, cx: &mut Cx) {
+        self.viewer_actions.sync_stopped = true;
+        cx.quit();
+    }
+
     fn viewer_writes_pending(&self) -> bool {
-        !self.viewer_actions.votes.is_empty() || !self.viewer_actions.deleting.is_empty()
+        !self.viewer_actions.keeping.is_empty()
+            || !self.viewer_actions.votes.is_empty()
+            || !self.viewer_actions.deleting.is_empty()
+            || self.backup_in_progress()
+            || self.storage_write_pending()
+            || self.file_sources_write_pending()
     }
 
     pub(super) fn viewer_action_event(&mut self, cx: &mut Cx, event: &Event) {
@@ -500,6 +653,8 @@ impl Gallery {
             if self.viewer_writes_pending() {
                 self.viewer_actions.quit_after_write = true;
                 quit.handled.set(true);
+            } else if self.stop_library_sync(cx) {
+                quit.handled.set(true);
             }
         }
         if self.viewer_actions.menu && event.back_pressed() {
@@ -517,12 +672,28 @@ impl Gallery {
             &self.viewer_actions,
             self.stars_enabled,
             self.settings.fullscreen_actions,
+            self.welcome.appearance.action(Page::File),
         )
+    }
+
+    pub(super) fn video_library_actions(&self, frame: Rect) -> super::video_overlay::Actions {
+        let bounds = self.viewer_action_bounds(frame);
+        super::video_overlay::Actions {
+            menu: self.viewer_actions.menu,
+            more: bounds.as_ref().map(|b| b.more),
+            shortcut: bounds.and_then(|b| b.shortcut.map(|(_, r)| r)),
+        }
+    }
+
+    pub(super) fn close_viewer_menu(&mut self) {
+        self.viewer_actions.menu = false;
+        self.viewer_actions.focus = None;
     }
 
     pub(in crate::app) fn viewer_action_hit(&self, frame: Rect, point: Vec2d) -> bool {
         self.viewer_action_bounds(frame).is_some_and(|bounds| {
-            bounds.more.contains(point) || bounds.panel.is_some_and(|panel| panel.contains(point))
+            bounds.target(point).is_some()
+                || bounds.panel.is_some_and(|panel| panel.contains(point))
         })
     }
 
@@ -565,6 +736,8 @@ impl Gallery {
                     }
                     (true, KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space) => {
                         match self.viewer_actions.focus {
+                            Some(Action::Share) => self.open_sources(cx),
+                            Some(Action::Keep) => self.toggle_keep(cx),
                             Some(Action::GiveStar) => self.give_star(cx),
                             Some(Action::Delete) => self.ask_viewer_delete(cx),
                             _ => return false,
@@ -581,10 +754,10 @@ impl Gallery {
     }
 
     fn viewer_direct_key(&mut self, cx: &mut Cx, key: &KeyEvent) -> bool {
-        match key.key_code {
-            KeyCode::Delete => self.ask_viewer_delete(cx),
-            KeyCode::NumpadAdd => self.give_star(cx),
-            KeyCode::Equals if key.modifiers.shift => self.give_star(cx),
+        use crate::app::settings::shortcuts::{Context, ShortcutAction};
+        match self.shortcut_action(key, Context::Detail) {
+            Some(ShortcutAction::Delete) => self.ask_viewer_delete(cx),
+            Some(ShortcutAction::VoteUp) => self.give_star(cx),
             _ => return false,
         }
         self.area.redraw(cx);
@@ -624,6 +797,8 @@ impl Gallery {
                 self.viewer_actions.menu = !self.viewer_actions.menu;
                 self.viewer_actions.focus = None;
             }
+            Some(Action::Share) => self.open_sources(cx),
+            Some(Action::Keep) => self.toggle_keep(cx),
             Some(Action::GiveStar) => self.give_star(cx),
             Some(Action::Delete) => self.ask_viewer_delete(cx),
             Some(Action::UndoStar) => self.undo_viewer_star(cx),
@@ -651,6 +826,7 @@ impl Gallery {
     }
 
     pub(super) fn draw_viewer_actions(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
         let fullscreen = self.detail.as_ref().is_some_and(|d| d.fullscreen);
         if let Some(detail) = &self.detail {
             let file = &self.files[detail.index];
@@ -659,8 +835,11 @@ impl Gallery {
                 self.viewer_actions.clock = Some(cx.start_timeout(60.));
             }
             if let Some(bounds) = self.viewer_action_bounds(frame) {
-                self.capsule.color =
-                    Vec4f::from_u32(if fullscreen { 0x2e2e2e9e } else { 0xffc87cff });
+                self.capsule.color = Vec4f::from_u32(if fullscreen {
+                    0x2e2e2e9e
+                } else {
+                    colors.primary
+                });
                 self.capsule.draw_abs(cx, bounds.more);
                 let size = if fullscreen { 17.6 } else { 24. };
                 chrome::glyph(
@@ -668,51 +847,89 @@ impl Gallery {
                     &mut self.more_icon,
                     bounds.more.pos + (bounds.more.size - dvec2(size, size)) * 0.5,
                     size,
-                    if fullscreen { 0xffffffff } else { 0x634000ff },
+                    if fullscreen {
+                        0xffffffff
+                    } else {
+                        colors.primary_foreground
+                    },
                 );
                 if let Some(panel) = bounds.panel {
-                    self.prompt_surface.draw_abs(cx, panel);
+                    self.explore_menu_surface.draw_abs(cx, panel);
                 }
-                let focus = match self.viewer_actions.focus {
-                    Some(Action::More) => Some(bounds.more),
-                    Some(Action::GiveStar) => bounds.star,
-                    Some(Action::Delete) => bounds.delete,
-                    _ => None,
-                };
-                if let Some(focus) = focus {
-                    self.focus_pill.draw_abs(cx, focus);
+                if self.viewer_actions.focus == Some(Action::More) {
+                    self.focus_pill.draw_abs(cx, bounds.more);
                 }
-                if let Some(r) = bounds.star {
-                    if let Some(hours) = hours {
-                        chrome::glyph(
-                            cx,
+                for &(action, r) in bounds.rows.iter().chain(bounds.shortcut.iter()) {
+                    let pinned = bounds.shortcut.is_some_and(|(a, _)| a == action);
+                    let busy = self.viewer_actions.keeping.contains(&file.sha256);
+                    let (icon, label, ink) = match action {
+                        Action::GiveStar if hours.is_some() => (
                             &mut self.clock_icon,
-                            r.pos + dvec2(10., 14.),
-                            20.,
-                            0xffffffff,
-                        );
-                        self.bar_text.color = Vec4f::from_u32(0xffffffff);
-                        self.bar_text
-                            .draw_abs(cx, r.pos + dvec2(44., 13.), &format!("{hours}h"));
-                    } else {
-                        let busy = self.viewer_actions.votes.contains_key(&file.id);
-                        let ink = if busy { 0xa6a6a6ff } else { 0xffffffff };
-                        chrome::glyph(cx, &mut self.star_icon, r.pos + dvec2(10., 14.), 20., ink);
-                        self.bar_text.color = Vec4f::from_u32(ink);
-                        self.bar_text
-                            .draw_abs(cx, r.pos + dvec2(44., 13.), "Give a star");
-                    }
-                }
-                if let Some(r) = bounds.delete {
-                    let ink = if self.trash.enabled.is_some() {
-                        0xf87171ff
-                    } else {
-                        0xa6a6a6ff
+                            format!("{}h", hours.unwrap()),
+                            colors.foreground,
+                        ),
+                        Action::GiveStar => (
+                            &mut self.star_icon,
+                            "Give a star".into(),
+                            if self.viewer_actions.votes.contains_key(&file.id) {
+                                colors.muted_foreground
+                            } else {
+                                colors.foreground
+                            },
+                        ),
+                        Action::Keep => {
+                            let kept = detail.kept == Some(true);
+                            let label = if busy {
+                                "Updating device…"
+                            } else if kept {
+                                "Remove from device"
+                            } else {
+                                "Keep on device"
+                            };
+                            (
+                                if kept {
+                                    &mut self.extra_drive_icon
+                                } else {
+                                    &mut self.keep_icon
+                                },
+                                label.into(),
+                                if busy || detail.kept.is_none() {
+                                    colors.muted_foreground
+                                } else {
+                                    colors.foreground
+                                },
+                            )
+                        }
+                        Action::Share => (
+                            &mut self.explore_share_icon,
+                            "Share".into(),
+                            colors.foreground,
+                        ),
+                        Action::Delete => (
+                            &mut self.delete_icon,
+                            "Delete file".into(),
+                            if self.trash.enabled.is_none() {
+                                colors.muted_foreground
+                            } else if pinned {
+                                colors.foreground
+                            } else {
+                                colors.destructive
+                            },
+                        ),
+                        _ => unreachable!(),
                     };
-                    chrome::glyph(cx, &mut self.delete_icon, r.pos + dvec2(10., 14.), 20., ink);
-                    self.bar_text.color = Vec4f::from_u32(ink);
-                    self.bar_text
-                        .draw_abs(cx, r.pos + dvec2(44., 13.), "Delete file");
+                    if pinned {
+                        self.capsule.color = Vec4f::from_u32(colors.muted);
+                        self.capsule.draw_abs(cx, r);
+                        chrome::glyph(cx, icon, r.pos + dvec2(12., 12.), 24., ink);
+                    } else {
+                        chrome::glyph(cx, icon, r.pos + dvec2(10., 14.), 20., ink);
+                        self.bar_text.color = Vec4f::from_u32(ink);
+                        self.bar_text.draw_abs(cx, r.pos + dvec2(44., 13.), &label);
+                    }
+                    if self.viewer_actions.focus == Some(action) {
+                        self.focus_pill.draw_abs(cx, r);
+                    }
                 }
             }
         }
@@ -738,15 +955,17 @@ impl Gallery {
     }
 
     fn draw_viewer_undo(&mut self, cx: &mut Cx2d, bounds: Rect, undo: Rect, label: &str) {
-        self.capsule.color = Vec4f::from_u32(0xffc87cff);
+        let colors = self.palette();
+        let previous = self.empty_label.color;
+        self.capsule.color = Vec4f::from_u32(colors.primary);
         self.capsule.draw_abs(cx, bounds);
-        self.empty_label.color = Vec4f::from_u32(0x634000ff);
+        self.empty_label.color = Vec4f::from_u32(colors.primary_foreground);
         self.empty_label
             .draw_abs(cx, bounds.pos + dvec2(20., 13.), label);
         self.empty_label
             .draw_abs(cx, undo.pos + dvec2(13., 13.), "Undo");
-        self.empty_label.color = Vec4f::from_u32(0xffffffff);
-        self.surface.color = Vec4f::from_u32(0x634000ff);
+        self.empty_label.color = previous;
+        self.surface.color = Vec4f::from_u32(colors.primary_foreground);
         self.surface
             .draw_abs(cx, rect(undo.pos + dvec2(13., 29.), 26., 1.));
     }
@@ -766,9 +985,67 @@ mod tests {
         assert_eq!(cooldown(Some("invalid"), now), None);
     }
     #[test]
+    fn only_non_video_neighbors_can_keep_delete_undo_visible() {
+        let file = |path, kind| {
+            serde_json::from_value::<File>(serde_json::json!({
+                "id": "a", "sha256": "a", "path": path, "mediaType": kind
+            }))
+            .unwrap()
+        };
+        assert!(shows_delete_undo(&file("a.png", "IMAGE")));
+        assert!(!shows_delete_undo(&file("a.mp4", "IMAGE")));
+        assert!(!shows_delete_undo(&file("managed-copy", "VIDEO")));
+    }
+
+    #[test]
+    fn file_shortcut_moves_back_to_more_in_fullscreen_and_obeys_device_settings() {
+        let file: File = serde_json::from_str(r#"{"id":"a","sha256":"a","path":"a"}"#).unwrap();
+        let state = State {
+            menu: true,
+            ..Default::default()
+        };
+        for width in [390., 1024.] {
+            let frame = rect(dvec2(0., 0.), width, 768.);
+            for (choice, action) in [
+                (Quick::Share, Action::Share),
+                (Quick::Delete, Action::Delete),
+                (Quick::Vote, Action::GiveStar),
+                (Quick::Keep, Action::Keep),
+            ] {
+                let mut detail = Detail::default();
+                let bounds =
+                    Bounds::new(frame, &detail, &file, &state, true, true, choice).unwrap();
+                let (_, r) = bounds.shortcut.unwrap();
+                assert_eq!(bounds.target(r.pos + r.size * 0.5), Some(action));
+                assert!(bounds.rows.iter().all(|(item, _)| *item != action));
+                detail.fullscreen = true;
+                let full = Bounds::new(frame, &detail, &file, &state, true, true, choice).unwrap();
+                assert!(full.shortcut.is_none());
+                assert!(full.rows.iter().any(|(item, _)| *item == action));
+            }
+            let all = State {
+                menu: true,
+                keep_all: true,
+                ..Default::default()
+            };
+            for choice in [Quick::Vote, Quick::Keep, Quick::None] {
+                let bounds =
+                    Bounds::new(frame, &Detail::default(), &file, &all, false, true, choice)
+                        .unwrap();
+                assert!(bounds.shortcut.is_none());
+                assert!(bounds
+                    .rows
+                    .iter()
+                    .all(|(a, _)| !matches!(a, Action::GiveStar | Action::Keep)));
+            }
+        }
+    }
+
+    #[test]
     fn actions_keep_fullscreen_exit_reachable_at_both_widths() {
         let file: File = serde_json::from_str(r#"{"id":"a","sha256":"a","path":"a"}"#).unwrap();
         let state = State {
+            keep_all: true,
             menu: true,
             ..Default::default()
         };
@@ -778,19 +1055,25 @@ mod tests {
                 fullscreen: true,
                 ..Default::default()
             };
-            let bounds = Bounds::new(frame, &detail, &file, &state, true, true).unwrap();
+            let bounds =
+                Bounds::new(frame, &detail, &file, &state, true, true, Quick::Share).unwrap();
             let toggle = detail.layout(frame, &file).toggle;
             assert_eq!(toggle.pos.x - (bounds.more.pos.x + bounds.more.size.x), 8.);
             assert_eq!(
-                bounds.target(bounds.delete.unwrap().pos + dvec2(10., 10.)),
+                bounds.target(bounds.rows.last().unwrap().1.pos + dvec2(10., 10.)),
                 Some(Action::Delete)
             );
-            let bounds = Bounds::new(frame, &detail, &file, &state, false, true).unwrap();
-            assert!(bounds.star.is_none());
-            assert_eq!(bounds.focus(None, 1), Action::Delete);
-            assert!(Bounds::new(frame, &detail, &file, &state, true, false).is_none());
+            let bounds =
+                Bounds::new(frame, &detail, &file, &state, false, true, Quick::Share).unwrap();
+            assert!(!bounds.rows.iter().any(|(a, _)| *a == Action::GiveStar));
+            assert_eq!(bounds.focus(None, 1), Action::Share);
+            assert!(
+                Bounds::new(frame, &detail, &file, &state, true, false, Quick::Share).is_none()
+            );
             let normal = Detail::default();
-            assert!(Bounds::new(frame, &normal, &file, &state, true, false).is_some());
+            assert!(
+                Bounds::new(frame, &normal, &file, &state, true, false, Quick::Share).is_some()
+            );
         }
     }
 }

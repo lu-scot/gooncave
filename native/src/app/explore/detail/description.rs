@@ -3,8 +3,6 @@ use super::*;
 
 const FOLD: f64 = 64. * 16.;
 const LINE: f64 = 20.;
-const MUTED: u32 = 0xa6a6a6ff;
-const LINK: u32 = 0xffc87cff;
 const MISSING: &str = "The uploader's description could not be read from the site. The site may be busy or offline, or your account on it may need a new key in Accounts.";
 
 #[derive(Default)]
@@ -78,7 +76,7 @@ impl Description {
             return self.draw_retry(g, cx, left, y, width);
         }
         if let Some(title) = title {
-            g.info_label.color = Vec4f::from_u32(0xffffffff);
+            g.info_label.color = Vec4f::from_u32(g.palette().foreground);
             let lines = chrome::notice_lines(title, width, |line| {
                 tags::measure(cx, &mut g.info_label, line)
             });
@@ -107,7 +105,7 @@ impl Description {
         mut y: f64,
         width: f64,
     ) -> f64 {
-        g.info_value.color = Vec4f::from_u32(MUTED);
+        g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
         let lines = chrome::notice_lines(MISSING, width, |line| {
             tags::measure(cx, &mut g.info_value, line)
         });
@@ -125,10 +123,14 @@ impl Description {
             (tags::measure(cx, &mut g.empty_label, label) + 12.).min(width),
             32.,
         );
-        g.empty_label.color = Vec4f::from_u32(if self.retrying { MUTED } else { LINK });
+        g.empty_label.color = Vec4f::from_u32(if self.retrying {
+            g.palette().muted_foreground
+        } else {
+            g.palette().primary
+        });
         g.empty_label
             .draw_abs(cx, bounds.pos + dvec2(0., 8.), label);
-        g.empty_label.color = Vec4f::from_u32(0xffffffff);
+        g.empty_label.color = Vec4f::from_u32(g.palette().foreground);
         if !self.retrying {
             self.actions.targets.push((bounds, Target::Retry));
         }
@@ -144,7 +146,7 @@ pub(super) fn section_title(g: &mut Gallery, cx: &mut Cx2d, left: f64, y: f64, t
 }
 
 pub(super) fn next_section(g: &mut Gallery, cx: &mut Cx2d, left: f64, y: f64, width: f64) -> f64 {
-    g.surface.color = Vec4f::from_u32(0x232323ff);
+    g.surface.color = Vec4f::from_u32(g.palette().outline);
     g.surface.draw_abs(cx, within(dvec2(left, y), width, 1.));
     y + 17.
 }

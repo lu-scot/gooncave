@@ -145,3 +145,32 @@ async fn a_smaller_recompressed_copy_on_another_site_is_found_on_the_page_and_ac
     );
     server.abort();
 }
+
+#[test]
+fn native_candidates_use_the_signed_matching_preview_and_original_dimensions() {
+    let mut post: ExplorePost = serde_json::from_value(json!({
+        "siteId": "site",
+        "siteName": "Site",
+        "engine": "e621",
+        "remoteId": "42",
+        "sourceUrl": "https://site.test/posts/42",
+        "matchPreviewUrl": "/api/explore/image?fixture",
+        "previewUrl": "/api/explore/image?grid",
+        "width": 640,
+        "height": 480,
+        "uploader": "fixture",
+        "fileExt": "jpg",
+        "tags": [],
+        "read": false,
+        "favorited": false,
+        "favoriteDeclined": false
+    }))
+    .unwrap();
+    let candidate = Post::from_explore(&post).unwrap();
+    assert_eq!(candidate.key, "site:42");
+    assert_eq!(candidate.match_preview_url, "/api/explore/image?fixture");
+    assert_eq!((candidate.width, candidate.height), (Some(640), Some(480)));
+    assert_eq!(candidate.uploader.as_deref(), Some("fixture"));
+    post.match_preview_url = None;
+    assert!(Post::from_explore(&post).is_none());
+}

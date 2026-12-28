@@ -39,6 +39,15 @@ impl HistorySelection {
         !self.removed.contains(key)
     }
 
+    pub(super) fn visible(&self, post: &Post) -> bool {
+        !self.has_removed() || self.visible_key(post).is_some()
+    }
+
+    fn visible_key(&self, post: &Post) -> Option<String> {
+        let key = entry_key(post);
+        self.accepts(&key).then_some(key)
+    }
+
     fn applied(&mut self, keys: Vec<String>) {
         for key in keys {
             self.selection.ids.remove(&key);
@@ -55,10 +64,10 @@ impl HistorySelection {
 
 impl State {
     pub(super) fn selectable_history(&self) -> impl Iterator<Item = (usize, String)> + '_ {
-        self.posts.iter().enumerate().filter_map(|(i, post)| {
-            let key = entry_key(post);
-            self.selection.accepts(&key).then_some((i, key))
-        })
+        self.posts
+            .iter()
+            .enumerate()
+            .filter_map(|(i, post)| self.selection.visible_key(post).map(|key| (i, key)))
     }
 
     pub(in crate::app) fn history_count(&self) -> usize {
@@ -139,6 +148,13 @@ impl Gallery {
                 let keys: HashSet<_> = self
                     .explore
                     .selectable_history()
+                    .filter(|&(index, _)| {
+                        self.explore.stacks.as_ref().is_none_or(|groups| {
+                            groups
+                                .members(index)
+                                .is_some_and(|members| members[0] == index)
+                        })
+                    })
                     .map(|(_, key)| key)
                     .collect();
                 let selection = &mut self.explore.selection.selection;
@@ -290,7 +306,7 @@ impl Gallery {
                 frame,
                 "Are you sure?",
                 &removal_message(count),
-                "Remove",
+                crate::app::chrome::prompt::ConfirmButton::Destructive("Remove"),
                 None,
             );
         }
@@ -315,6 +331,14 @@ impl Gallery {
             let state = &mut self.explore.selection;
             state.writing = false;
             state.applied(keys);
+            if self.explore.stacks.is_some() {
+                let mut stacks = stacks::Stacks::default();
+                stacks.append(
+                    &self.explore.posts,
+                    self.explore.selectable_history().map(|(index, _)| index),
+                );
+                self.explore.stacks = Some(stacks);
+            }
             self.area.redraw(cx);
         }
         if count > 0 {
@@ -333,6 +357,32 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn detail_neighbors_and_grid_skip_the_same_deleted_history_entry() {
+        let post = |id: &str| {
+            serde_json::from_value(serde_json::json!({
+                "remoteId": id, "siteId": "site", "siteName": "Fixture", "engine": "e621",
+                "sourceUrl": "", "read": true, "favorited": false, "favoriteDeclined": false, "tags": []
+            }))
+            .unwrap()
+        };
+        let mut state = State {
+            posts: vec![post("1"), post("2"), post("3")],
+            ..Default::default()
+        };
+        state.selection.applied(vec!["site:2".into()]);
+        let indices: Vec<_> = state.selectable_history().map(|(i, _)| i).collect();
+        assert_eq!(indices, [0, 2]);
+        assert_eq!(
+            super::super::detail::adjacent_remote(&state.posts, 0, 1, &state.selection),
+            Some(2)
+        );
+        assert_eq!(
+            super::super::detail::adjacent_remote(&state.posts, 2, -1, &state.selection),
+            Some(0)
+        );
+    }
 
     #[test]
     fn history_removal_hides_only_committed_entries_and_leaves_failed_selected() {

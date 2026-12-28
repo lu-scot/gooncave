@@ -7,28 +7,12 @@ pub(super) async fn content(
     Path(id): Path<String>,
     mut request: Request,
 ) -> Result<Response> {
-    let lookup = id.clone();
-    let remote: bool = database
-        .call(move |c| {
-            Ok(c.query_row(
-                "SELECT location_type = 'REMOTE' FROM files WHERE id = ?1",
-                [lookup],
-                |r| r.get(0),
-            )
-            .optional()?
-            .unwrap_or(false))
-        })
-        .await?;
-    database.originals.opened(&id);
-    if remote {
-        if let Err(error) = crate::originals::fetch(&database, &id).await {
-            return Ok((
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(json!({"error": error.to_string()})),
-            )
-                .into_response());
-        }
-        database.originals.downloaded_by_opening(&id);
+    if let Err(error) = crate::files::prepare_original(&database, &id, true).await {
+        return Ok((
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({"error": error.to_string()})),
+        )
+            .into_response());
     }
     let library = database.clone();
     let resolved = database

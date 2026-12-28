@@ -1753,11 +1753,16 @@ dependencies = [
 name = "gooncave-native"
 version = "0.0.0"
 dependencies = [
+ "base64 0.22.1",
  "block2",
  "chrono",
+ "dispatch2",
  "gooncave-core",
+ "gtk",
  "image",
+ "javascriptcore-rs",
  "jni 0.22.4",
+ "libloading 0.9.1",
  "makepad-android-state",
  "makepad-mp4-session",
  "makepad-platform-video",
@@ -1770,13 +1775,17 @@ dependencies = [
  "objc2-core-video",
  "objc2-foundation",
  "objc2-image-io",
+ "objc2-ui-kit",
+ "objc2-web-kit",
  "rustls-platform-verifier",
  "serde",
  "serde_json",
+ "soup3",
  "tempfile",
  "tokio",
  "url",
  "uuid",
+ "webkit2gtk",
 ]
 
 [[package]]

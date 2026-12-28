@@ -123,7 +123,7 @@ pub(super) async fn cycle(
     apply_pending_in_steps(db).await?;
     let owes = owes(db).await?;
     job.pending_upload.store(owes, Ordering::Relaxed);
-    if matches!(trigger, Trigger::Change | Trigger::Leave) && !owes {
+    if matches!(trigger, Trigger::Change | Trigger::Leave) && !owes && !first {
         return Ok(true);
     }
     for _ in 0..ATTEMPTS {

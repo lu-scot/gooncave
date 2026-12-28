@@ -9,7 +9,6 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use rusqlite::OptionalExtension;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -70,35 +69,24 @@ fn sheet() -> Result<&'static dyn ShareSheet> {
 /// Shares a library file, downloading its original first when only a copy elsewhere has it.
 /// Answers `{"shared": bool}`.
 async fn share_file(State(database): State<Database>, Path(id): Path<String>) -> Result<Response> {
-    let sheet = sheet()?;
-    let lookup = id.clone();
-    let remote: bool = database
-        .call(move |connection| {
-            Ok(connection
-                .query_row(
-                    "SELECT location_type = 'REMOTE' FROM files WHERE id = ?1",
-                    [lookup],
-                    |row| row.get(0),
-                )
-                .optional()?
-                .unwrap_or(false))
-        })
-        .await?;
-    if remote {
-        crate::originals::fetch(&database, &id).await?;
+    match send_library_file(&database, id).await? {
+        Some(shared) => Ok(Json(json!({ "shared": shared })).into_response()),
+        None => Ok(crate::files::not_found("File")),
     }
-    let library = database.clone();
-    let found = database
-        .call(move |connection| crate::http::local_file(&library, connection, &id))
-        .await?;
-    let Some((path, _, _)) = found else {
-        return Ok(crate::files::not_found("File"));
+}
+
+/// Resolves or fetches the original before opening the registered sharing surface.
+/// Returns None when the file is absent, and Some(false) when the sheet is dismissed.
+pub async fn send_library_file(database: &Database, id: String) -> Result<Option<bool>> {
+    let sheet = sheet()?;
+    let Some(path) = crate::files::original_for_export(database, id).await? else {
+        return Ok(None);
     };
-    let shared = sheet
+    sheet
         .share(ShareItem::File(path))
         .await
-        .map_err(Error::Remote)?;
-    Ok(Json(json!({ "shared": shared })).into_response())
+        .map(Some)
+        .map_err(Error::Remote)
 }
 
 #[derive(Deserialize)]
@@ -108,12 +96,17 @@ struct LinkBody {
 
 /// Shares a web address. Answers `{"shared": bool}`.
 async fn share_link(Json(body): Json<LinkBody>) -> Result<Json<Value>> {
-    let sheet = sheet()?;
-    let shared = sheet
-        .share(ShareItem::Link(web_address(&body.url)?))
-        .await
-        .map_err(Error::Remote)?;
+    let shared = send_web_link(&body.url).await?;
     Ok(Json(json!({ "shared": shared })))
+}
+
+/// Shares a validated HTTP or HTTPS link through the registered system sheet.
+pub async fn send_web_link(url: &str) -> Result<bool> {
+    let sheet = sheet()?;
+    sheet
+        .share(ShareItem::Link(web_address(url)?))
+        .await
+        .map_err(Error::Remote)
 }
 
 /// Only http and https addresses reach the share sheet.
@@ -203,9 +196,22 @@ mod tests {
         assert_eq!(status, 400);
         let (status, _) = post(&database, "/share/files/missing", json!({})).await;
         assert_eq!(status, 404);
+        let original = database.library().root.join("original.png");
+        image::RgbImage::new(32, 32).save(&original).unwrap();
+        crate::library::scan(&database).await.unwrap();
+        let id = database
+            .read(|conn| {
+                Ok(conn.query_row("SELECT id FROM files", [], |row| row.get::<_, String>(0))?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(send_library_file(&database, id).await.unwrap(), Some(true));
         assert_eq!(
             *recorder.0.lock().unwrap(),
-            vec![ShareItem::Link("https://example.invalid/posts/1".into())]
+            vec![
+                ShareItem::Link("https://example.invalid/posts/1".into()),
+                ShareItem::File(original.canonicalize().unwrap()),
+            ]
         );
     }
 

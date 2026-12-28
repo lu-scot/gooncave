@@ -111,22 +111,50 @@ by hand. Enable the pre-commit hook with `npm run prepare`. New features go into
 
 Install the Makepad Linux build dependencies, including the development
 packages for ALSA, PulseAudio, libdrm, X11, Xcursor, xkbcommon, Wayland
-and OpenSSL. Install the GStreamer playback,
+OpenSSL, GTK 3 and WebKitGTK 4.1. Install the GStreamer playback,
 VP9 and H.264 plugins for video. Check that `gst-inspect-1.0 h264parse`
 and `gst-inspect-1.0 avdec_h264` find the H.264 parser and software decoder.
+Install WebKitGTK 4.1 and GTK 3 development packages for the Linux provider
+browser. The packaged executable also needs their runtime libraries and the
+WebKit web and network processes. GNOME Platform 51 supplies them.
 The first Cargo build downloads the pinned Makepad Git revision.
 Put test images and videos in
 `storage/native/library/` and run `cargo run -p gooncave-native`.
 To isolate multiple test libraries, pass a dedicated directory after
 `--`. The client scans its `library/` subdirectory and keeps its database
 and thumbnails under `data/`. Use test directories only. The client
-does not yet implement the existing app's lock or startup flow.
+opens Welcome until a statistics choice is saved. The existing app's lock
+is unavailable in the preview.
 
 The worker scans, reads pages and decodes thumbnails outside the UI
 thread. Pending decodes are limited by the number of visible tiles. The
 window releases textures when tiles scroll out of view.
 
+**Native Flatpak preview**
+
+With `flatpak-builder`, GNOME SDK and Platform 51, and the Rust SDK extension
+installed, run from the repository root:
+
+```sh
+flatpak-builder --user --install flatpak-build/native-preview \
+  native/flatpak/app.gooncave.nativepreview.yml
+flatpak run app.gooncave.nativepreview
+```
+
+The preview has its own app ID and stores the library under the sandbox's data
+directory. Its main window uses Makepad. The Flatpak uses the GNOME runtime's
+media tools and opens the desktop's file chooser portal for imports and saves. The preview
+does not publish an update or migrate the installed GoonCave library.
+
 **Native mobile development**
+
+Pull requests changing the native client or its iPhone dependencies build an
+unsigned `GoonCave-native-preview.ipa` artifact in the Native iPhone preview
+job. Re-sign it before installing it on an iPhone. The preview uses
+`app.gooncave.nativepreview` and keeps its data separate from GoonCave.
+To build it locally on macOS with Xcode and the `aarch64-apple-ios` Rust
+target installed, run `bash native/ios/build-unsigned-ipa.sh /path/to/preview.ipa`.
+The legacy iPhone release build remains in the iPhone app job.
 
 The same Rust library exports the Android entry point and runs the desktop
 binary. Use a separate package identifier (`app.gooncave.nativepreview`)

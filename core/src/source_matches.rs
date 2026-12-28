@@ -12,6 +12,15 @@ pub(crate) struct Match {
     pub distance: Option<f64>,
 }
 
+/// Minimum match score for a reverse-image result to count as the file's source.
+pub fn source_threshold(provider: &str) -> Option<f64> {
+    match provider {
+        "SAUCENAO" => Some(90.0),
+        "FLUFFLE" => Some(95.0),
+        _ => None,
+    }
+}
+
 impl Match {
     pub fn json(&self) -> Value {
         json!({"sourceUrl":self.url,"sourceName":self.name,"thumbUrl":self.thumbnail,
@@ -24,11 +33,7 @@ impl Match {
     pub fn trusted(&self, provider: &str) -> bool {
         self.score.is_finite()
             && self.score <= 100.0
-            && match provider {
-                "FLUFFLE" => self.score >= 95.0,
-                "SAUCENAO" => self.score >= 90.0,
-                _ => false,
-            }
+            && source_threshold(provider).is_some_and(|minimum| self.score >= minimum)
     }
 }
 

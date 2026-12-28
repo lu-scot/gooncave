@@ -1,3 +1,4 @@
+use crate::appearance::{Page, Quick};
 pub(super) mod bar;
 mod empty;
 mod focus;
@@ -7,16 +8,12 @@ pub(super) mod prompt;
 use super::{imports::Notice, Gallery, Order, Query, Request};
 use makepad_widgets::*;
 
-pub(super) const PRIMARY: u32 = 0xffc87cff;
-pub(super) const INK: u32 = 0x634000ff;
-const MUTED: u32 = 0xa6a6a6ff;
-const SURFACE: u32 = 0x1a1a1aff;
-const CHIP: u32 = 0x2e2e2eff;
 pub(super) const WIDE: f64 = 1024.;
 
 #[derive(Default)]
 pub(super) struct Chrome {
     pub filters: bool,
+    actions: LibraryActions,
     pub(super) notice: Option<(Rect, Option<Rect>)>,
     focus: Option<focus::Target>,
     touch: bool,
@@ -24,7 +21,7 @@ pub(super) struct Chrome {
     pub sync_tags: bool,
     pub has_text: bool,
     chips: Vec<Chip>,
-    empty: Option<(Rect, empty::Action)>,
+    empty: Vec<(Rect, empty::Action)>,
     pub(super) wave_frame: NextFrame,
     wave_start: Option<std::time::Instant>,
     last_scroll: f64,
@@ -120,7 +117,7 @@ impl Chrome {
         self.drawer
             || self.filters
             || button.contains(abs)
-            || rect(button.pos + dvec2(-52., 9.), 44., 44.).contains(abs)
+            || self.actions.shortcut().is_some() && shortcut_rect(button).contains(abs)
     }
 }
 
@@ -144,27 +141,91 @@ pub(super) fn glyph(cx: &mut Cx2d, icon: &mut DrawSvg, pos: Vec2d, size: f64, co
     icon.draw_abs(cx, rect(pos, size, size));
 }
 
+fn shortcut_rect(button: Rect) -> Rect {
+    rect(button.pos + dvec2(-52., 9.), 44., 44.)
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum LibraryAction {
+    Add,
+    Sync,
+    Folder,
+}
+
+#[derive(Clone, Copy)]
+struct LibraryActions {
+    chosen: Quick,
+    sites: bool,
+}
+
+impl Default for LibraryActions {
+    fn default() -> Self {
+        Self {
+            chosen: crate::appearance::Appearance::default().action(Page::Gallery),
+            sites: false,
+        }
+    }
+}
+
+impl LibraryActions {
+    fn shortcut(self) -> Option<LibraryAction> {
+        match self.chosen {
+            Quick::Sync if self.sites => Some(LibraryAction::Sync),
+            Quick::Add if !cfg!(target_os = "ios") => Some(LibraryAction::Add),
+            _ => None,
+        }
+    }
+
+    fn panel(self) -> impl Iterator<Item = LibraryAction> {
+        [
+            self.sites.then_some(LibraryAction::Sync),
+            (!cfg!(target_os = "ios")).then_some(LibraryAction::Add),
+            (!cfg!(any(target_os = "android", target_os = "ios"))).then_some(LibraryAction::Folder),
+        ]
+        .into_iter()
+        .flatten()
+        .filter(move |a| Some(*a) != self.shortcut())
+    }
+}
+
 pub(super) struct Panel {
     pub input: Rect,
     bounds: Rect,
     wide: bool,
-    folder: bool,
+    actions: Vec<(LibraryAction, Rect)>,
+    extra_height: f64,
 }
 
 impl Panel {
-    pub fn new(frame: Rect) -> Self {
+    fn new(frame: Rect, available: LibraryActions) -> Self {
         let wide = frame.size.x >= WIDE;
-        let folder = !cfg!(any(target_os = "android", target_os = "ios"));
         let edge = if wide { 24. } else { 0. };
         let width = if wide { 540. } else { frame.size.x };
         let step = if wide { 75.5 } else { 83.5 };
-        let height = if wide { 326. } else { 369. } - if folder { 0. } else { step };
+        let h = if wide { 44. } else { 52. };
+        let mut actions = Vec::new();
+        let mut x = 0.;
+        let mut extra_height = 0.;
+        for action in available.panel() {
+            let w = match action {
+                LibraryAction::Sync => 152.,
+                LibraryAction::Add => 114.,
+                LibraryAction::Folder => 128.,
+            };
+            if x > 0. && x + w > width - 32. {
+                x = 0.;
+                extra_height += h - 8. + 6.;
+            }
+            actions.push((action, rect(dvec2(x, extra_height), w, h - 8.)));
+            x += w + 6.;
+        }
+        let height = if wide { 326. } else { 369. } + extra_height
+            - if actions.is_empty() { step } else { 0. };
         let bounds = rect(
             frame.pos + frame.size - dvec2(width + edge, height + edge),
             width,
             height,
         );
-        let h = if wide { 44. } else { 52. };
         let input = rect(
             bounds.pos + dvec2(16., height - h - 12.),
             (width - 32.).max(0.),
@@ -174,8 +235,17 @@ impl Panel {
             bounds,
             input,
             wide,
-            folder,
+            actions,
+            extra_height,
         }
+    }
+
+    fn buttons(&self) -> impl Iterator<Item = (LibraryAction, Rect)> + '_ {
+        let start = self.row(3).pos;
+        self.actions.iter().map(move |&(action, mut r)| {
+            r.pos += start;
+            (action, r)
+        })
     }
 
     pub(super) fn clear(&self) -> Rect {
@@ -197,7 +267,11 @@ impl Panel {
     fn row(&self, n: usize) -> Rect {
         let step = self.input.size.y + 31.5;
         rect(
-            self.input.pos - dvec2(0., step * n as f64),
+            self.input.pos
+                - dvec2(
+                    0.,
+                    step * n as f64 + if n == 3 { self.extra_height } else { 0. },
+                ),
             if n == 3 { 128. } else { self.input.size.x },
             self.input.size.y - 8.,
         )
@@ -234,7 +308,7 @@ impl Panel {
     }
 
     fn reset(&self) -> Rect {
-        let row = self.row(if self.folder { 3 } else { 2 });
+        let row = self.row(if self.actions.is_empty() { 2 } else { 3 });
         rect(
             dvec2(self.input.pos.x + self.input.size.x - 106., row.pos.y - 32.),
             106.,
@@ -426,11 +500,13 @@ impl Gallery {
 
 impl Gallery {
     pub(super) fn layout_filters(&mut self, cx: &mut Cx2d, frame: Rect) -> Rect {
+        self.surface.color = Vec4f::from_u32(self.palette().page);
+        self.surface.draw_abs(cx, frame);
         let mut grid = viewport(self.chrome.page(frame));
         let start = grid.pos - dvec2(0., 52.);
         let mut pos = start;
         self.chrome.chips.clear();
-        self.chrome.empty = None;
+        self.chrome.empty.clear();
         if !self.files.is_empty() {
             self.chrome.wave_start = None;
         }
@@ -487,12 +563,24 @@ impl Gallery {
     }
 
     pub(super) fn main_page(&self) -> bool {
-        !self.following.open
+        !self.welcome_open()
+            && !self.following.open
             && !self.accounts.open
             && !self.explore.open
             && !self.trash.open
             && self.bulk.adding.is_none()
             && self.detail.is_none()
+    }
+
+    fn library_action(&mut self, cx: &mut Cx, action: LibraryAction) {
+        match action {
+            LibraryAction::Add => {
+                self.chrome.filters = false;
+                self.chrome.add = true;
+            }
+            LibraryAction::Sync => self.sync_library_favorites(cx),
+            LibraryAction::Folder => self.request(cx, Request::OpenFolder),
+        }
     }
 
     pub(super) fn chrome_tap(&mut self, cx: &mut Cx, frame: Rect, abs: Vec2d) -> bool {
@@ -534,8 +622,8 @@ impl Gallery {
                 self.chrome.filters = false;
                 return true;
             }
-            if panel.folder && panel.row(3).contains(abs) {
-                self.request(cx, Request::OpenFolder);
+            if let Some((action, _)) = panel.buttons().find(|(_, r)| r.contains(abs)) {
+                self.library_action(cx, action);
                 return true;
             }
             let mut query = self.query.clone();
@@ -595,8 +683,13 @@ impl Gallery {
             self.chrome.filters = !self.chrome.filters;
             return true;
         }
-        if rect(button.pos + dvec2(-52., 9.), 44., 44.).contains(abs) {
-            self.chrome.add = true;
+        if let Some(action) = self
+            .chrome
+            .actions
+            .shortcut()
+            .filter(|_| shortcut_rect(button).contains(abs))
+        {
+            self.library_action(cx, action);
             return true;
         }
         self.tap_empty(cx, abs)
@@ -626,13 +719,18 @@ impl Gallery {
     }
 
     pub(super) fn chrome_draw(&mut self, cx: &mut Cx2d, frame: Rect) {
+        self.chrome.actions = LibraryActions {
+            chosen: self.welcome.appearance.action(Page::Gallery),
+            sites: self.favorites.has_sites,
+        };
+        let colors = self.palette();
         let wide = frame.size.x >= WIDE;
         let left = self.viewport.pos.x;
         for chip in &self.chrome.chips {
             let r = chip.bounds;
             let clear = chip.filter == Some(Filter::All);
             if !clear {
-                self.capsule.color = Vec4f::from_u32(CHIP);
+                self.capsule.color = Vec4f::from_u32(colors.button);
                 self.capsule.draw_abs(cx, r);
                 if chip.filter.is_some() {
                     glyph(
@@ -640,21 +738,25 @@ impl Gallery {
                         &mut self.close_icon,
                         r.pos + dvec2(r.size.x - 24., 10.),
                         16.,
-                        0xffffffff,
+                        colors.foreground,
                     );
                 }
             }
-            self.chip_text.color = Vec4f::from_u32(if clear { PRIMARY } else { 0xffffffff });
+            self.chip_text.color = Vec4f::from_u32(if clear {
+                colors.primary
+            } else {
+                colors.foreground
+            });
             self.chip_text.draw_abs(
                 cx,
                 r.pos + dvec2(if clear { 8. } else { 12. }, 9.),
                 &chip.label,
             );
         }
-        self.chip_text.color = Vec4f::from_u32(0xffffffff);
+        self.chip_text.color = Vec4f::from_u32(colors.foreground);
         if !self.chrome.hidden {
             let top = self.chrome.header_end - 44.;
-            self.surface.color = Vec4f::from_u32(0x000000ff);
+            self.surface.color = Vec4f::from_u32(colors.page);
             self.surface.draw_abs(
                 cx,
                 rect(
@@ -677,7 +779,7 @@ impl Gallery {
                     },
                     dvec2(left, top + 5.),
                     34.,
-                    PRIMARY,
+                    colors.primary,
                 );
             } else {
                 glyph(
@@ -685,9 +787,11 @@ impl Gallery {
                     &mut self.panel_icon,
                     dvec2(left + 1., top + 9.),
                     26.,
-                    PRIMARY,
+                    colors.primary,
                 );
             }
+            let previous_heading = self.heading.color;
+            self.heading.color = Vec4f::from_u32(colors.primary);
             self.heading.draw_abs(
                 cx,
                 dvec2(left + if wide { 44. } else { 40. }, top - 2.),
@@ -701,6 +805,7 @@ impl Gallery {
                     "Library"
                 },
             );
+            self.heading.color = previous_heading;
             let count = if self.explore.open {
                 (self.explore.history() && !self.explore.tracking_off)
                     .then(|| (self.explore.history_count(), "post"))
@@ -722,6 +827,7 @@ impl Gallery {
                     .layout(cx, 0., 0., None, false, Align::default(), &label)
                     .size_in_lpxs
                     .width as f64;
+                self.counter.color = Vec4f::from_u32(colors.muted_foreground);
                 self.counter.draw_abs(
                     cx,
                     dvec2(
@@ -743,13 +849,13 @@ impl Gallery {
             && !(self.explore.history() && self.explore.tracking_off)
         {
             let button = lens(self.chrome.page(frame));
-            self.pill(cx, button, PRIMARY);
+            self.pill(cx, button, colors.primary);
             glyph(
                 cx,
                 &mut self.search_icon,
                 button.pos + dvec2(18., 18.),
                 26.,
-                INK,
+                colors.primary_foreground,
             );
             let count = if self.explore.open {
                 self.chrome
@@ -764,32 +870,44 @@ impl Gallery {
                 let label = count.to_string();
                 let width = (12. + 7. * label.len() as f64).max(22.);
                 let pos = button.pos + dvec2(button.size.x + 3. - width, -3.);
-                self.pill(cx, rect(pos, width, 22.), INK);
-                self.chip_text.color = Vec4f::from_u32(PRIMARY);
+                self.pill(cx, rect(pos, width, 22.), colors.primary_foreground);
+                self.chip_text.color = Vec4f::from_u32(colors.primary);
                 self.chip_text.draw_abs(
                     cx,
                     pos + dvec2((width - 7. * label.len() as f64) / 2., 2.),
                     &label,
                 );
-                self.chip_text.color = Vec4f::from_u32(0xffffffff);
+                self.chip_text.color = Vec4f::from_u32(colors.foreground);
             }
-            if !self.explore.open || (!self.explore.history() && !self.explore.tracking_off) {
-                let add = button.pos + dvec2(-52., 9.);
-                self.pill(cx, rect(add, 44., 44.), CHIP);
+            let shortcut = if self.explore.open {
+                self.explore_shortcut()
+            } else {
+                self.chrome
+                    .actions
+                    .shortcut()
+                    .map(|_| self.chrome.actions.chosen)
+            };
+            if let Some(shortcut) = shortcut {
+                let add = shortcut_rect(button).pos;
+                let subscribed = shortcut == Quick::Subscribe
+                    && self.search_subscribed(&self.explore.query.tags);
+                self.pill(cx, rect(add, 44., 44.), colors.button);
                 glyph(
                     cx,
-                    if self.explore.open {
-                        if self.explore.unread {
-                            &mut self.hidden_icon
-                        } else {
-                            &mut self.eye_icon
-                        }
-                    } else {
-                        &mut self.add_icon
+                    match shortcut {
+                        Quick::Sync => &mut self.refresh_icon,
+                        Quick::Subscribe => &mut self.rss_icon,
+                        Quick::Unread if self.explore.unread => &mut self.hidden_icon,
+                        Quick::Unread => &mut self.eye_icon,
+                        _ => &mut self.add_icon,
                     },
                     add + dvec2(12., 12.),
                     20.,
-                    0xffffffff,
+                    if subscribed || (shortcut == Quick::Sync && self.favorites.busy()) {
+                        colors.muted_foreground
+                    } else {
+                        colors.foreground
+                    },
                 );
             }
         }
@@ -817,6 +935,7 @@ impl Gallery {
     }
 
     pub(super) fn draw_navigation(&mut self, cx: &mut Cx2d, frame: Rect, selected: Option<usize>) {
+        let colors = self.palette();
         let wide = frame.size.x >= WIDE;
         let progress = self.chrome.drawer_progress();
         if wide || progress > 0. {
@@ -830,12 +949,13 @@ impl Gallery {
                 self.surface.color = Vec4f::from_u32((128. * progress).round() as u32);
                 self.surface.draw_abs(cx, frame);
             }
-            self.surface.color = Vec4f::from_u32(SURFACE);
+            self.surface.color = Vec4f::from_u32(colors.card);
             self.surface.draw_abs(cx, rect(origin, width, frame.size.y));
+            self.brand.color = Vec4f::from_u32(colors.primary);
             self.brand
                 .draw_abs(cx, origin + dvec2(24., 24.), "GoonCave");
             if let Some(selected) = selected {
-                self.pill(cx, menu_row(menu_frame, selected), PRIMARY);
+                self.pill(cx, menu_row(menu_frame, selected), colors.primary);
             }
             if !wide {
                 glyph(
@@ -843,7 +963,7 @@ impl Gallery {
                     &mut self.close_icon,
                     origin + dvec2(width - 40., 28.),
                     20.,
-                    0xffffffff,
+                    colors.foreground,
                 );
             }
             for (i, (text, icon)) in [
@@ -858,7 +978,11 @@ impl Gallery {
             {
                 let row = menu_row(menu_frame, i);
                 let y = row.pos.y - origin.y + row.size.y * 0.5 - 22.;
-                let color = if Some(i) == selected { INK } else { MUTED };
+                let color = if Some(i) == selected {
+                    colors.primary_foreground
+                } else {
+                    colors.muted_foreground
+                };
                 glyph(cx, icon, origin + dvec2(26., y + 12.), 20., color);
                 self.nav_text.color = Vec4f::from_u32(color);
                 self.nav_text
@@ -879,7 +1003,7 @@ impl Gallery {
             356.
         };
         let obstacle = if self.chrome.showing_search() {
-            Panel::new(frame).bounds
+            Panel::new(frame, self.chrome.actions).bounds
         } else {
             lens(frame)
         };
@@ -888,6 +1012,13 @@ impl Gallery {
         } else {
             0.
         };
+        let colors = self.palette();
+        let ink = colors.primary_foreground;
+        let previous = (
+            self.menu_surface.color,
+            self.empty_label.color,
+            self.chip_text.color,
+        );
         let retry = matches!(notice, Notice::Retry(..));
         let (message, icon) = match notice {
             Notice::Error(s) | Notice::Retry(s, _) => (s, &mut self.failure_icon),
@@ -904,32 +1035,30 @@ impl Gallery {
         let pos = frame.pos + dvec2(left, frame.size.y - height - (floor + 8.).max(16.));
         let bounds = rect(pos, width, height);
         let button = if retry {
-            self.menu_surface.color = Vec4f::from_u32(PRIMARY);
+            self.menu_surface.color = Vec4f::from_u32(colors.primary);
             self.menu_surface.draw_abs(cx, bounds);
-            self.menu_surface.color = Vec4f::from_u32(SURFACE);
-            glyph(cx, icon, pos + dvec2(16.75, 16.75), 16., INK);
+            glyph(cx, icon, pos + dvec2(16.75, 16.75), 16., ink);
             let start = pos + dvec2(46.75, height - 31.);
             let label = "Retry failed";
-            self.empty_label.color = Vec4f::from_u32(INK);
+            self.empty_label.color = Vec4f::from_u32(ink);
             let length = self
                 .empty_label
                 .layout(cx, 0., 0., None, false, Align::default(), label)
                 .size_in_lpxs
                 .width as f64;
             self.empty_label.draw_abs(cx, start, label);
-            self.empty_label.color = Vec4f::from_u32(0xffffffff);
-            self.surface.color = Vec4f::from_u32(INK);
+            self.surface.color = Vec4f::from_u32(ink);
             self.surface
                 .draw_abs(cx, rect(start + dvec2(0., 16.), length, 1.));
             Some(rect(start - dvec2(8., 7.), length + 16., 36.))
         } else {
-            self.capsule.color = Vec4f::from_u32(PRIMARY);
+            self.capsule.color = Vec4f::from_u32(colors.primary);
             self.capsule.draw_abs(cx, bounds);
-            glyph(cx, icon, pos + dvec2(13.75, height / 2. - 8.), 16., INK);
+            glyph(cx, icon, pos + dvec2(13.75, height / 2. - 8.), 16., ink);
             None
         };
         self.chrome.notice = Some((bounds, button));
-        self.chip_text.color = Vec4f::from_u32(INK);
+        self.chip_text.color = Vec4f::from_u32(ink);
         for (i, line) in lines.iter().enumerate() {
             self.chip_text.draw_abs(
                 cx,
@@ -938,10 +1067,15 @@ impl Gallery {
                 line,
             );
         }
-        self.chip_text.color = Vec4f::from_u32(0xffffffff);
+        (
+            self.menu_surface.color,
+            self.empty_label.color,
+            self.chip_text.color,
+        ) = previous;
     }
 
     fn draw_panel(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
         let panel = self.chrome.panel(frame);
         let mut bg = panel.bounds;
         if !panel.wide {
@@ -950,16 +1084,18 @@ impl Gallery {
             self.surface.draw_abs(cx, frame);
             bg.size.y += 28.;
         }
+        self.sheet.color = Vec4f::from_u32(colors.card);
         self.sheet.draw_abs(cx, bg);
+        self.counter.color = Vec4f::from_u32(colors.muted_foreground);
         if !panel.wide {
             self.pill(
                 cx,
                 rect(bg.pos + dvec2(bg.size.x / 2. - 18., 9.), 36., 4.),
-                0x383838ff,
+                colors.button_hover,
             );
         }
         for (i, label) in ["Search", "Order by", "Show", "Actions"].iter().enumerate() {
-            if i == 3 && !panel.folder {
+            if i == 3 && panel.actions.is_empty() {
                 continue;
             }
             let row = panel.row(i);
@@ -967,27 +1103,36 @@ impl Gallery {
         }
         let count = active(&self.query);
         if count > 0 {
-            self.chip_text.color = Vec4f::from_u32(PRIMARY);
+            self.chip_text.color = Vec4f::from_u32(colors.primary);
             self.chip_text.draw_abs(
                 cx,
                 panel.reset().pos + dvec2(6., 6.),
                 &format!("Reset all ({count})"),
             );
         }
-        self.chip_text.color = Vec4f::from_u32(0xffffffff);
-        if panel.folder {
-            let r = panel.row(3);
-            self.pill(cx, r, CHIP);
-            glyph(
-                cx,
-                &mut self.folder_icon,
-                r.pos + dvec2(15., r.size.y / 2. - 8.),
-                16.,
-                0xffffffff,
-            );
+        self.chip_text.color = Vec4f::from_u32(colors.foreground);
+        for (action, r) in panel.buttons() {
+            self.pill(cx, r, colors.button);
+            let busy = action == LibraryAction::Sync && self.favorites.busy();
+            let ink = if busy {
+                colors.muted_foreground
+            } else {
+                colors.foreground
+            };
+            let (icon, label) = match action {
+                LibraryAction::Folder => (&mut self.folder_icon, "Open folder"),
+                LibraryAction::Add => (&mut self.add_icon, "Add files"),
+                LibraryAction::Sync => (
+                    &mut self.refresh_icon,
+                    if busy { "Syncing…" } else { "Sync favorites" },
+                ),
+            };
+            glyph(cx, icon, r.pos + dvec2(15., r.size.y / 2. - 8.), 16., ink);
+            self.chip_text.color = Vec4f::from_u32(ink);
             self.chip_text
-                .draw_abs(cx, r.pos + dvec2(39., r.size.y / 2. - 9.), "Open folder");
+                .draw_abs(cx, r.pos + dvec2(39., r.size.y / 2. - 9.), label);
         }
+        self.chip_text.color = Vec4f::from_u32(colors.foreground);
         for (row, labels) in [
             (2, &["Photos", "Videos", "Downloaded"][..]),
             (
@@ -1003,7 +1148,11 @@ impl Gallery {
                 } else {
                     self.query.order.index() == i
                 };
-                let color = if selected { PRIMARY } else { CHIP };
+                let color = if selected {
+                    colors.primary
+                } else {
+                    colors.button
+                };
                 let shape = if i == 0 {
                     &mut self.first_segment
                 } else if i + 1 == labels.len() {
@@ -1013,7 +1162,11 @@ impl Gallery {
                 };
                 shape.color = Vec4f::from_u32(color);
                 shape.draw_abs(cx, r);
-                self.chip_text.color = Vec4f::from_u32(if selected { INK } else { 0xffffffff });
+                self.chip_text.color = Vec4f::from_u32(if selected {
+                    colors.primary_foreground
+                } else {
+                    colors.foreground
+                });
                 self.chip_text.draw_walk(
                     cx,
                     Walk {
@@ -1027,15 +1180,15 @@ impl Gallery {
                 );
             }
         }
-        self.chip_text.color = Vec4f::from_u32(0xffffffff);
-        self.pill(cx, panel.input, CHIP);
+        self.chip_text.color = Vec4f::from_u32(colors.foreground);
+        self.pill(cx, panel.input, colors.button);
         if self.chrome.has_text {
             glyph(
                 cx,
                 &mut self.close_icon,
                 panel.clear().pos + dvec2(12., 12.),
                 16.,
-                MUTED,
+                colors.muted_foreground,
             );
         }
         self.draw_completions(cx, frame, panel.input, false);
@@ -1112,9 +1265,51 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(any(target_os = "ios", target_os = "android")))]
+    fn library_actions_have_one_reachable_location_across_widths_and_accounts() {
+        use LibraryAction::*;
+        for (chosen, sites, shortcut, expected) in [
+            (Quick::Add, false, Some(Add), vec![Folder]),
+            (Quick::Sync, false, None, vec![Add, Folder]),
+            (Quick::Sync, true, Some(Sync), vec![Add, Folder]),
+            (Quick::Add, true, Some(Add), vec![Sync, Folder]),
+            (Quick::None, true, None, vec![Sync, Add, Folder]),
+        ] {
+            let actions = LibraryActions { chosen, sites };
+            assert_eq!(actions.shortcut(), shortcut);
+            let chrome = Chrome {
+                actions,
+                ..Default::default()
+            };
+            for width in [320., 390., 1024.] {
+                let frame = rect(dvec2(0., 0.), width, 768.);
+                let panel = Panel::new(frame, actions);
+                assert_eq!(
+                    panel.buttons().map(|(a, _)| a).collect::<Vec<_>>(),
+                    expected
+                );
+                assert_eq!(
+                    chrome.blocks_press(frame, shortcut_rect(lens(frame)).pos + dvec2(22., 22.)),
+                    shortcut.is_some()
+                );
+                for (i, (_, r)) in panel.buttons().enumerate() {
+                    assert!(panel.bounds.contains(r.pos));
+                    assert!(r.pos.x + r.size.x <= panel.input.pos.x + panel.input.size.x);
+                    assert!(r.pos.y + r.size.y <= panel.row(2).pos.y - 24.);
+                    assert!(panel
+                        .buttons()
+                        .take(i)
+                        .all(|(_, prev)| prev.pos.x + prev.size.x <= r.pos.x
+                            || prev.pos.y + prev.size.y <= r.pos.y));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn filter_taps_keep_other_choices_and_skip_the_gap() {
         for (width, height) in [(390., 844.), (1024., 768.)] {
-            let panel = Panel::new(rect(dvec2(0., 0.), width, height));
+            let panel = Panel::new(rect(dvec2(0., 0.), width, height), Default::default());
             let mut query = Query::default();
             let photos = panel.segment(2, 0, 3);
             panel.change(

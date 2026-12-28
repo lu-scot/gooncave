@@ -19,8 +19,8 @@ mod handlers;
 mod site_keys;
 mod validation;
 pub use handlers::{
-    account_create, account_detect, account_removal, account_remove, account_test, account_update,
-    AccountDetection, AccountRemoval, AccountWrite,
+    account_create, account_detect, account_removal, account_remove, account_sign_in, account_test,
+    account_update, AccountDetection, AccountRemoval, AccountWrite,
 };
 use handlers::{create, detect, removal, remove, sign_in, test, update};
 pub(crate) use {site_keys::*, validation::*};
@@ -108,19 +108,31 @@ fn site_row(r: &Row, key: Option<String>, cookie: Option<String>) -> rusqlite::R
     Ok(site)
 }
 pub(crate) async fn sites(db: &Database) -> Result<Vec<Site>> {
+    Ok(sites_with_favorite_revisions(db)
+        .await?
+        .into_iter()
+        .map(|(site, _)| site)
+        .collect())
+}
+
+fn row_with_favorite_revision(r: &Row) -> rusqlite::Result<(Site, String)> {
+    Ok((row(r)?, r.get("favorite_account_revision")?))
+}
+
+pub(crate) async fn sites_with_favorite_revisions(db: &Database) -> Result<Vec<(Site, String)>> {
     db.call(|c| {
         let mut s = c.prepare(
             "SELECT * FROM user_booru_sites WHERE user_id=?1 ORDER BY name COLLATE NOCASE,id LIMIT ?2",
         )?;
         let rows = s
-            .query_map(params![OWNER_ID, (MAX_SITES + 1) as i64], row)?
+            .query_map(params![OWNER_ID, (MAX_SITES + 1) as i64], row_with_favorite_revision)?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         if rows.len() > MAX_SITES {
             return Err(Error::Invalid(format!(
                 "Use at most {MAX_SITES} booru sites."
             )));
         }
-        for site in &rows {
+        for (site, _) in &rows {
             if !ENGINES.contains(&site.engine.as_str()) {
                 return Err(Error::Storage("Unknown saved booru engine.".into()));
             }
@@ -134,15 +146,22 @@ pub(crate) async fn site(db: &Database, id: String) -> Result<Option<Site>> {
     load_site(db, id, row).await
 }
 
+pub(crate) async fn site_with_favorite_revision(
+    db: &Database,
+    id: String,
+) -> Result<Option<(Site, String)>> {
+    load_site(db, id, row_with_favorite_revision).await
+}
+
 pub(crate) async fn media_site(db: &Database, id: String) -> Result<Option<Site>> {
     load_site(db, id, |r| site_row(r, None, None)).await
 }
 
-async fn load_site(
+async fn load_site<T: Send + 'static>(
     db: &Database,
     id: String,
-    read: fn(&Row) -> rusqlite::Result<Site>,
-) -> Result<Option<Site>> {
+    read: fn(&Row) -> rusqlite::Result<T>,
+) -> Result<Option<T>> {
     db.call(move |c| {
         Ok(c.query_row(
             "SELECT * FROM user_booru_sites WHERE user_id=?1 AND id=?2",

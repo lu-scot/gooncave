@@ -9,6 +9,8 @@ pub struct Preferences {
     pub fullscreen_actions: bool,
     pub pull_fullscreen: bool,
     pub double_tap: crate::viewer::DoubleTap,
+    pub explore_stack_duplicates: bool,
+    pub keep_best_quality: bool,
     pub debug_info: bool,
     pub cache_limit_gb: u64,
     pub video_skip_seconds: u32,
@@ -19,6 +21,12 @@ pub struct Preferences {
     pub(crate) blacklist: Blacklist,
     #[serde(skip)]
     pub order: Order,
+    #[serde(skip)]
+    pub statistics: Option<bool>,
+    #[serde(skip)]
+    pub has_sites: bool,
+    #[serde(skip)]
+    pub keep_all: bool,
 }
 
 #[derive(Clone, Deserialize, Default)]
@@ -65,12 +73,19 @@ impl Blacklist {
 
 impl Preferences {
     pub async fn load(db: &Database) -> Result<Self, String> {
-        let (extra, blacklist, order) = db
+        let (extra, blacklist, order, statistics, has_sites, keep_all) = db
             .call(|conn| {
                 Ok((
                     read_settings(conn, "extra")?,
                     read_settings(conn, "blacklist")?,
                     files::gallery_order(conn)?,
+                    gooncave_core::statistics_choice(conn)?,
+                    conn.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM user_booru_sites WHERE user_id=?1)",
+                        [gooncave_core::db::OWNER_ID],
+                        |row| row.get::<_, bool>(0),
+                    )?,
+                    gooncave_core::keeps_every_file(conn)?,
                 ))
             })
             .await
@@ -78,6 +93,9 @@ impl Preferences {
         let mut settings: Self = serde_json::from_value(extra).map_err(|e| e.to_string())?;
         let blacklist: Blacklist = serde_json::from_value(blacklist).map_err(|e| e.to_string())?;
         settings.blacklist = blacklist;
+        settings.statistics = statistics;
+        settings.has_sites = has_sites;
+        settings.keep_all = keep_all;
         settings.order = match order.as_str() {
             "mtime_desc" => Order::Newest,
             "mtime_asc" => Order::Oldest,
@@ -215,6 +233,20 @@ impl Query {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[tokio::test]
+    async fn library_sync_requires_a_configured_site_even_if_no_credentials_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+        assert!(!Preferences::load(&db).await.unwrap().has_sites);
+        db.call(|conn| {
+            conn.execute("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
+                VALUES ('11111111-2222-3333-4444-555555555555',?1,'Test','e621','https://example.invalid',0,1,0,'now','now')",
+                [gooncave_core::db::OWNER_ID])?;
+            Ok(())
+        }).await.unwrap();
+        assert!(Preferences::load(&db).await.unwrap().has_sites);
+    }
+
     #[tokio::test]
     async fn remembers_order_but_not_search_or_seed() {
         let dir = tempfile::tempdir().unwrap();

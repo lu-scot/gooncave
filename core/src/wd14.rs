@@ -47,6 +47,11 @@ pub(crate) fn routes() -> Router<Database> {
 }
 
 pub(crate) async fn status(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(tagging_status(&db).await?))
+}
+
+/// Reads the local model availability, download progress and tagging counts.
+pub async fn tagging_status(db: &Database) -> Result<Value> {
     let (enabled, total, completed) = db
         .call(|c| {
             let (total, completed) = wd14_store::counts(c, crate::media::unreadable_extensions())?;
@@ -54,10 +59,10 @@ pub(crate) async fn status(State(db): State<Database>) -> Result<Json<Value>> {
         })
         .await?;
     let progress = db.wd14.progress.lock().await.clone();
-    Ok(Json(
+    Ok(
         json!({"available":wd14_model::available(),"enabled":enabled,"modelBytes":wd14_model::model_bytes(),"model":wd14_model::REPOSITORY,
         "total":total,"completed":completed,"state":progress["state"],"downloadedBytes":progress["downloadedBytes"],"failed":progress["failed"],"error":progress["error"]}),
-    ))
+    )
 }
 
 async fn toggle(State(db): State<Database>, Json(body): Json<Value>) -> Result<Json<Value>> {
@@ -67,6 +72,11 @@ async fn toggle(State(db): State<Database>, Json(body): Json<Value>) -> Result<J
         .and_then(|o| o.get("enabled"))
         .and_then(Value::as_bool)
         .ok_or_else(|| Error::Invalid("Choose whether to enable automatic tagging.".into()))?;
+    Ok(Json(set_tagging_enabled(&db, enabled).await?))
+}
+
+/// Persists the local choice and wakes or cancels the existing tagging worker.
+pub async fn set_tagging_enabled(db: &Database, enabled: bool) -> Result<Value> {
     if enabled && !wd14_model::available() {
         return Err(Error::Unavailable(wd14_model::UNAVAILABLE));
     }
@@ -78,10 +88,10 @@ async fn toggle(State(db): State<Database>, Json(body): Json<Value>) -> Result<J
         *db.wd14.progress.lock().await = json!({"state":if enabled {"starting"} else {"idle"},"downloadedBytes":0,"failed":0,"error":null});
     }
     db.wd14.wake.notify_one();
-    status(State(db)).await
+    tagging_status(db).await
 }
 
-pub(crate) async fn watch(db: Database) {
+pub async fn watch(db: Database) {
     loop {
         let generation = *db.wd14.cancel.borrow();
         let enabled = match db.call(|c| wd14_store::enabled(c)).await {

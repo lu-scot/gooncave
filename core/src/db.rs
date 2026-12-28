@@ -409,7 +409,7 @@ impl Database {
 
     pub async fn profile(&self) -> Result<Value> {
         self.call(|connection| {
-            let statistics = read_setting(connection, crate::sync::ACTIVITY_CONSENT, &Value::Null)?.as_bool();
+            let statistics = crate::statistics_choice(connection)?;
             Ok(connection.query_row(
                 "SELECT id, username, library_root, created_at, updated_at FROM users WHERE id = ?1",
                 [OWNER_ID],

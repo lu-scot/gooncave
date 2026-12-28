@@ -1,0 +1,51 @@
+id: app.gooncave.nativepreview
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: gooncave-preview
+finish-args:
+  - --share=ipc
+  - --share=network
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-download
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+modules:
+  - name: gooncave-native
+    buildsystem: simple
+    build-options:
+      build-args:
+        - --share=network
+        - --filesystem=~/.cache/gooncave-native-flatpak-cargo:create
+    build-commands:
+      - |
+        set -eu
+        export CARGO_HOME="$HOME/.cache/gooncave-native-flatpak-cargo/home"
+        export CARGO_TARGET_DIR="$HOME/.cache/gooncave-native-flatpak-cargo/target"
+        export MAKEPAD_PACKAGE_DIR=/app/share/gooncave/makepad
+        export MAKEPAD_APP_ICON_512=/app/share/icons/hicolor/512x512/apps/app.gooncave.nativepreview.png
+        cargo clean --release --locked -p gooncave-core -p gooncave-native
+        cargo build --release --locked -p gooncave-native
+        bash native/flatpak/install.sh "$CARGO_TARGET_DIR/release/gooncave-native"
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - .git
+          - .claude
+          - .flatpak-builder
+          - target
+          - node_modules
+          - frontend/node_modules
+          - desktop/electron/node_modules
+          - ios/node_modules
+          - ios/src-tauri/gen
+          - ios/src-tauri/icons
+          - storage
+          - flatpak-build
+          - flatpak-repo

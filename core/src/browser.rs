@@ -42,6 +42,11 @@ pub(crate) fn get() -> Option<&'static dyn Browser> {
     BROWSER.get().map(|browser| browser.as_ref())
 }
 
+/// Whether this shell has registered a browser engine.
+pub fn available() -> bool {
+    get().is_some()
+}
+
 /// A site whose pages only a browser engine can load.
 pub struct Site {
     pub name: &'static str,

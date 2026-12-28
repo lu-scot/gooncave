@@ -1,6 +1,58 @@
 use super::*;
 use crate::booru_http::allows_local_sites;
 
+#[tokio::test]
+async fn native_original_settings_match_http_and_preserve_omitted_values() {
+    let root = tempfile::tempdir().unwrap();
+    let db = Database::open(&root.path().join("data"), &root.path().join("library")).unwrap();
+    let initial = read_orig_settings(&db).await.unwrap();
+    let Json(http_initial) = get_settings(State(db.clone())).await.unwrap();
+    assert_eq!(initial, http_initial);
+    assert_eq!(initial["keepAll"], DEFAULT_KEEP_ALL);
+    assert_eq!(initial["folderConnected"], false);
+
+    let saved = save_orig_settings(&db, json!({"upload": true, "keepAll": false}))
+        .await
+        .unwrap();
+    assert_eq!(saved["upload"], true);
+    assert_eq!(saved["keepAll"], false);
+    let saved = save_orig_settings(&db, json!({"keepAll": true}))
+        .await
+        .unwrap();
+    assert_eq!(
+        saved["upload"], true,
+        "omitting upload keeps its current value"
+    );
+    assert_eq!(saved["keepAll"], true);
+    assert!(matches!(
+        save_orig_settings(&db, json!({"upload": "false"})).await,
+        Err(Error::Invalid(_))
+    ));
+    assert_eq!(
+        read_orig_settings(&db).await.unwrap(),
+        saved,
+        "invalid input changes nothing"
+    );
+
+    for keep_all in [false, true] {
+        let native = preview_orig_settings(&db, keep_all).await.unwrap();
+        let Json(http) = preview(
+            State(db.clone()),
+            Query(HashMap::from([(
+                "keepAll".to_owned(),
+                keep_all.to_string(),
+            )])),
+        )
+        .await
+        .unwrap();
+        assert_eq!(native, http);
+        for kind in ["download", "free", "staying"] {
+            assert_eq!(native[kind]["files"], 0);
+            assert_eq!(native[kind]["bytes"], 0);
+        }
+    }
+}
+
 /// `REMOTE_MOTION` is shared by the whole test binary; tests that take its permits run one
 /// at a time so they never see each other's.
 static MOTION_TESTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
@@ -774,7 +826,19 @@ async fn a_file_from_another_device_shows_then_opens_from_the_sync_folder() {
     );
 
     let id = b.value("SELECT id FROM files").await.unwrap();
-    fetch(&b.db, &id).await.unwrap();
+    let opened = crate::files::open_original(&b.db, id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    let exported = crate::files::original_for_export(&b.db, id.clone())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(opened, exported);
+    assert_eq!(
+        std::fs::read(opened).unwrap(),
+        std::fs::read(&files.first).unwrap()
+    );
     let path = b
         .value("SELECT path FROM files WHERE location_type = 'LOCAL'")
         .await
@@ -788,6 +852,17 @@ async fn a_file_from_another_device_shows_then_opens_from_the_sync_folder() {
         count(&b, "SELECT CAST(count(*) AS TEXT) FROM files").await,
         "1"
     );
+    release_original(&b.db, &id).await.unwrap();
+    assert!(
+        !Path::new(&path).exists(),
+        "closing frees the downloaded original"
+    );
+    assert_eq!(
+        b.value("SELECT location_type FROM files").await.as_deref(),
+        Some("REMOTE")
+    );
+    release_original(&b.db, &id).await.unwrap();
+    release_original(&b.db, "missing").await.unwrap();
 }
 
 /// A server that takes connections and never answers, like a folder that cannot be reached.
@@ -1479,6 +1554,27 @@ async fn a_download_the_system_still_runs_at_launch_is_not_started_again() {
 }
 
 #[tokio::test]
+async fn native_keep_and_http_share_the_same_pin_and_preserve_an_existing_original() {
+    let files = fixtures();
+    let a = Device::open("http://127.0.0.1:1/dav/", &[("local.png", &files.first)]).await;
+    choose(&a, json!({"keepAll": false})).await;
+    let id = a.value("SELECT id FROM files").await.unwrap();
+    assert!(!file_keep(&a.db, id.clone()).await.unwrap().kept);
+    let status = set_file_keep(&a.db, id.clone(), true).await.unwrap();
+    assert!(status.kept);
+    let Json(response) = get_keep(State(a.db.clone()), axum::extract::Path(id.clone()))
+        .await
+        .unwrap();
+    assert_eq!(response, json!({"kept":true,"locationType":"LOCAL"}));
+    let status = set_file_keep(&a.db, id, false).await.unwrap();
+    assert!(!status.kept);
+    assert_eq!(status.location_type, "LOCAL");
+    assert!(a.db.library().root.join("local.png").exists());
+    assert!(file_keep(&a.db, "missing".into()).await.is_err());
+    assert!(set_file_keep(&a.db, "missing".into(), true).await.is_err());
+}
+
+#[tokio::test]
 async fn a_file_no_longer_kept_is_taken_from_the_system() {
     let recorder = Arc::new(Recorder::default());
     let (b, _dav, ..) = waiting_downloads(&recorder).await;
@@ -2104,6 +2200,16 @@ async fn closing_a_file_frees_the_original_that_opening_it_downloaded_unless_kep
     );
 
     a.sql("DELETE FROM kept_files").await;
+    choose(&a, json!({"keepAll": true})).await;
+    a.db.originals.opened(&id);
+    a.db.originals.downloaded_by_opening(&id);
+    release_original(&a.db, &id).await.unwrap();
+    assert!(
+        a.db.library().root.join("liked.png").exists(),
+        "Keep all retains it"
+    );
+
+    choose(&a, json!({"keepAll": false})).await;
     a.db.originals.opened(&id);
     a.db.originals.downloaded_by_opening(&id);
     close(&a.db, &id).await.unwrap();

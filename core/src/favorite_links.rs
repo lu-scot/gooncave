@@ -71,6 +71,10 @@ pub(crate) fn note_request(path: &str) {
     if polled(path) {
         return;
     }
+    note_activity();
+}
+
+pub fn note_activity() {
     let started = STARTED.get_or_init(Instant::now);
     LAST_REQUEST.store(started.elapsed().as_millis() as u64, Ordering::Relaxed);
 }

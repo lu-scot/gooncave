@@ -110,7 +110,7 @@ impl Chrome {
     }
 
     pub(in crate::app) fn panel(&self, frame: Rect) -> Panel {
-        let mut panel = Panel::new(frame);
+        let mut panel = Panel::new(frame, self.actions);
         let shift = (1. - self.search_progress()) * panel.bounds.size.y;
         panel.input.pos.y += shift;
         panel.bounds.pos.y += shift;
@@ -131,7 +131,7 @@ impl Chrome {
         };
         let (closing, size) = match layer {
             Layer::Drawer => (self.drawer, menu_width(frame.size.x)),
-            Layer::Search => (self.filters, Panel::new(frame).bounds.size.y),
+            Layer::Search => (self.filters, Panel::new(frame, self.actions).bounds.size.y),
         };
         if size > 0. {
             self.motion.drag = Some(Drag {

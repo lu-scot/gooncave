@@ -147,3 +147,29 @@ async fn matches_python_reference_images() {
         }
     }
 }
+
+#[tokio::test]
+async fn native_tagging_toggle_persists_and_cancels_the_previous_generation() {
+    let temporary = tempfile::tempdir().unwrap();
+    let db = Database::open(
+        &temporary.path().join("data"),
+        &temporary.path().join("library"),
+    )
+    .unwrap();
+    let before = tagging_status(&db).await.unwrap();
+    assert_eq!(before["enabled"], false);
+    let generation = *db.wd14.cancel.borrow();
+    if wd14_model::available() {
+        let enabled = set_tagging_enabled(&db, true).await.unwrap();
+        assert_eq!(enabled["enabled"], true);
+        assert_eq!(enabled["state"], "starting");
+        assert_ne!(*db.wd14.cancel.borrow(), generation);
+    } else {
+        assert!(set_tagging_enabled(&db, true).await.is_err());
+        assert_eq!(*db.wd14.cancel.borrow(), generation);
+    }
+    let stopped = set_tagging_enabled(&db, false).await.unwrap();
+    assert_eq!(stopped["enabled"], false);
+    assert_eq!(stopped["state"], "idle");
+    assert_eq!(tagging_status(&db).await.unwrap()["enabled"], false);
+}

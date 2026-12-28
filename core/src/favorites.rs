@@ -25,8 +25,8 @@ mod actions;
 mod native;
 mod site_sync;
 pub use actions::{
-    favorite_explore_post, resume_explore_favorites, unfavorite_explore_post, ExploreFavorite,
-    ExploreUnfavorite,
+    favorite_explore_post, favorite_imports_need_reconciliation, resume_explore_favorites,
+    unfavorite_explore_post, ExploreFavorite, ExploreUnfavorite,
 };
 pub use native::*;
 pub(crate) use {actions::*, site_sync::*};
@@ -55,7 +55,7 @@ pub(crate) fn decline(
     declined: bool,
 ) -> Result<()> {
     if declined {
-        set_pending(c, site, id, false)?;
+        clear_pending(c, site, id)?;
     }
     let choice = if declined { "removed" } else { "favorite" };
     c.execute(
@@ -87,7 +87,10 @@ pub(crate) fn take_choice(
     if taken && choice == "removed" {
         // An import asked for before the removal would favorite the post again.
         c.execute(
-            "DELETE FROM pending_favorites WHERE user_id=?1 AND site_id=?2 AND remote_id=?3 AND requested_at<?4",
+            "DELETE FROM pending_favorites WHERE user_id=?1 AND site_id=?2 AND remote_id=?3
+             AND requested_at<?4 AND account_revision = (
+               SELECT favorite_account_revision FROM user_booru_sites WHERE user_id=?1 AND id=?2
+             )",
             params![OWNER_ID, site, id, at],
         )?;
     }
@@ -172,41 +175,148 @@ async fn mark_refavorited(
     })
     .await
 }
-/// Records (`true`) or clears (`false`) a favorite whose local import is still owed.
-fn set_pending(c: &rusqlite::Connection, site: &str, id: &str, pending: bool) -> Result<()> {
-    if pending {
-        c.execute(
-            &format!("INSERT INTO pending_favorites (user_id,site_id,remote_id,requested_at) VALUES (?1,?2,?3,{}) ON CONFLICT DO NOTHING", library::NOW),
-            params![OWNER_ID, site, id],
-        )?;
-    } else {
-        c.execute(
-            "DELETE FROM pending_favorites WHERE user_id=?1 AND site_id=?2 AND remote_id=?3",
-            params![OWNER_ID, site, id],
-        )?;
-    }
+fn clear_pending(c: &rusqlite::Connection, site: &str, id: &str) -> Result<()> {
+    c.execute(
+        "DELETE FROM pending_favorites WHERE user_id=?1 AND site_id=?2 AND remote_id=?3
+          AND account_revision = (SELECT favorite_account_revision FROM user_booru_sites
+                                  WHERE user_id=?1 AND id=?2)",
+        params![OWNER_ID, site, id],
+    )?;
     Ok(())
 }
-/// Whether the person still wants a favorite whose import is owed: removing it clears the record.
-async fn is_pending(db: &Database, site: &str, id: &str) -> Result<bool> {
-    let (site, id) = (site.to_owned(), id.to_owned());
-    db.call(move |c| {
-        Ok(c.query_row(
-            "SELECT EXISTS(SELECT 1 FROM pending_favorites WHERE user_id=?1 AND site_id=?2 AND remote_id=?3)",
-            params![OWNER_ID, site, id],
-            |r| r.get(0),
-        )?)
-    })
-    .await
+
+#[derive(Clone)]
+struct FavoriteIntent {
+    revision: String,
+    id: String,
 }
-/// Imports an owed favorite. `None` when the person removed it meanwhile.
+
+fn pending(c: &rusqlite::Connection, site: &str, post: &str) -> Result<Option<FavoriteIntent>> {
+    use rusqlite::OptionalExtension;
+    Ok(c.query_row(
+        "SELECT p.account_revision, p.intent_id FROM pending_favorites p
+         JOIN user_booru_sites s ON s.user_id=p.user_id AND s.id=p.site_id
+         WHERE p.user_id=?1 AND p.site_id=?2 AND p.remote_id=?3 AND p.intent_id IS NOT NULL
+           AND p.account_revision=s.favorite_account_revision AND s.enabled",
+        params![OWNER_ID, site, post],
+        |r| {
+            Ok(FavoriteIntent {
+                revision: r.get(0)?,
+                id: r.get(1)?,
+            })
+        },
+    )
+    .optional()?)
+}
+
+fn begin_pending(
+    c: &mut rusqlite::Connection,
+    site: &str,
+    post: &str,
+    revision: &str,
+) -> Result<(FavoriteIntent, bool)> {
+    let tx = c.transaction()?;
+    if !current_account(&tx, site, revision)? {
+        return Err(actions::account_changed());
+    }
+    if let Some(intent) = pending(&tx, site, post)? {
+        return Ok((intent, true));
+    }
+    let intent = FavoriteIntent {
+        revision: revision.to_owned(),
+        id: uuid::Uuid::new_v4().to_string(),
+    };
+    tx.execute(
+        &format!("INSERT INTO pending_favorites
+            (user_id,site_id,remote_id,requested_at,account_revision,intent_id)
+          VALUES (?1,?2,?3,{},?4,?5) ON CONFLICT DO UPDATE SET
+          requested_at=excluded.requested_at, account_revision=excluded.account_revision, intent_id=excluded.intent_id",
+            library::NOW),
+        params![OWNER_ID, site, post, revision, intent.id],
+    )?;
+    tx.commit()?;
+    Ok((intent, false))
+}
+
+fn current_account(c: &rusqlite::Connection, site: &str, revision: &str) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM user_booru_sites
+                       WHERE user_id=?1 AND id=?2 AND favorite_account_revision=?3 AND enabled)",
+        params![OWNER_ID, site, revision],
+        |r| r.get(0),
+    )?)
+}
+
+async fn require_current_account(db: &Database, site: &str, revision: &str) -> Result<()> {
+    let (site, revision) = (site.to_owned(), revision.to_owned());
+    if db
+        .call(move |c| current_account(c, &site, &revision))
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(actions::account_changed())
+    }
+}
+
+async fn finish_pending(
+    db: &Database,
+    site: &str,
+    post: &str,
+    intent: &FavoriteIntent,
+) -> Result<bool> {
+    let (site, post, intent) = (site.to_owned(), post.to_owned(), intent.clone());
+    db.call(move |c| {
+        if !current_account(c, &site, &intent.revision)? {
+            return Err(actions::account_changed());
+        }
+        let deleted = c.execute(
+            "DELETE FROM pending_favorites
+             WHERE user_id=?1 AND site_id=?2 AND remote_id=?3 AND account_revision=?4 AND intent_id=?5",
+            params![OWNER_ID, site, post, intent.revision, intent.id],
+        )?;
+        Ok(deleted != 0)
+    }).await
+}
+
+/// Imports an owed favorite only while the same action and remote account still own its row.
 async fn import_pending<'a>(
     db: &'a Database,
     t: &Transport,
     site: &Site,
     id: &str,
+    intent: &FavoriteIntent,
 ) -> Result<Option<Imported<'a>>> {
-    import(db, t, site, id, None, || is_pending(db, &site.id, id)).await
+    import(db, t, site, id, None, || {
+        let (site, id, token) = (site.id.clone(), id.to_owned(), intent.id.clone());
+        async move {
+            db.call(move |c| Ok(pending(c, &site, &id)?.is_some_and(|intent| intent.id == token)))
+                .await
+        }
+    })
+    .await
+}
+
+#[cfg(test)]
+fn set_pending(c: &mut rusqlite::Connection, site: &str, id: &str, wanted: bool) -> Result<()> {
+    if wanted {
+        let revision: String = c.query_row(
+            "SELECT favorite_account_revision FROM user_booru_sites WHERE user_id=?1 AND id=?2",
+            params![OWNER_ID, site],
+            |r| r.get(0),
+        )?;
+        begin_pending(c, site, id, &revision)?;
+    } else {
+        clear_pending(c, site, id)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+async fn is_pending(db: &Database, site: &str, post: &str) -> Result<bool> {
+    let (site, post) = (site.to_owned(), post.to_owned());
+    db.call(move |c| Ok(pending(c, &site, &post)?.is_some()))
+        .await
 }
 pub(crate) struct Job {
     runner: tokio::sync::Mutex<()>,

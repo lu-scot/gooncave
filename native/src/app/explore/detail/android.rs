@@ -5,7 +5,15 @@ use jni::{
     objects::JObject,
 };
 
-pub(super) fn share_link(url: &str) -> Result<(), String> {
+pub(in crate::app) fn share_link(url: &str) -> Result<(), String> {
+    share(jni_str!("shareExplorePost"), url)
+}
+
+pub(in crate::app) fn share_original(path: &str) -> Result<(), String> {
+    share(jni_str!("shareOriginal"), path)
+}
+
+fn share(method: &'static jni::strings::JNIStr, value: &str) -> Result<(), String> {
     vm()?
         .attach_current_thread_for_scope(|env| -> JavaResult<()> {
             let result = (|| {
@@ -15,10 +23,10 @@ pub(super) fn share_link(url: &str) -> Result<(), String> {
                 }
                 // Borrow the Activity reference for this call. Android owns the queued UI work.
                 let activity = unsafe { env.as_cast_raw::<JObject>(&raw)? };
-                let url = env.new_string(url)?;
+                let url = env.new_string(value)?;
                 env.call_method(
                     &*activity,
-                    jni_str!("shareExplorePost"),
+                    method,
                     jni_sig!("(Ljava/lang/String;)V"),
                     &[(&url).into()],
                 )?;

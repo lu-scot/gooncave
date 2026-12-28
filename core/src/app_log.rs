@@ -365,6 +365,11 @@ async fn jobs(db: &Database) -> Vec<String> {
 }
 
 async fn report(State(db): State<Database>) -> Json<Value> {
+    Json(read_report(&db).await)
+}
+
+/// Returns redacted diagnostics and background job state for the issue-report screen.
+pub async fn read_report(db: &Database) -> Value {
     let log = match DIRECTORY.get().cloned() {
         Some(directory) => tokio::task::spawn_blocking(move || report_log(&directory))
             .await
@@ -374,15 +379,15 @@ async fn report(State(db): State<Database>) -> Json<Value> {
     let schema = crate::db::MIGRATIONS
         .last()
         .map_or("none", |(name, _)| name.trim_end_matches(".sql"));
-    Json(json!({
+    json!({
         "version": version(),
         "commit": commit(),
         "platform": platform(),
         "schema": schema,
-        "jobs": jobs(&db).await,
+        "jobs": jobs(db).await,
         "log": log,
         "logging": LOGGING.load(Ordering::Relaxed),
-    }))
+    })
 }
 
 #[derive(Deserialize)]
@@ -391,20 +396,25 @@ struct Logging {
 }
 
 async fn logging(Json(choice): Json<Logging>) -> Result<Json<Value>, (StatusCode, String)> {
-    let directory = DIRECTORY.get().cloned();
-    tokio::task::spawn_blocking(move || set_logging(directory.as_deref(), choice.enabled))
+    let enabled = set_report_logging(choice.enabled)
         .await
-        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map_err(|error| (StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    Ok(Json(json!({ "logging": enabled })))
+}
+
+/// Saves the device-local logging choice and returns the effective value.
+pub async fn set_report_logging(enabled: bool) -> Result<bool, String> {
+    let directory = DIRECTORY.get().cloned();
+    tokio::task::spawn_blocking(move || set_logging(directory.as_deref(), enabled))
+        .await
+        .map_err(|error| error.to_string())?
         .map_err(|error| {
-            (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                format!(
-                    "The log setting could not be saved: {}",
-                    clean(&error.to_string())
-                ),
+            format!(
+                "The log setting could not be saved: {}",
+                clean(&error.to_string())
             )
         })?;
-    Ok(Json(json!({ "logging": choice.enabled })))
+    Ok(enabled)
 }
 
 #[derive(Deserialize)]

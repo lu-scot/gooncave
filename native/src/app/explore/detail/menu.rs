@@ -24,15 +24,29 @@ pub(super) struct Layout {
     panel: Rect,
     rows: Vec<(Rect, Action, &'static str)>,
     can_vote: bool,
+    can_favorite: bool,
 }
 
 impl Layout {
-    fn new(more: Rect, width: f64, supports_vote: bool, can_vote: bool) -> Self {
-        let options: &[_] = if supports_vote {
-            &[VOTE_UP, VOTE_DOWN, SHARE]
-        } else {
-            &[SHARE]
-        };
+    fn new(
+        more: Rect,
+        width: f64,
+        supports_vote: bool,
+        can_vote: bool,
+        can_favorite: bool,
+        quick: Quick,
+    ) -> Self {
+        let options: Vec<_> = [
+            (Quick::Favorite, (Action::Favorite, "Favorite")),
+            (Quick::Vote, VOTE_UP),
+            (Quick::Vote, VOTE_DOWN),
+            (Quick::Share, SHARE),
+        ]
+        .into_iter()
+        .filter_map(|(kind, row)| {
+            (kind != quick && (kind != Quick::Vote || supports_vote)).then_some(row)
+        })
+        .collect();
         let row_count = options.len() as f64;
         let height = 2. * PADDING + ROW_HEIGHT * row_count + ROW_GAP * (row_count - 1.);
         let panel = within(
@@ -57,15 +71,19 @@ impl Layout {
             panel,
             rows,
             can_vote,
+            can_favorite,
         }
     }
 
     pub(super) fn move_focus(&self, current: Option<Action>, step: isize) -> Option<Action> {
-        let options: &[Action] = if self.can_vote {
-            &[VOTE_UP.0, VOTE_DOWN.0, SHARE.0]
-        } else {
-            &[SHARE.0]
-        };
+        let options: Vec<_> = self
+            .rows
+            .iter()
+            .filter_map(|(_, action, _)| self.enabled(*action).then_some(*action))
+            .collect();
+        if options.is_empty() {
+            return None;
+        }
         let index = current.and_then(|action| options.iter().position(|choice| *choice == action));
         Some(
             options[index.map_or(0, |i| {
@@ -74,18 +92,86 @@ impl Layout {
         )
     }
 
+    fn enabled(&self, action: Action) -> bool {
+        match action {
+            Action::Vote(_) => self.can_vote,
+            Action::Favorite => self.can_favorite,
+            _ => true,
+        }
+    }
+
     pub(super) fn contains(&self, point: Vec2d) -> bool {
         self.panel.contains(point)
     }
 
     pub(super) fn action_at(&self, hit: impl Fn(Rect) -> bool) -> Option<Action> {
-        self.rows
-            .iter()
-            .find_map(|(bounds, action, _)| hit(*bounds).then_some(*action))
+        self.rows.iter().find_map(|(bounds, action, _)| {
+            (self.enabled(*action) && hit(*bounds)).then_some(*action)
+        })
     }
 }
 
 impl Gallery {
+    pub(super) fn draw_post_shortcut(&mut self, cx: &mut Cx2d, frame: Rect, detail: &Detail) {
+        let Some(bounds) = detail.shortcut_bounds(frame) else {
+            return;
+        };
+        let colors = self.palette();
+        let post = &self.explore.posts[detail.index];
+        let enabled = match detail.shortcut {
+            Quick::Favorite => self.explore.can_favorite(post),
+            Quick::Vote => self.can_vote_on(post),
+            _ => true,
+        };
+        let hover = enabled && detail.hover.is_some_and(|p| bounds.contains(p));
+        let active = detail.shortcut == Quick::Favorite && post.favorited;
+        self.capsule.color = Vec4f::from_u32(if active {
+            colors.primary
+        } else if hover {
+            colors.button_hover
+        } else {
+            colors.muted
+        });
+        self.capsule.draw_abs(cx, bounds);
+        let ink = if active {
+            colors.primary_foreground
+        } else if enabled {
+            colors.foreground
+        } else {
+            colors.foreground & 0xffffff66
+        };
+        let origin = bounds.pos + dvec2(12., 12.);
+        let icon = match detail.shortcut {
+            Quick::Favorite if active => &mut self.explore_filled_heart_icon,
+            Quick::Favorite => &mut self.account_heart_icon,
+            Quick::Share => &mut self.explore_share_icon,
+            Quick::Vote => {
+                self.surface.color = Vec4f::from_u32(colors.outline);
+                self.surface
+                    .draw_abs(cx, within(bounds.pos + dvec2(47.5, 12.), 1., 24.));
+                for (i, score) in [1, -1].into_iter().enumerate() {
+                    let voted = post.voted == Some(score);
+                    let glyph = match (i, voted) {
+                        (0, true) => &mut self.explore_vote_up_filled_icon,
+                        (0, false) => &mut self.explore_vote_up_icon,
+                        (_, true) => &mut self.explore_vote_down_filled_icon,
+                        (_, false) => &mut self.explore_vote_down_icon,
+                    };
+                    chrome::glyph(
+                        cx,
+                        glyph,
+                        origin + dvec2(i as f64 * 48., 0.),
+                        24.,
+                        if voted { colors.primary } else { ink },
+                    );
+                }
+                return;
+            }
+            _ => return,
+        };
+        chrome::glyph(cx, icon, origin, 24., ink);
+    }
+
     pub(super) fn draw_explore_post_menu(&mut self, cx: &mut Cx2d, frame: Rect) {
         let Some(detail) = &self.explore.detail else {
             return;
@@ -93,15 +179,17 @@ impl Gallery {
         let Some(more) = detail.visible_more_bounds(frame, self.settings.fullscreen_actions) else {
             return;
         };
+        let colors = self.palette();
         let hover_more = detail.hover.is_some_and(|p| more.contains(p));
         if detail.fullscreen {
             self.capsule.color = Vec4f::from_u32(if hover_more { 0x383838ff } else { 0x2e2e2e9e });
             self.capsule.draw_abs(cx, more);
         } else if detail.menu_open || hover_more {
+            self.explore_menu_corner.color = Vec4f::from_u32(colors.primary);
             self.explore_menu_corner.color.w = if detail.menu_open { 9. } else { 10. };
             self.explore_menu_corner.draw_abs(cx, more);
         } else {
-            self.capsule.color = Vec4f::from_u32(0xffc87cff);
+            self.capsule.color = Vec4f::from_u32(colors.primary);
             self.capsule.draw_abs(cx, more);
         }
         let icon = if detail.fullscreen { 17.6 } else { 24. };
@@ -113,7 +201,7 @@ impl Gallery {
             if detail.fullscreen {
                 0xffffffff
             } else {
-                0x634000ff
+                colors.primary_foreground
             },
         );
         if !detail.menu_open {
@@ -131,14 +219,38 @@ impl Gallery {
             .find(|site| site.id == post.site_id);
         let supports_vote = site.is_some_and(|site| site.supports_vote);
         let can_vote = self.can_vote_on(post);
-        let max_label = if supports_vote { VOTE_DOWN.1 } else { SHARE.1 };
+        let quick = if detail.fullscreen {
+            Quick::None
+        } else {
+            detail.shortcut
+        };
+        let max_label = if supports_vote && quick != Quick::Vote {
+            VOTE_DOWN.1
+        } else if quick != Quick::Favorite {
+            "Favorite"
+        } else {
+            SHARE.1
+        };
         let width =
             tags::measure(cx, &mut self.menu_text, max_label) + ROW_CONTENT_INSETS + 2. * PADDING;
-        let menu = Layout::new(more, width, supports_vote, can_vote);
+        let menu = Layout::new(
+            more,
+            width,
+            supports_vote,
+            can_vote,
+            self.explore.can_favorite(post),
+            quick,
+        );
         let focus = menu.move_focus(detail.menu_focus, 0);
+        self.explore_menu_row.color = Vec4f::from_u32(colors.button_hover);
+        self.explore_menu_focus.color = Vec4f::from_u32(colors.ring);
         self.explore_menu_surface.draw_abs(cx, menu.panel);
         for (bounds, action, label) in &menu.rows {
             let (icon, enabled, active) = match action {
+                Action::Favorite if post.favorited => {
+                    (&mut self.explore_filled_heart_icon, menu.can_favorite, true)
+                }
+                Action::Favorite => (&mut self.account_heart_icon, menu.can_favorite, false),
                 Action::Vote(1) if post.voted == Some(1) => {
                     (&mut self.explore_vote_up_filled_icon, can_vote, true)
                 }
@@ -150,11 +262,11 @@ impl Gallery {
                 _ => (&mut self.explore_share_icon, true, false),
             };
             let ink = if active {
-                0xffc87cff
+                colors.primary
             } else if enabled {
-                0xffffffff
+                colors.foreground
             } else {
-                0xffffff66
+                colors.foreground & 0xffffff66
             };
             if enabled && detail.hover.is_some_and(|p| bounds.contains(p)) {
                 self.explore_menu_row.draw_abs(cx, *bounds);
@@ -193,13 +305,36 @@ mod tests {
             let more = detail.visible_more_bounds(frame, true).unwrap();
             assert_eq!(more.size, toggle.size);
             assert_eq!(more.pos + dvec2(more.size.x + 8., 0.), toggle.pos);
-            assert!(detail.favorite_bounds(frame).is_none());
+            assert!(detail.shortcut_bounds(frame).is_none());
             detail.toggle_fullscreen();
             assert_eq!(
                 detail.visible_more_bounds(frame, false),
                 Some(more_bounds(frame))
             );
         }
+    }
+
+    #[test]
+    fn post_menu_excludes_the_pinned_group_and_skips_disabled_buttons() {
+        use Action::{Favorite, ShareLink, Vote};
+        let more = more_bounds(within(dvec2(0., 0.), 390., 844.));
+        for (quick, expected) in [
+            (Quick::None, vec![Favorite, Vote(1), Vote(-1), ShareLink]),
+            (Quick::Vote, vec![Favorite, ShareLink]),
+            (Quick::Share, vec![Favorite, Vote(1), Vote(-1)]),
+            (Quick::Favorite, vec![Vote(1), Vote(-1), ShareLink]),
+        ] {
+            let layout = Layout::new(more, 146., true, true, true, quick);
+            let mut action = None;
+            for expected_action in expected {
+                action = layout.move_focus(action, 1);
+                assert_eq!(action, Some(expected_action));
+            }
+            assert_eq!(layout.move_focus(action, 1), layout.move_focus(None, 0));
+        }
+        let disabled = Layout::new(more, 146., true, false, false, Quick::Share);
+        assert!(disabled.move_focus(None, 1).is_none());
+        assert!(disabled.action_at(|_| true).is_none());
     }
 
     #[test]
@@ -210,14 +345,14 @@ mod tests {
         ] {
             let more = more_bounds(frame);
             assert_eq!(more.pos + dvec2(more.size.x, 0.), end);
-            let menu = Layout::new(more, 146., true, true);
+            let menu = Layout::new(more, 146., true, true, true, Quick::Favorite);
             assert_eq!(menu.panel.size.y, 162.);
             assert_eq!(menu.move_focus(None, 0), Some(Action::Vote(1)));
             assert_eq!(
                 menu.move_focus(Some(Action::Vote(1)), -1),
                 Some(Action::ShareLink)
             );
-            let unavailable = Layout::new(more, 146., true, false);
+            let unavailable = Layout::new(more, 146., true, false, true, Quick::Favorite);
             assert_eq!(unavailable.move_focus(None, 0), Some(Action::ShareLink));
             for (offset, action) in [
                 (142., Action::Vote(1)),
@@ -227,7 +362,7 @@ mod tests {
                 let point = end - dvec2(50., offset);
                 assert_eq!(menu.action_at(|row| row.contains(point)), Some(action));
             }
-            let menu = Layout::new(more, 90., false, false);
+            let menu = Layout::new(more, 90., false, false, true, Quick::Favorite);
             assert_eq!(
                 menu.action_at(|row| row.contains(end - dvec2(50., 42.))),
                 Some(Action::ShareLink)

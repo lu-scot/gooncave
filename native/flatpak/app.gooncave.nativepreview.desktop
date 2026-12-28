@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=GoonCave Preview
+Comment=Your booru favorites in one local library
+Exec=gooncave-preview
+Icon=app.gooncave.nativepreview
+Terminal=false
+Categories=Graphics;Viewer;

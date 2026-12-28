@@ -44,6 +44,7 @@ jobs:
       relevant: ${{ steps.filter.outputs.relevant }}
       website: ${{ steps.filter.outputs.website }}
       flatpak: ${{ steps.filter.outputs.flatpak }}
+      native-ios: ${{ steps.filter.outputs.native-ios }}
       ios: ${{ steps.filter.outputs.ios }}
       ios-tests: ${{ steps.filter.outputs.ios-tests }}
       memory: ${{ steps.filter.outputs.memory }}
@@ -69,6 +70,8 @@ jobs:
               - .github/workflows/ci.yml
               - .github/workflows/flatpak.yml
               - frontend/**
+              - native/scripts/generate-appearance.mjs
+              - native/src/appearance.rs
               - core/**
               - desktop/**
               - Cargo.toml
@@ -88,6 +91,21 @@ jobs:
               - .github/workflows/flatpak.yml
               - core/**
               - desktop/**
+              - Cargo.toml
+              - Cargo.lock
+              - rust-toolchain.toml
+            native-ios:
+              - .github/workflows/ci.yml
+              - .github/workflows/native-ios.yml
+              - native/**
+              - core/**
+              - ios/src-tauri/src/browser.rs
+              - ios/src-tauri/src/media.rs
+              - ios/src-tauri/src/motion.rs
+              - ios/src-tauri/src/photos.rs
+              - ios/PhotoLibrary/**
+              - ios/scripts/build-photo-library.sh
+              - desktop/icons/app-icon-512.png
               - Cargo.toml
               - Cargo.lock
               - rust-toolchain.toml
@@ -154,7 +172,7 @@ jobs:
       - name: Install native linker dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends libasound2-dev libpulse-dev libdrm-dev libx11-dev libxcursor-dev libxkbcommon-dev libwayland-dev libssl-dev
+          sudo apt-get install -y --no-install-recommends libasound2-dev libpulse-dev libdrm-dev libx11-dev libxcursor-dev libxkbcommon-dev libwayland-dev libssl-dev libwebkit2gtk-4.1-dev xvfb xauth
 
       - name: Install Rust toolchain
         run: rustup show
@@ -169,6 +187,7 @@ jobs:
         run: |
           cargo fmt -p gooncave-native --check
           cargo test --locked -p gooncave-native
+          xvfb-run -a cargo test --locked -p gooncave-native webkit_fetches_a_local_page_in_its_origin -- --ignored
 
   core:
     name: Rust core tests and desktop build
@@ -277,6 +296,9 @@ jobs:
 
       - name: Install frontend dependencies
         run: npm ci --prefix frontend
+
+      - name: Check native colours against the frontend theme
+        run: node native/scripts/generate-appearance.mjs --check
 
       - name: Lint frontend
         working-directory: frontend
@@ -563,3 +585,9 @@ jobs:
       skip: ${{ needs.changes.outputs.ios == 'false' }}
       skip-tests: ${{ needs.changes.outputs.ios-tests == 'false' }}
       version: pr-${{ github.event.pull_request.number }}
+
+  native-ios:
+    name: Native iPhone preview
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.native-ios != 'false' }}
+    uses: ./.github/workflows/native-ios.yml

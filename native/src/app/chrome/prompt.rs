@@ -1,5 +1,28 @@
-use super::{glyph, rect, Gallery, CHIP, INK, PRIMARY};
+use super::{glyph, rect, Gallery};
 use makepad_widgets::*;
+
+pub(in crate::app) fn draw_panel(
+    cx: &mut Cx2d,
+    surface: &mut DrawColor,
+    panel: Rect,
+    colors: crate::appearance::Palette,
+) {
+    surface.color = Vec4f::from_u32(colors.outline);
+    surface.draw_abs(cx, panel);
+    surface.color = Vec4f::from_u32(colors.background);
+    surface.draw_abs(
+        cx,
+        Rect {
+            pos: panel.pos + dvec2(1., 1.),
+            size: panel.size - dvec2(2., 2.),
+        },
+    );
+}
+
+pub(in crate::app) enum ConfirmButton<'a> {
+    Primary(&'a str),
+    Destructive(&'a str),
+}
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(in crate::app) enum PromptAction {
@@ -82,7 +105,10 @@ impl Gallery {
         let p = Prompt::new(frame, adding);
         self.surface.color = Vec4f::from_u32(0x00000080);
         self.surface.draw_abs(cx, frame);
-        self.prompt_surface.draw_abs(cx, p.panel);
+        let colors = self.palette();
+        draw_panel(cx, &mut self.suggestion_surface, p.panel, colors);
+        let previous = (self.prompt_title.color, self.bar_text.color);
+        self.prompt_title.color = Vec4f::from_u32(colors.foreground);
         let verb = if adding {
             "Add tags to"
         } else {
@@ -101,29 +127,31 @@ impl Gallery {
         };
         self.prompt_title
             .draw_abs(cx, p.panel.pos + dvec2(offset, 22.), &title);
-        glyph(cx, &mut self.close_icon, p.close.pos, 16., 0xffffffb3);
-        self.capsule.color = Vec4f::from_u32(CHIP);
+        glyph(
+            cx,
+            &mut self.close_icon,
+            p.close.pos,
+            16.,
+            colors.foreground & 0xffffffb3,
+        );
+        self.capsule.color = Vec4f::from_u32(colors.muted);
         self.capsule.draw_abs(cx, p.field);
         self.capsule.draw_abs(cx, p.cancel);
-        self.bar_text.color = Vec4f::from_u32(0xffffffff);
+        self.bar_text.color = Vec4f::from_u32(colors.foreground);
         self.bar_text
             .draw_abs(cx, p.cancel.pos + dvec2(16., 8.), "Cancel");
-        self.capsule.color = Vec4f::from_u32(if self.bulk.can_submit {
-            PRIMARY
-        } else {
-            0x8f7350ff
-        });
+        let opacity = if self.bulk.can_submit { 1. } else { 0.5 };
+        self.capsule.color = Vec4f::from_u32(colors.primary);
+        self.capsule.color.w *= opacity;
         self.capsule.draw_abs(cx, p.apply);
-        self.bar_text.color = Vec4f::from_u32(if self.bulk.can_submit {
-            INK
-        } else {
-            0x41301fff
-        });
+        self.bar_text.color = Vec4f::from_u32(colors.primary_foreground);
+        self.bar_text.color.w *= opacity;
         self.bar_text.draw_abs(
             cx,
             p.apply.pos + dvec2(16., 8.),
             if adding { "Add" } else { "Remove" },
         );
+        (self.prompt_title.color, self.bar_text.color) = previous;
         self.draw_completions(cx, frame, p.field, true);
     }
 }
@@ -227,6 +255,22 @@ impl Confirmation {
 }
 impl Gallery {
     pub(in crate::app) fn confirm_input(&mut self, cx: &mut Cx, event: &Event) {
+        use crate::app::settings::shortcuts::{Context, ShortcutAction};
+        if let Event::KeyDown(key) = event {
+            if !key.is_repeat {
+                match self.shortcut_action(key, Context::Dialog) {
+                    Some(ShortcutAction::DialogConfirm) => {
+                        cx.action(PromptAction::Apply);
+                        return;
+                    }
+                    Some(ShortcutAction::DialogCancel) => {
+                        cx.action(PromptAction::Cancel);
+                        return;
+                    }
+                    _ => {}
+                }
+            }
+        }
         let Some(dialog) = self.dialog.as_mut() else {
             return;
         };
@@ -265,7 +309,6 @@ impl Gallery {
                     && !e.modifiers.alt =>
             {
                 match e.key_code {
-                    KeyCode::ReturnKey | KeyCode::NumpadEnter => cx.action(PromptAction::Apply),
                     KeyCode::Space => cx.action(dialog.focus),
                     KeyCode::Tab => {
                         dialog.focus = if dialog.focus == PromptAction::Apply {
@@ -336,7 +379,14 @@ impl Gallery {
         } else {
             ("Delete files", "Delete")
         };
-        self.draw_confirm_message(cx, frame, title, &message, label, names.as_deref());
+        self.draw_confirm_message(
+            cx,
+            frame,
+            title,
+            &message,
+            ConfirmButton::Destructive(label),
+            names.as_deref(),
+        );
     }
 
     pub(in crate::app) fn draw_confirm_message(
@@ -345,9 +395,14 @@ impl Gallery {
         frame: Rect,
         title: &str,
         message: &str,
-        label: &str,
+        button: ConfirmButton,
         names: Option<&str>,
     ) {
+        let colors = self.palette();
+        let (label, fill, ink) = match button {
+            ConfirmButton::Primary(label) => (label, colors.primary, colors.primary_foreground),
+            ConfirmButton::Destructive(label) => (label, colors.destructive, 0xffffffff),
+        };
         self.surface.color = Vec4f::from_u32(0x00000080);
         self.surface.draw_abs(cx, frame);
         let narrow = frame.size.x < 640.;
@@ -385,7 +440,14 @@ impl Gallery {
                 d.drag = old.drag;
             }
         }
-        self.prompt_surface.draw_abs(cx, d.panel);
+        draw_panel(cx, &mut self.suggestion_surface, d.panel, colors);
+        let previous = (
+            self.prompt_title.color,
+            self.counter.color,
+            self.info_label.color,
+            self.bar_text.color,
+        );
+        self.prompt_title.color = Vec4f::from_u32(colors.foreground);
         let left = |width_text: f64| {
             if narrow {
                 (width - width_text) * 0.5
@@ -396,7 +458,7 @@ impl Gallery {
         let x = left(measure(cx, &mut self.prompt_title, title));
         self.prompt_title
             .draw_abs(cx, d.panel.pos + dvec2(x, 22.), title);
-        self.counter.color = Vec4f::from_u32(super::MUTED);
+        self.counter.color = Vec4f::from_u32(colors.muted_foreground);
         cx.begin_turtle(
             Walk {
                 abs_pos: Some(d.body.pos),
@@ -417,7 +479,7 @@ impl Gallery {
         }
         if !aliases.is_empty() {
             let top = start + 20. * lines.len() as f64 + 4.;
-            self.segment.color = Vec4f::from_u32(0x2e2e2eff);
+            self.segment.color = Vec4f::from_u32(colors.muted);
             self.segment.draw_abs(
                 cx,
                 rect(
@@ -426,7 +488,7 @@ impl Gallery {
                     16. + 20. * aliases.len() as f64,
                 ),
             );
-            self.info_label.color = Vec4f::from_u32(0xffffffff);
+            self.info_label.color = Vec4f::from_u32(colors.foreground);
             for (i, line) in aliases.iter().enumerate() {
                 let y = top + 20. * i as f64 + 10.;
                 if y + 20. < d.body.pos.y || y > d.body.pos.y + d.body.size.y {
@@ -445,7 +507,7 @@ impl Gallery {
         if d.limit > 0. {
             let h = d.body.size.y;
             let thumb = (h * h / (h + d.limit)).max(12.);
-            self.capsule.color = Vec4f::from_u32(super::MUTED);
+            self.capsule.color = Vec4f::from_u32(colors.muted_foreground);
             self.capsule.draw_abs(
                 cx,
                 rect(
@@ -455,16 +517,18 @@ impl Gallery {
                 ),
             );
         }
-        for (action, r, text, color) in [
-            (PromptAction::Apply, d.apply, label, 0xdc2828ff),
-            (PromptAction::Cancel, d.cancel, "Cancel", 0x3b3b3bff),
+        for (action, r, text, color, text_color) in [
+            (PromptAction::Apply, d.apply, label, fill, ink),
+            (
+                PromptAction::Cancel,
+                d.cancel,
+                "Cancel",
+                colors.button,
+                colors.foreground,
+            ),
         ] {
             if d.focus == action {
-                self.confirm_button.color = Vec4f::from_u32(if action == PromptAction::Apply {
-                    0x712424ff
-                } else {
-                    0x916d3fff
-                });
+                self.confirm_button.color = Vec4f::from_u32(colors.ring);
                 self.confirm_button.draw_abs(
                     cx,
                     Rect {
@@ -475,10 +539,16 @@ impl Gallery {
             }
             self.confirm_button.color = Vec4f::from_u32(color);
             self.confirm_button.draw_abs(cx, r);
-            self.bar_text.color = Vec4f::from_u32(0xffffffff);
+            self.bar_text.color = Vec4f::from_u32(text_color);
             let x = (r.size.x - measure(cx, &mut self.bar_text, text)) / 2.;
             self.bar_text.draw_abs(cx, r.pos + dvec2(x, 8.), text);
         }
+        (
+            self.prompt_title.color,
+            self.counter.color,
+            self.info_label.color,
+            self.bar_text.color,
+        ) = previous;
         self.dialog = Some(d);
     }
 }

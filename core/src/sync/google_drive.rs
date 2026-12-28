@@ -37,9 +37,10 @@ fn public(job: &Job) -> Value {
 
 /// Starts a sign-in. The answer's `open` is the page to open in the browser; it is null when the
 /// system shows the page itself. The folder connected now stays connected until this ends well.
-pub(super) async fn start(State(db): State<Database>) -> Result<Json<Value>> {
+pub async fn start_google_sign_in(db: &Database) -> Result<Value> {
     let number = stop_sign_in(&db.sync);
     let google::SignIn { open, granted } = google::sign_in().await?;
+    let db = db.clone();
     let job = db.sync.clone();
     let mut sign_in = current(&job);
     // Another sign-in, or a WebDAV folder, came first.
@@ -69,7 +70,11 @@ pub(super) async fn start(State(db): State<Database>) -> Result<Json<Value>> {
     });
     sign_in.task = Some(task.abort_handle());
     drop(sign_in);
-    Ok(Json(json!({"open": open})))
+    Ok(json!({"open": open}))
+}
+
+pub(super) async fn start(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(start_google_sign_in(&db).await?))
 }
 
 async fn connect(db: &Database, granted: google::Granted) -> Result<()> {
@@ -80,11 +85,73 @@ async fn connect(db: &Database, granted: google::Granted) -> Result<()> {
     Ok(())
 }
 
+/// Returns the pending sign-in state without exposing credentials.
+pub fn google_sign_in_state(db: &Database) -> Value {
+    public(&db.sync)
+}
+
+/// Cancels the pending sign-in and returns the resulting public state.
+pub fn cancel_google_sign_in(db: &Database) -> Value {
+    stop_sign_in(&db.sync);
+    public(&db.sync)
+}
+
 pub(super) async fn state(State(db): State<Database>) -> Json<Value> {
-    Json(public(&db.sync))
+    Json(google_sign_in_state(&db))
 }
 
 pub(super) async fn cancel(State(db): State<Database>) -> Json<Value> {
-    stop_sign_in(&db.sync);
-    Json(public(&db.sync))
+    Json(cancel_google_sign_in(&db))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[tokio::test]
+    async fn starting_sign_in_returns_a_pkce_url_and_cancelling_clears_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::open(
+            &directory.path().join("data"),
+            &directory.path().join("library"),
+        )
+        .unwrap();
+        let result = start_google_sign_in(&db).await.unwrap();
+        let url = reqwest::Url::parse(result["open"].as_str().unwrap()).unwrap();
+        assert_eq!(url.host_str(), Some("accounts.google.com"));
+        let fields: HashMap<_, _> = url.query_pairs().into_owned().collect();
+        assert_eq!(fields["code_challenge_method"], "S256");
+        assert!(!fields["state"].is_empty());
+        let redirect = reqwest::Url::parse(&fields["redirect_uri"]).unwrap();
+        assert_eq!(redirect.host_str(), Some("127.0.0.1"));
+        assert!(redirect.port().is_some());
+        assert_eq!(google_sign_in_state(&db)["waiting"], true);
+        assert_eq!(cancel_google_sign_in(&db)["waiting"], false);
+    }
+
+    #[tokio::test]
+    async fn cancelling_sign_in_aborts_the_pending_task_and_clears_public_state() {
+        let directory = tempfile::tempdir().unwrap();
+        let db = Database::open(
+            &directory.path().join("data"),
+            &directory.path().join("library"),
+        )
+        .unwrap();
+        let task = tokio::spawn(std::future::pending::<()>());
+        {
+            let mut sign_in = current(&db.sync);
+            sign_in.waiting = true;
+            sign_in.task = Some(task.abort_handle());
+        }
+        assert_eq!(
+            google_sign_in_state(&db),
+            json!({"waiting": true, "error": null})
+        );
+        assert_eq!(
+            cancel_google_sign_in(&db),
+            json!({"waiting": false, "error": null})
+        );
+        assert!(task.await.unwrap_err().is_cancelled());
+    }
 }

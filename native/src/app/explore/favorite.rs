@@ -23,9 +23,17 @@ impl Key {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Origin {
+    User,
+    Copy,
+    Automatic(usize),
+}
+
 pub(in crate::app) struct Write {
     key: Key,
     account_revision: String,
+    origin: Origin,
     add: bool,
     vote: bool,
 }
@@ -39,26 +47,35 @@ pub(in crate::app) struct ResultMessage {
 }
 impl Write {
     pub(in crate::app) async fn run(self, db: &core::db::Database) -> ResultMessage {
-        let result = if self.add {
-            core::favorite_explore_post(
-                db,
-                &self.key.site,
-                &self.key.remote,
-                &self.account_revision,
-                self.vote,
-            )
-            .await
-            .map(Saved::Added)
-        } else {
-            core::unfavorite_explore_post(
-                db,
-                &self.key.site,
-                &self.key.remote,
-                &self.account_revision,
-            )
-            .await
-            .map(Saved::Removed)
-        };
+        let result = async {
+            if self.origin != Origin::User && !core::keeps_every_favorite(db).await? {
+                return Err(core::Error::Refused {
+                    code: "MATCHED_FAVORITES_DISABLED",
+                    message: "Keep every favorite is off.".into(),
+                });
+            }
+            if self.add {
+                core::favorite_explore_post(
+                    db,
+                    &self.key.site,
+                    &self.key.remote,
+                    &self.account_revision,
+                    self.vote,
+                )
+                .await
+                .map(Saved::Added)
+            } else {
+                core::unfavorite_explore_post(
+                    db,
+                    &self.key.site,
+                    &self.key.remote,
+                    &self.account_revision,
+                )
+                .await
+                .map(Saved::Removed)
+            }
+        }
+        .await;
         ResultMessage {
             write: self,
             result,
@@ -74,6 +91,7 @@ pub(in crate::app) struct State {
 struct Change {
     key: Key,
     account_revision: String,
+    origin: Origin,
     name: String,
     confirmed: bool,
     desired: bool,
@@ -87,6 +105,7 @@ impl Change {
         (self.desired != self.confirmed && !self.sending && self.timer.is_none()).then(|| Write {
             key: self.key.clone(),
             account_revision: self.account_revision.clone(),
+            origin: self.origin,
             add: self.desired,
             vote: self.desired && self.vote,
         })
@@ -96,8 +115,21 @@ impl State {
     pub(super) fn pending(&self, key: &Key) -> bool {
         self.changes.iter().any(|c| &c.key == key)
     }
-    pub(super) fn reflect(&self, post: &mut Post) {
-        if let Some(change) = self.changes.iter().find(|c| c.key.matches(post)) {
+    pub(super) fn automatic_in_progress(&self) -> bool {
+        self.changes
+            .iter()
+            .any(|change| matches!(change.origin, Origin::Automatic(_)))
+    }
+
+    pub(super) fn reflect(&self, post: &mut Post, sites: &[Site]) {
+        let Some(site) = sites.iter().find(|site| site.id == post.site_id) else {
+            return;
+        };
+        if let Some(change) = self
+            .changes
+            .iter()
+            .find(|c| c.account_revision == site.account_revision && c.key.matches(post))
+        {
             post.favorited = change.desired;
         }
     }
@@ -133,6 +165,42 @@ impl Gallery {
         }
     }
     pub(super) fn toggle_post_favorite(&mut self, cx: &mut Cx, index: usize) {
+        if self
+            .explore
+            .posts
+            .get(index)
+            .is_some_and(|post| post.favorited && self.explore.can_favorite(post))
+        {
+            for copy in self.explore.favorited_copies(index) {
+                self.queue_post_favorite(cx, copy, Origin::Copy);
+            }
+        }
+        self.queue_post_favorite(cx, index, Origin::User);
+        self.continue_favorite_matches(cx);
+    }
+
+    pub(super) fn queue_matched_favorite(&mut self, cx: &mut Cx, index: usize) {
+        self.queue_post_favorite(cx, index, Origin::Automatic(self.explore.generation));
+    }
+
+    pub(super) fn cancel_unsent_matched_favorites(&mut self, cx: &mut Cx) {
+        let mut abandoned = Vec::new();
+        self.post_favorites.changes.retain_mut(|change| {
+            if change.sending || !matches!(change.origin, Origin::Automatic(_)) {
+                return true;
+            }
+            if let Some(timer) = change.timer.take() {
+                cx.stop_timer(timer);
+            }
+            abandoned.push(change.key.clone());
+            false
+        });
+        for key in abandoned {
+            self.reconcile_vote(cx, &key);
+        }
+    }
+
+    fn queue_post_favorite(&mut self, cx: &mut Cx, index: usize, origin: Origin) {
         let Some(post) = self.explore.posts.get(index) else {
             return;
         };
@@ -145,11 +213,18 @@ impl Gallery {
             return;
         };
         let key = Key::from(post);
+        self.explore.favorite_matches.remember(key.clone());
         let vote = self.post_favorites.auto_vote && post.voted != Some(1) && self.can_vote_on(post);
         let desired = !post.favorited;
         let changes = &mut self.post_favorites.changes;
-        if let Some(change) = changes.iter_mut().find(|c| c.key.matches(post)) {
+        if let Some(change) = changes
+            .iter_mut()
+            .find(|c| c.key.matches(post) && c.account_revision == site.account_revision)
+        {
             change.desired = desired;
+            if origin == Origin::User {
+                change.origin = Origin::User;
+            }
             if !change.sending && desired == change.confirmed {
                 if let Some(t) = change.timer.take() {
                     cx.stop_timer(t);
@@ -162,6 +237,7 @@ impl Gallery {
             changes.push(Change {
                 key: key.clone(),
                 account_revision: site.account_revision.clone(),
+                origin,
                 name: post.site_name.clone(),
                 confirmed: post.favorited,
                 desired,
@@ -187,25 +263,40 @@ impl Gallery {
             .find(|c| c.timer.is_some_and(|t| t.is_event(event).is_some()))
         {
             c.timer = None;
+            if matches!(c.origin, Origin::Automatic(generation) if
+                self.explore.generation != generation || !self.explore.open)
+            {
+                c.desired = c.confirmed;
+            }
             self.dispatch_post_favorites(cx);
+            self.continue_favorite_matches(cx);
         }
     }
     pub(in crate::app) fn post_favorite_reply(&mut self, cx: &mut Cx, msg: ResultMessage) {
-        let Some(c) = self
-            .post_favorites
-            .changes
-            .iter_mut()
-            .find(|c| c.key == msg.write.key)
+        let Some(c) =
+            self.post_favorites.changes.iter_mut().find(|c| {
+                c.key == msg.write.key && c.account_revision == msg.write.account_revision
+            })
         else {
             return;
         };
         c.sending = false;
-        let post_index = self
-            .explore
-            .posts
-            .iter()
-            .position(|post| c.key.matches(post));
+        let current_account = self.explore.sites.iter().any(|site| {
+            site.id == c.key.site && site.account_revision == msg.write.account_revision
+        });
+        let post_index = current_account
+            .then(|| {
+                self.explore
+                    .posts
+                    .iter()
+                    .position(|post| c.key.matches(post))
+            })
+            .flatten();
+        let current_search = !matches!(c.origin, Origin::Automatic(generation) if
+            self.explore.generation != generation || !self.explore.open);
+        let mut recheck_matches = false;
         let mut post = post_index.map(|index| &mut self.explore.posts[index]);
+        let mut pool_update = None;
         match msg.result {
             Ok(saved) => {
                 c.confirmed = msg.write.add;
@@ -214,17 +305,20 @@ impl Gallery {
                 if let Some(p) = post.as_mut() {
                     p.favorite_declined = !c.confirmed;
                 }
+                let mut file_change = None;
                 match saved {
                     Saved::Added(core::ExploreFavorite::Imported {
                         file_id,
                         vote_error,
                     }) => {
                         if let Some(p) = post.as_mut() {
-                            p.library_file_id = Some(file_id);
+                            p.library_file_id = Some(file_id.clone());
                         }
+                        file_change = Some(Some(file_id));
+                        recheck_matches = current_account && msg.write.origin == Origin::User;
                         if msg.write.vote {
                             c.vote = false;
-                            if vote_error.is_none() && self.explore.open {
+                            if vote_error.is_none() && current_account && self.explore.open {
                                 self.explore.session_votes.insert(c.key.clone(), Some(1));
                             }
                             if self.post_votes.auto_reply(&c.key, vote_error.is_none()) {
@@ -248,12 +342,14 @@ impl Gallery {
                     }
                     Saved::Removed(result) => {
                         if result.removed_local_file {
+                            file_change = Some(None);
                             if let Some(p) = post.as_mut() {
                                 p.library_file_id = None;
                             }
                         }
                     }
                 }
+                pool_update = Some((c.confirmed, file_change));
                 if c.confirmed != c.desired {
                     c.timer = Some(cx.start_timeout(SETTLE));
                 }
@@ -261,7 +357,7 @@ impl Gallery {
             Err(core::Error::Refused {
                 code: "BOORU_RATE_LIMITED",
                 ..
-            }) if msg.write.add && c.retries < RETRIES.len() => {
+            }) if current_search && msg.write.add && c.retries < RETRIES.len() => {
                 if c.desired {
                     if c.retries == 0 {
                         self.notices.push_back(imports::Notice::Error(format!(
@@ -275,17 +371,42 @@ impl Gallery {
             }
             Err(error) => {
                 c.desired = c.confirmed;
-                self.notices.push_back(imports::Notice::Error(format!(
-                    "Could not update the favorite on {}: {error}",
-                    c.name
-                )));
+                if matches!(
+                    error,
+                    core::Error::Refused {
+                        code: "MATCHED_FAVORITES_DISABLED",
+                        ..
+                    }
+                ) {
+                    self.explore.favorite_matches.enabled = false;
+                } else if current_search {
+                    self.notices.push_back(imports::Notice::Error(format!(
+                        "Could not update the favorite on {}: {error}",
+                        c.name
+                    )));
+                }
             }
         }
         if let Some(p) = post {
             p.favorited = c.desired;
         }
+        if let Some((confirmed, file_change)) = pool_update {
+            if let Some(grid) = self.explore.collection.as_mut().filter(|_| current_account) {
+                grid.update_favorite(
+                    &msg.write.key,
+                    confirmed,
+                    Some(!confirmed),
+                    file_change.as_ref().map(Option::as_deref),
+                );
+            }
+        }
+
         self.dispatch_post_favorites(cx);
         self.reconcile_vote(cx, &msg.write.key);
+        if recheck_matches && self.explore.favorite_matches.enabled {
+            self.explore.favorite_matches.recheck();
+        }
+        self.continue_favorite_matches(cx);
         self.area.redraw(cx);
     }
 }
@@ -300,6 +421,7 @@ mod tests {
                 remote: id.into(),
             },
             account_revision: "revision-a".into(),
+            origin: Origin::User,
             name: site.into(),
             confirmed: false,
             desired: true,

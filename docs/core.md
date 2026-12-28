@@ -297,7 +297,7 @@ allowlist is enabled.
 | `GET/PUT /settings/explore` | `recentSearches`: up to 20 Explore searches, newest first, 1–2000 characters each; shared between devices |
 | `POST /explore/gallery-matches` | `posts` (at most 100: `key`, signed `matchPreviewUrl`, `width`, `height`, `fileExt`) → `keys` of posts whose picture is a library favorite. Empty unless the duplicate policy is `favorite_all`; unsigned links, GIFs, videos and failed downloads are left out |
 | `POST /explore/copies` | `posts` (at most 100) and `earlier` (at most 5000, the posts already in the grid), each `key`, signed `matchPreviewUrl`, `width`, `height`, `fileExt`, `uploader` → `copies`: pairs `[key, otherKey]` where a post of `posts` shows the picture of a post of `earlier` or of one before it in `posts`. Two posts of one uploader on one site are not compared. Each picture's samples are kept in the cache, so an earlier post is not downloaded again. The comparison stops after 2.5 seconds; pictures not read by then are in no pair, and the log says how many |
-| `POST /explore/favorite`, `/explore/unfavorite` | Change the remote favorite and save/remove its managed local copy; body contains `siteId` and `remoteId`. Media URLs are resolved from the original post. The request is recorded in `pending_favorites` before the site is asked and cleared once the file is in the library; the core finishes the leftover rows when it starts, and drops one that can never be saved, such as a post the site deleted. Unsupported auto-voting returns `voteError` without undoing the favorite |
+| `POST /explore/favorite`, `/explore/unfavorite` | Change the remote favorite and save/remove its managed local copy; body contains `siteId` and `remoteId`. Media URLs are resolved from the original post. The request is recorded in `pending_favorites` before the site is asked and cleared once the file is in the library; the core resumes rows for the same account on startup and drops one that can never be saved, such as a post the site deleted. Rows saved before the account was recorded stay in storage. Sign in to the original account and use Sync favorites to retrieve those files. Unsupported auto-voting returns `voteError` without undoing the favorite |
 | `GET /favorites/sync/status`, `POST /favorites/sync`, `/favorites/sync/cancel` | Background import, bounded pagination, progress, per-site errors and cancellation; optional `providers` selects site IDs or preset keys. `deleteMissing=true` removes only managed copies after a complete, error-free remote listing, and only those a second listing, read without downloads, also lacks |
 | `GET /credentials`, `PUT /credentials` | Device-only SauceNAO API key; reads return only whether a key is saved |
 | `GET /settings/subscriptions`, `/settings/subscriptions/tags` | Saved searches; the full settings response also returns `artists` and first syncs each enabled FurAffinity watchlist with them (two ways), listing failed accounts in `artistErrors` (`siteId`, `siteName`, `error`) and, in `siteHits`, the ids of the enabled sites where each search and artist has results (from the newest 2000 saved posts of each site, no request; FurAffinity sites count an artist held at the last watchlist sync), and in `artistSearches` the saved searches that name one artist: a single plain tag that `tag_categories` or a library file calls an `artist`, or that neither knows. They stay searches, not followed on FurAffinity; a refresh running at that moment skips the sync |
@@ -331,6 +331,16 @@ return HTTP 501 instead of reporting success. Setting updates are atomic.
 Saved settings are validated on read; corrupt values are reported rather
 than replaced silently. Request bodies are limited to 64 KiB, except uploads and
 `POST /explore/copies` (8 MiB: its 5,100 posts take about 2 MB).
+
+## Issue reports
+
+The native Settings screen reads the core report and changes the device-local
+log setting directly. The shared logger removes addresses, file paths and
+quoted text before writing to disk. When logging is off, the draft omits the
+stored log. Copy report keeps the full draft. Open GitHub issue sends the draft
+in the browser address so the user can review it in GitHub's form before
+posting. The link leaves the oldest log lines out when they exceed GitHub's
+address limit.
 
 ## Tag vocabulary and search
 
@@ -413,6 +423,11 @@ portable. Manual tags, other source tags and suppressions are preserved.
 The future sync protocol transfers `wd14_results`; it never transfers the
 device-only `meta` enable flag, runtime, model cache or local applied rows.
 Extra controls WD14. Only booru sites appear as preferred sites in File sources.
+The native Settings screen reads the same status and changes the same local
+flag as the HTTP interface. Its worker runs the shared WD14 watcher, so stopping
+uses the existing cancellation path and never starts a second model. Status
+refreshes every two seconds while Extra is visible and stops when the screen
+closes or the app pauses.
 The iPhone runs the same model through Core ML in 32-bit floats on the CPU, supplied by
 the shell (`wd14_inference`) and downloaded as a 389.0 MB GitHub release asset.
 Windows and other desktop targets do not have a supported tagging runtime yet.
@@ -876,10 +891,34 @@ trash exclusions, ordering and pagination. The native client reads 200 rows
 at a time, matching the web gallery. Its tests open a temporary database
 without binding a port. Run `cargo test -p gooncave-native`.
 
+On macOS with Xcode and the Rust target `aarch64-apple-ios`, run
+`bash native/ios/build-unsigned-ipa.sh /absolute/path/GoonCave-preview.ipa`
+from the repository root. This preview package has its own bundle identifier
+and can be signed separately from the released iPhone app. The script builds
+the device binary, copies Makepad resources and embeds the same Swift library
+as the Tauri IPA. The package checks require an ARM64 binary and the Swift
+share entry point before writing a new unsigned IPA. Use the
+[physical iOS validation plan](feasibility/ios-validation.md) after signing.
+
+Settings → Shortcuts reads and writes the shared shortcut settings in the
+database. Changes apply when saved and survive restarting the app. A shortcut
+applies only to its context, either the detail viewer or a confirmation
+dialog. Reset defaults restores the original keys. The Settings menu omits
+Shortcuts on iPhone, as in the released interface.
+
+The native client runs the shared best-quality worker. Settings → Extra
+enables it per device. Keyboard, pointer, touch and scroll activity reset
+the same three-second quiet period as interactive HTTP requests.
+The Android activity reports metering changes while started. Mobile
+clients wait for an unmetered network before downloading videos and GIFs.
+
 The native tag menu reads normalized subscription names through
 `subscription_tags`. The `set_tag_subscription` operation reuses the saved
 search and artist follow rules and returns the new names after a write.
-The viewer defers stars and deletes for Undo. Deletion uses the same hash
+The viewer defers stars and deletes for Undo. Individual and bulk votes
+update the cached count and cooldown from the core response, including
+refusals. Retry processes only the failed items. Animation timers keep
+running while a confirmation is open. Deletion uses the same hash
 and retention checks as bulk deletion.
 
 Explore calls `explore_sites`, `explore_search` and `explore_image` directly.
@@ -888,7 +927,25 @@ core without binding an HTTP port. The native stream keeps unshown results
 per site, filters blocked and read posts and deduplicates by site and post
 ID. New searches cancel the previous generation. The worker limits
 concurrent preview requests to four, and the gallery retains textures
-only for visible tiles. Both Library and Explore crop the texture to the
+only for visible tiles. When Stack duplicate posts in Explore is on,
+the stream compares verified previews with the shared copies matcher
+before showing the page. A matching checksum, a source link, or a
+matching preview adds the copy to the first group it matches. The
+first post sets the tile's size, position, and date. The source badges
+switch the active copy, and Previous and Next step between groups.
+The separate Matching images policy Keep every favorite is off by default.
+With that policy enabled, Explore checks newly loaded posts against the
+Library's saved favorites and other copies already in the feed. Gallery
+comparison runs after the page is visible in batches of at most 100 signed
+previews. Explore uses the existing per-site favorite controls to send one
+automatic favorite at a time. Posts already favorited, previously removed,
+or unsupported by their account are skipped. A manual addition checks for
+new matches. A manual removal also removes the loaded, favorited copies of
+the same image. Starting a new search discards automatic work still waiting
+to be sent. A write uses the original account revision, and automatic writes
+read the saved policy again before contacting the provider.
+
+Both Library and Explore crop the texture to the
 tile's ratio without stretching the image. A separate cancellable task
 handles the active post. Its reply must match both the search generation
 and the selected post request. Native results use signed media links even
@@ -902,7 +959,10 @@ of shorter months. Saved queries retain spaces and operators through
 `subscribe_search`. Only plain single tags and artists get pill badges.
 
 Library and Explore share tag category order, subscription and blacklist
-badges and the tag menu. Search from an Explore post keeps the selected
+badges and the tag menu. Both menus centre the tag and Copy button
+above the search and subscription actions. Library adds a local search
+row. The separate blacklist button turns red when it would hide the tag.
+Search from an Explore post keeps the selected
 sites, replaces any existing form of that term and returns to New. Long
 tag lists fold at 64 rem with 6 rem of tolerance. Only visible pills
 receive taps, so hidden rows cannot intercept comment actions.
@@ -950,6 +1010,55 @@ Show more. Spoilers stay concealed until selected. At desktop widths of
 768 logical pixels and above, overflowing post details reserve a 15-pixel
 scrollbar on desktop platforms. The thumb and the media hit areas use
 the same bounds when resizing. Fullscreen releases the gutter.
+
+Opening a remote Library item resolves its original from the sync folder
+or a favorite. The resolver runs asynchronously so navigation and thumbnail
+loading continue while it waits. Only the current viewer generation asks
+the worker to decode the result. If recovery fails, the viewer shows the
+reason and lets the user retry from the same file. Desktop export and Android
+sharing also recover missing originals through the core. Closing a viewer
+releases a copy fetched by opening unless the device keeps it. The worker
+orders opens, exports and releases for the same file so a late download
+cannot leave the new view without an original.
+
+Library details use the same `file_keep` and `set_file_keep` operations as
+the HTTP routes. The worker reads the pin when a file opens unless this
+device keeps every original. It ignores late reads for previous views.
+Writes run off the UI thread, block repeated taps on the same content
+and finish before quit. A write updates the open file only for a matching
+SHA-256. The menu and shortcut use the same actions for stars, keeping
+an original and deleting a file. Fullscreen moves shortcuts into More.
+
+Library Sources reads stored provider runs through the same core operation
+as the HTTP route. Opening the panel does not start a search. A manual
+scan uses the existing provider jobs and reloads favorite links after the scan.
+Reopening Sources joins a request already running for the same file. A reply
+for another file leaves the open panel alone. For each provider the latest completed
+run supplies the links even after a later failure. SauceNAO scores of at
+least 90 and Fluffle scores of at least 95 use the same thresholds as tag
+and duplicate matching. A favorite takes precedence over the same URL
+in search results. The card strip scrolls sideways. On short screens
+vertical scrolling and keyboard focus keep the scan controls reachable.
+Desktop copies the local original to a chosen filename and reports a
+conflict if the destination already exists. Android shares a private cache
+copy through a read-only URI grant. A subsequent share clears copies older
+than one day, following the original Android app's retention window.
+On iPhone, the shared Swift bridge presents UIKit's share sheet for
+Library originals and for Sources and Explore links. The core fetches a
+remote original before presenting the sheet and validates web addresses
+before sending them to UIKit. Dismissing the sheet releases the pending action.
+
+Settings → File sources calls the same settings, retry and credential
+operations as the HTTP page. A stored SauceNAO key is represented by its
+presence. Disabled sites remain in the saved selection until the user
+changes it. The native shell runs the shared source worker so automatic
+scans and retries use the same queue and pause rules.
+
+Explore post details route image and video taps through the same shortcut.
+Favorite and Share use one button. Vote splits it into two targets and
+requires a press and release on the same side. The menu excludes the
+pinned action except in fullscreen, where all supported actions return
+to the menu. Unsupported vote controls remain hidden.
 
 Explore detail applies the heart immediately and waits 150 ms before
 writing. Choices are keyed by site and post so a response after navigation
@@ -1011,6 +1120,18 @@ the next one zooms 2.5 times at the tapped point or exits according to
 `extra.doubleTap`. The visibility of the action controls is stored
 separately in `extra.fullscreenActions`.
 
+Library and Explore show native video in the file or post detail. Double-tap
+the middle third to enter or leave fullscreen. The side thirds seek by
+`extra.videoSkipSeconds`. The player keeps its position when the layout
+changes. Exit remains available in fullscreen and More follows
+`extra.fullscreenActions`. The playback bar leaves room for both buttons.
+On narrow displays, the bar drops the skip button first and then the elapsed
+clock to preserve the seek track. Both side gestures remain available.
+Android backgrounding preserves the user's play or pause intent. When the
+decoder reaches the last frame, a playing clip waits for its duration before
+looping. A paused clip keeps the last frame. Closing a replacement video
+opened from Best quality stops playback and returns to Extra.
+
 When debug info is enabled, opening Extra or changing the cache limit
 reads the shared cache byte counter on the native worker. Disabling debug
 info hides the counter and stops requesting it.
@@ -1022,8 +1143,46 @@ changed limit. Cancelling a touch discards the draft. Both clients use
 after the new limit is saved. A failed trim is logged and the next cache
 write tries again.
 
-The native Settings menu opens Accounts, Subscriptions, Blacklist, Trash
-and Extra. Subscriptions and Blacklist share the list editor. Close text
+The native worker reads `activity.consent` with the initial preferences.
+Missing consent opens Welcome. Both destinations wait for the same database
+write as Settings → Extra → Privacy. Declining stores false, so reopening
+the app skips Welcome. The preview does not schedule activity reports.
+Welcome and Settings → Appearance share the mode and accent in
+`data/appearance.json` outside sync. The worker replaces the file atomically.
+A failed write restores the last saved choices. The optional `hiddenSections`
+array stores section IDs in the order defined by `appearanceStore.ts`.
+Unknown IDs are ignored. Library skips the tag editor and its query when
+Tags is hidden. Explore skips hidden comment, pool and relation requests
+while retaining the metadata needed to display the media.
+The local `quickActions` object accepts only actions listed for each page
+in the same store. Invalid and missing choices fall back independently.
+Explore moves the chosen action out of the search panel. Subscribe requires
+a search and Unread only requires History tracking.
+Regenerate the section list, quick actions and accent data
+with `node native/scripts/generate-appearance.mjs` after frontend theme
+changes and use `--check` to detect drift. The same generator converts
+the tag rules in `frontend/src/app.css` to sRGB using Lightning CSS.
+Library and Explore share the badge colours and switch heading colours
+with the page. The detail view uses the media surface around the image
+and a black background in fullscreen.
+
+The menu and feed controls resolve the saved appearance against the
+host colour scheme. The two search panels share a text field. Opening
+either panel sets its text, caret and placeholder colours together.
+A mouse or keyboard opening gives the field focus after the first
+visible draw, when it has a focusable area. Touch waits for a tap on
+the field so the keyboard leaves filter choices visible.
+The empty Library and Explore feeds share the site logos and connection
+button. Library exposes a separate keyboard target for importing files
+where supported.
+
+The native Settings menu opens Accounts, Subscriptions, Matching images,
+Blacklist, Trash and Extra. Settings rows use the selected palette for
+their background, hover and keyboard focus. Confirmation buttons use
+the accent for ordinary choices and red for destructive operations.
+Subscriptions and Blacklist share the list editor. Its fields use the
+muted surface so placeholder text stays legible in both themes. Active
+targets and selected sites use the chosen accent. Close text
 editing before adding individual entries. Pending writes finish before
 leaving the editor. Blacklist
 changes read the current settings before applying a patch. Removing a tag
@@ -1053,10 +1212,20 @@ separate from native preferences.
 
 Both Android shells use the same CredentialVault Java class for Android Keystore encryption. The preview registers it before opening the database. If the key is unavailable, credential operations fail without storing plaintext.
 
+Accounts uses the same text and caret colours as the search field.
+Saved credentials appear as a masked placeholder. A theme change does
+not populate the editor with the saved secret.
+
 The native preview supports manual credentials, the enabled switch,
 automatic sync and reverse sync. Changing an option saves only that
 flag and keeps the credential draft and scroll position. Reverse sync
 uses the shared delete operation. A refusal by the site keeps the file.
+Library reads whether the owner has a configured site in the initial
+preferences read. Listing, saving and removing accounts refreshes
+that flag without another site request. Library and Accounts share the
+same pending command and sync status. The search panel lays out the
+remaining actions in rows and uses the same bounds for input and drawing.
+
 Sync favorites queues a full manual read on enabled accounts with usable
 credentials. The native worker runs the shared favorites queue once per
 database alongside the same scheduler as the HTTP app. A full read
@@ -1067,7 +1236,15 @@ a turn if a job is running. A notification from the queue wakes the UI
 for both manual and scheduled starts, including jobs that finish before
 the first status read. The UI reads progress every two seconds while running, even
 when Accounts closes. Cancel asks the queue to stop and retains completed
-imports. The native status distinguishes cancellation from errors while
+imports. Favorite retries and pending imports use a device-local account revision.
+Name and options changes and a renewed API key for the same named API
+account keep the revision. A different site, engine, username or favorite
+session gets a new revision. The preview points to Sync favorites when
+pending downloads need their original account. If the provider saved
+the favorite before a local download failed, a later tap can still
+remove it from the site.
+
+The native status distinguishes cancellation from errors while
 the HTTP response keeps its original error shape. Browser sign-in remains
 unavailable from the native Accounts view.
 
@@ -1119,13 +1296,17 @@ a second pointer, scrolling or suspension cancels a pending hold. Select all
 takes a snapshot of loaded IDs so later pages cannot silently join a batch.
 A new result set removes IDs no longer present. The selection layer joins
 adjacent visible tiles and clips the outline to the grid plus its outer
-border. Reduced motion skips the transition. The action bar measures its
+border. The outline, joins and check marks use the selected accent.
+Cutouts use the page colour. Notifications and the new-posts button use the current accent and its contrasting text colour. Reduced motion skips the transition. The action bar measures its
 buttons before choosing between a row and a menu. Keyboard and pointer
 input use the same list of visible actions.
 
 The tag prompt draws over the current Library layout. Its bounds position
 the platform text input and determine which touches dismiss or submit the
-dialog. The grid ignores scrolling while the dialog is open. Tag completion
+dialog. Empty or whitespace-only input keeps Apply disabled. Pressing
+Enter in that state keeps the text field focused. A successful submission
+or dismissal returns focus to the grid. The grid ignores scrolling while
+the dialog is open. Tag completion
 uses the editor text without scheduling a Library search. Suggestions appear
 below the dialog field and above the bottom search field. Both fields
 release focus when Android hides the keyboard so it stays hidden.
@@ -1171,10 +1352,17 @@ groups them by digest and counts all selected paths in each successful
 group, even when other identical copies exist outside the selection.
 The worker checks the stored hash and setting before deleting each
 distinct hash. Restore and Empty use the same operations as the HTTP routes.
-Before permanent removal, the shared purge checks the local content against
-the stored hash. This costs a sequential read per local copy and protects
-a replacement created at the old path between scans. Empty reports an error
-when expired files remain after the purge.
+The native worker checks for expired entries at startup and once a minute
+and refreshes the open Trash view after a purge.
+
+Before permanent removal, the shared purge checks every local copy against
+its stored hash before changing site favorites or removing originals. It
+checks each copy again just before unlinking, since a site can take time to
+respond. If another app replaced a file, the next Library scan hashes that
+path again even when its size and timestamp match the old file. A disk error
+preserves the records for copies still on disk and removes the rows for those
+already gone. Empty reports an error when expired files remain. The web
+client refreshes Trash and Library even when the purge only partly succeeded.
 
 The layout tracks the bottom of each column and appends to the shortest,
 breaking ties from left to right. A viewport query finds the first intersecting

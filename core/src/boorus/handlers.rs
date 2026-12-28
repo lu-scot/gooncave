@@ -219,6 +219,26 @@ pub(super) async fn sign_in(
     let Some(site) = site(&db, id).await? else {
         return Ok(crate::files::not_found("Site"));
     };
+    let result = sign_in_site(&site).await?;
+    Ok(Json(match result {
+        Some((cookie, username)) => json!({"sessionCookie": cookie, "username": username}),
+        None => json!({"sessionCookie": null, "username": null}),
+    })
+    .into_response())
+}
+
+/// Opens the registered browser for a site's sign-in. Closing the window returns `None`.
+pub async fn account_sign_in(
+    db: &Database,
+    id: String,
+) -> Result<Option<(String, Option<String>)>> {
+    let site = site(db, id)
+        .await?
+        .ok_or_else(|| Error::Invalid("Site not found.".into()))?;
+    sign_in_site(&site).await
+}
+
+async fn sign_in_site(site: &Site) -> Result<Option<(String, Option<String>)>> {
     if browser_site(&site.engine, &site.base).is_none() {
         return Err(Error::Invalid(
             "Signing in from GoonCave works only for FurAffinity and Rule34.".into(),
@@ -227,18 +247,10 @@ pub(super) async fn sign_in(
     let browser = crate::browser::get().ok_or(Error::Unavailable(
         "Signing in from GoonCave needs the GoonCave app. Paste the cookies instead.",
     ))?;
-    Ok(
-        match browser
-            .sign_in(booru_engines::website(&site))
-            .await
-            .map_err(Error::Remote)?
-        {
-            Some((cookie, username)) => {
-                Json(json!({"sessionCookie": cookie, "username": username})).into_response()
-            }
-            None => Json(json!({"sessionCookie": null, "username": null})).into_response(),
-        },
-    )
+    browser
+        .sign_in(booru_engines::website(site))
+        .await
+        .map_err(Error::Remote)
 }
 pub(super) async fn test(State(db): State<Database>, Path(id): Path<String>) -> Result<Response> {
     let Some(found) = account_test(&db, id).await? else {

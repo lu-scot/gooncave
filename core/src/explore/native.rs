@@ -77,6 +77,12 @@ pub struct ExplorePost {
     pub site_name: String,
     pub engine: String,
     pub source_url: String,
+    #[serde(default)]
+    pub source_urls: Vec<String>,
+    #[serde(default)]
+    pub same_look_as: Vec<String>,
+    #[serde(default)]
+    pub(crate) match_preview_url: Option<String>,
     pub preview_url: Option<String>,
     pub sample_url: Option<String>,
     pub file_url: Option<String>,
@@ -116,6 +122,10 @@ impl ExplorePost {
             .map_err(|_| Error::Storage("A cached Explore post is damaged.".into()))?;
         post.description_known = known;
         Ok(post)
+    }
+
+    pub fn has_matching_preview(&self) -> bool {
+        self.match_preview_url.is_some()
     }
 
     /// Search results can carry tags without their original categories.
@@ -234,12 +244,14 @@ const UNREAD_ONLY: &str = "imagesearch.unreadOnly.explore";
 pub struct ExploreReadPreferences {
     pub tracking: bool,
     pub unread_only: bool,
+    pub favorite_matches: bool,
 }
 
 impl ExploreReadPreferences {
     pub fn load(conn: &rusqlite::Connection) -> Result<Self> {
         Ok(Self {
             tracking: crate::settings::read_tracking_enabled(conn)?,
+            favorite_matches: crate::duplicate_policy::reads_keep_every_favorite(conn)?,
             unread_only: crate::db::read_setting(conn, UNREAD_ONLY, &json!(false))?
                 .as_bool()
                 .ok_or_else(|| Error::Storage("Saved unread filter is invalid.".into()))?,
@@ -252,15 +264,15 @@ impl ExploreReadPreferences {
 }
 
 pub async fn explore_sites(db: &Database) -> Result<Vec<ExploreSite>> {
-    Ok(boorus::sites(db)
+    Ok(boorus::sites_with_favorite_revisions(db)
         .await?
         .into_iter()
-        .map(|site| {
+        .map(|(site, account_revision)| {
             let can_favorite = crate::booru_favorites::require(&site, true).is_ok();
             let can_vote = crate::booru_votes::vote_username(&site).is_ok();
             let supports_vote = crate::booru_votes::supported(&site.engine);
             ExploreSite {
-                account_revision: site.public["updatedAt"].as_str().unwrap_or_default().into(),
+                account_revision,
                 base_url: site.base,
                 id: site.id,
                 name: site.name,

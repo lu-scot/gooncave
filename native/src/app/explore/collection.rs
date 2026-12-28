@@ -15,14 +15,26 @@ pub(in crate::app) enum Read {
     Post(String, String, Option<usize>),
     Page(String, String, usize),
     Thumb(usize, String),
-    Subscription(String, String, Option<bool>),
+    Subscription(String, String, Option<(bool, String)>),
 }
 pub(in crate::app) enum Response {
     Navigators(Result<Vec<core::ExplorePoolNavigator>, String>),
     Post(Option<usize>, Result<Box<Post>, String>),
     Page(usize, Result<core::ExplorePoolPage, String>),
     Thumb(usize, Result<ImageBuffer, String>),
-    Subscription(bool, Result<bool, String>),
+    Subscription(Option<PoolWrite>, Result<bool, String>),
+}
+
+pub(in crate::app) struct PoolWrite {
+    site: String,
+    id: String,
+    name: String,
+}
+
+impl Response {
+    pub(super) fn wrote_subscription(&self) -> bool {
+        matches!(self, Self::Subscription(Some(_), _))
+    }
 }
 
 impl Read {
@@ -62,15 +74,21 @@ impl Read {
                 index,
                 worker::load_explore_picture(false, db, &url, slots).await,
             ),
-            Self::Subscription(site, id, change) => {
-                let result = match change {
-                    Some(value) => core::set_pool_followed(db, &site, &id, value)
+            Self::Subscription(site, id, change) => match change {
+                Some((desired, name)) => {
+                    let result = core::set_pool_followed(db, &site, &id, desired)
                         .await
-                        .map(|_| value),
-                    None => core::pool_followed(db, &site, &id).await,
-                };
-                Response::Subscription(change.is_some(), result.map_err(|e| e.to_string()))
-            }
+                        .map(|_| desired)
+                        .map_err(|e| e.to_string());
+                    Response::Subscription(Some(PoolWrite { site, id, name }), result)
+                }
+                None => {
+                    let result = core::pool_followed(db, &site, &id)
+                        .await
+                        .map_err(|e| e.to_string());
+                    Response::Subscription(None, result)
+                }
+            },
         }
     }
 }
@@ -101,6 +119,36 @@ impl Grid {
         })
     }
 
+    fn inline_position(&self, site: &str, pool: &str, post: &str) -> Option<usize> {
+        (self.view.site_id == site && self.view.pool_id == pool)
+            .then(|| self.view.post_ids.iter().position(|id| id == post))
+            .flatten()
+    }
+
+    pub(super) fn update_favorite(
+        &mut self,
+        key: &favorite::Key,
+        favorite: bool,
+        declined: Option<bool>,
+        file_id: Option<Option<&str>>,
+    ) {
+        for post in self
+            .loaded
+            .values_mut()
+            .chain(self.view.posts.iter_mut().map(|entry| &mut entry.post))
+        {
+            if key.matches(post) {
+                post.favorited = favorite;
+                if let Some(declined) = declined {
+                    post.favorite_declined = declined;
+                }
+                if let Some(file_id) = file_id {
+                    post.library_file_id = file_id.map(str::to_owned);
+                }
+            }
+        }
+    }
+
     fn preload(&self) -> Option<(usize, Read)> {
         let position = self.neighbor(1)?;
         if self.known(position).is_some() {
@@ -120,7 +168,11 @@ impl Grid {
         Read::Page(self.view.site_id.clone(), self.view.pool_id.clone(), page)
     }
     fn subscription(&self, change: Option<bool>) -> Read {
-        Read::Subscription(self.view.site_id.clone(), self.view.pool_id.clone(), change)
+        Read::Subscription(
+            self.view.site_id.clone(),
+            self.view.pool_id.clone(),
+            change.map(|value| (value, self.name.clone())),
+        )
     }
 }
 
@@ -141,11 +193,13 @@ impl Gallery {
         site: String,
         id: String,
         name: String,
+        sites: Vec<Site>,
     ) {
         let generation = self.explore.generation.wrapping_add(1);
         self.explore = State {
             open: true,
             generation,
+            sites,
             ..Default::default()
         };
         self.request(cx, Request::BeginPool(generation));
@@ -194,10 +248,31 @@ impl Gallery {
             }
         };
         if let Some(id) = id {
-            let read = Read::Post(item.site_id.clone(), id, None);
+            let site = item.site_id.clone();
+            let position = self
+                .explore
+                .collection
+                .as_ref()
+                .and_then(|grid| grid.inline_position(&site, &item.pool_id, &id));
+            if let Some((position, post)) = position.and_then(|index| {
+                self.explore
+                    .collection
+                    .as_ref()?
+                    .known(index)
+                    .cloned()
+                    .map(|post| (index, post))
+            }) {
+                self.explore.collection.as_mut().unwrap().position = Some(position);
+                self.open_nearby(cx, post, None);
+                return;
+            }
             d.pools.busy = true;
+            if position.is_some() && d.preloading == position {
+                d.await_preload = true;
+                return;
+            }
             let token = d.post_token;
-            self.pool_request(cx, token, read);
+            self.pool_request(cx, token, Read::Post(site, id, position));
         }
     }
 
@@ -319,17 +394,24 @@ impl Gallery {
         self.draw_notice(cx, frame);
     }
 
-    pub(super) fn pool_reply(&mut self, cx: &mut Cx, token: usize, result: Response) {
+    pub(super) fn pool_reply(
+        &mut self,
+        cx: &mut Cx,
+        generation: usize,
+        token: usize,
+        result: Response,
+    ) {
+        let current = self.explore.generation == generation;
         let grid = self
             .explore
             .collection
             .as_mut()
-            .filter(|g| g.token == token);
+            .filter(|g| current && g.token == token);
         let detail = self
             .explore
             .detail
             .as_mut()
-            .filter(|d| d.post_token == token);
+            .filter(|d| current && d.post_token == token);
         match result {
             Response::Navigators(result) => {
                 if let Some(d) = detail {
@@ -389,35 +471,41 @@ impl Gallery {
                 }
             }
             Response::Subscription(write, result) => {
+                let active = grid.is_some();
                 if let Some(g) = grid {
                     g.changing = false;
-                    match result {
-                        Ok(value) => {
-                            g.subscribed = Some(value);
-                            if write {
-                                let msg = if value {
-                                    format!(
-                                        "Subscribed to {}. New pages land in Subscriptions.",
-                                        g.name
-                                    )
-                                } else {
-                                    format!("Unsubscribed from {}", g.name)
-                                };
-                                if pool_notice(
-                                    &mut self.notices,
-                                    &g.view.site_id,
-                                    &g.view.pool_id,
-                                    msg,
-                                ) {
-                                    if let Some(timer) = self.notice_timer.take() {
-                                        cx.stop_timer(timer);
-                                    }
-                                }
-                            }
-                        }
-                        Err(err) => self.notices.push_back(imports::Notice::Error(err)),
+                    if let Ok(value) = &result {
+                        g.subscribed = Some(*value);
                     }
                 }
+                match (write, result) {
+                    (Some(pool), Ok(value)) => {
+                        let message = if value {
+                            format!(
+                                "Subscribed to {}. New pages land in Subscriptions.",
+                                pool.name
+                            )
+                        } else {
+                            format!("Unsubscribed from {}", pool.name)
+                        };
+                        if pool_notice(&mut self.notices, &pool.site, &pool.id, message) {
+                            if let Some(timer) = self.notice_timer.take() {
+                                cx.stop_timer(timer);
+                            }
+                        }
+                    }
+                    (Some(pool), Err(error)) => {
+                        self.notices.push_back(imports::Notice::Error(format!(
+                            "Could not update the subscription to {}: {error}",
+                            pool.name
+                        )))
+                    }
+                    (None, Err(error)) if active => {
+                        self.notices.push_back(imports::Notice::Error(error));
+                    }
+                    _ => {}
+                }
+                self.area.redraw(cx);
             }
         }
     }
@@ -468,6 +556,19 @@ mod tests {
     }
 
     #[test]
+    fn completed_subscription_writes_are_identified_independently_of_the_pool_token() {
+        let write = PoolWrite {
+            site: "local-fixture".into(),
+            id: "25".into(),
+            name: "Synthetic pool".into(),
+        };
+        assert!(
+            Response::Subscription(Some(write), Err("unavailable".into())).wrote_subscription()
+        );
+        assert!(!Response::Subscription(None, Err("unavailable".into())).wrote_subscription());
+    }
+
+    #[test]
     fn preloading_a_missing_page_does_not_change_the_grid_or_advance_the_reader() {
         let mut view = pool::State::new("site".into(), "21".into());
         view.post_ids = vec!["71".into(), "7".into(), "70".into()];
@@ -491,10 +592,29 @@ mod tests {
         .unwrap();
         grid.loaded.insert(2, post);
         assert!(grid.preload().is_none());
+        assert!(grid.view.posts.is_empty());
+        grid.view.posts.push(core::ExplorePoolPost {
+            position: 2,
+            post: grid.loaded[&2].clone(),
+        });
         assert_eq!(grid.neighbor(-1), Some(0));
         assert_eq!(grid.neighbor(1), Some(2));
         assert_eq!(grid.known(2).unwrap().remote_id, "70");
-        assert!(grid.view.posts.is_empty());
+        assert_eq!(grid.inline_position("site", "21", "70"), Some(2));
+        assert_eq!(grid.inline_position("other", "21", "70"), None);
+        assert_eq!(grid.inline_position("site", "22", "70"), None);
+        let key = favorite::Key::from(grid.known(2).unwrap());
+        grid.update_favorite(&key, true, Some(false), Some(Some("local-file")));
+        assert!(grid.known(2).unwrap().favorited);
+        assert!(grid.view.posts[0].post.favorited);
+        assert_eq!(
+            grid.known(2).unwrap().library_file_id.as_deref(),
+            Some("local-file")
+        );
+        grid.update_favorite(&key, false, Some(true), Some(None));
+        assert!(grid.known(2).unwrap().favorite_declined);
+        assert_eq!(grid.known(2).unwrap().library_file_id, None);
+        assert!(grid.view.posts[0].post.favorite_declined);
         grid.position = Some(2);
         assert_eq!(grid.neighbor(1), None);
         grid.position = Some(0);

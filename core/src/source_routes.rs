@@ -39,7 +39,12 @@ fn credential(c: &rusqlite::Connection) -> Result<Value> {
 }
 
 async fn credentials(State(db): State<Database>) -> Result<Json<Value>> {
-    db.call(|c| Ok(Json(json!({"credentials":[credential(c)?]}))))
+    Ok(Json(read_source_credentials(&db).await?))
+}
+
+/// Reads credential summaries without returning stored API keys.
+pub async fn read_source_credentials(db: &Database) -> Result<Value> {
+    db.call(|c| Ok(json!({"credentials":[credential(c)?]})))
         .await
 }
 
@@ -47,6 +52,11 @@ async fn save_credential(
     State(db): State<Database>,
     Json(body): Json<Value>,
 ) -> Result<Json<Value>> {
+    Ok(Json(save_source_credential(&db, body).await?))
+}
+
+/// Saves SauceNAO account details, retaining omitted fields and redacting the key in the reply.
+pub async fn save_source_credential(db: &Database, body: Value) -> Result<Value> {
     let object = body
         .as_object()
         .ok_or_else(|| Error::Invalid("Send SauceNAO credentials as an object.".into()))?;
@@ -77,7 +87,7 @@ async fn save_credential(
         let key=crate::credentials::seal(body["apiKey"].as_str().map(str::to_owned))?.or(key);
         tx.execute(&format!("INSERT INTO provider_credentials (user_id,provider,username,api_key,updated_at) VALUES (?1,'SAUCENAO',?2,?3,{NOW}) ON CONFLICT(user_id,provider) DO UPDATE SET username=excluded.username,api_key=excluded.api_key,updated_at=excluded.updated_at"),params![OWNER_ID,username,key])?;
         tx.commit()?;
-        Ok(Json(json!({"credential":credential(c)?})))
+        Ok(json!({"credential":credential(c)?}))
     }).await
 }
 
@@ -101,11 +111,21 @@ fn overview(c: &rusqlite::Connection, ready: &str) -> Result<Value> {
 }
 
 async fn sources(State(db): State<Database>) -> Result<Json<Value>> {
-    let ready = source_jobs::ready(&db).await;
-    db.read(move |c| Ok(Json(overview(c, &ready)?))).await
+    Ok(Json(read_file_sources(&db).await?))
+}
+
+/// Reads enabled sites, search preferences and current file search counts.
+pub async fn read_file_sources(db: &Database) -> Result<Value> {
+    let ready = source_jobs::ready(db).await;
+    db.read(move |c| overview(c, &ready)).await
 }
 
 async fn save_settings(State(db): State<Database>, Json(body): Json<Value>) -> Result<Json<Value>> {
+    Ok(Json(save_file_source_settings(&db, body).await?))
+}
+
+/// Saves search preferences without starting a separate provider search.
+pub async fn save_file_source_settings(db: &Database, body: Value) -> Result<Value> {
     let object = body
         .as_object()
         .ok_or_else(|| Error::Invalid("Send source settings as an object.".into()))?;
@@ -154,15 +174,18 @@ async fn save_settings(State(db): State<Database>, Json(body): Json<Value>) -> R
     })
     .await?;
     // The counts take a moment on a large library: the screen reads them again on its own.
-    Ok(Json(json!({"settings":db.read(settings).await?})))
+    Ok(json!({"settings":db.read(settings).await?}))
 }
 
 async fn search_again(State(db): State<Database>) -> Result<Json<Value>> {
-    let ready = source_jobs::ready(&db).await;
-    source_jobs::retry_stopped(&db, ready.clone()).await?;
-    Ok(Json(
-        json!({"progress":db.read(move |c| source_jobs::progress(c, &ready)).await?}),
-    ))
+    Ok(Json(retry_file_sources(&db).await?))
+}
+
+/// Requests another round for stopped files without changing pending files' schedules.
+pub async fn retry_file_sources(db: &Database) -> Result<Value> {
+    let ready = source_jobs::ready(db).await;
+    source_jobs::retry_stopped(db, ready.clone()).await?;
+    Ok(json!({"progress":db.read(move |c| source_jobs::progress(c, &ready)).await?}))
 }
 
 /// `?ahead=true` adds the place of a queued file, which costs a read of the whole queue.
@@ -172,17 +195,26 @@ async fn providers(
     Query(query): Query<std::collections::HashMap<String, String>>,
 ) -> Result<Response> {
     let ahead = query.get("ahead").is_some_and(|value| value == "true");
-    let ready = source_jobs::ready(&db).await;
+    Ok(match file_providers(&db, id, ahead).await? {
+        Some(data) => Json(data).into_response(),
+        None => not_found("File"),
+    })
+}
+
+pub async fn file_providers(db: &Database, id: String, ahead: bool) -> Result<Option<Value>> {
+    let ready = source_jobs::ready(db).await;
     db.call(move |c| {
         if !file_exists(c, &id)? {
-            return Ok(not_found("File"));
+            return Ok(None);
         }
         // The saved matches still show when the settings behind the next search cannot be read.
         let next = source_jobs::next_search(c, &id, &ready, ahead).unwrap_or_else(|error| {
             eprintln!("Cannot read the next automatic search of a file: {error}");
             Value::Null
         });
-        Ok(Json(json!({"providers":source_store::runs(c,&id)?,"nextSearch":next})).into_response())
+        Ok(Some(
+            json!({"providers":source_store::runs(c,&id)?,"nextSearch":next}),
+        ))
     })
     .await
 }

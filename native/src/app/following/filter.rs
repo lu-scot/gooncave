@@ -9,13 +9,6 @@ const SECTION_GAP: f64 = 14.;
 const LABEL_ROW: f64 = 25.5;
 const INPUT_HEIGHT: f64 = 36.;
 const PILL_GAP: f64 = 6.;
-const SURFACE: u32 = 0x1a1a1aff;
-const BORDER: u32 = 0x363636ff;
-const CHIP: u32 = 0x2e2e2eff;
-const GOLD: u32 = 0xffc87cff;
-const INK: u32 = 0x634000ff;
-const MUTED: u32 = 0xa6a6a6ff;
-const WHITE: u32 = 0xffffffff;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Action {
@@ -161,6 +154,7 @@ fn layout(frame: Rect, body_height: f64) -> LayoutRects {
 
 impl Gallery {
     pub(in crate::app) fn draw_following_filter(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
         let wide = frame.size.x >= chrome::WIDE;
         let inside = (if wide {
             PANEL_WIDTH - 34.
@@ -215,18 +209,18 @@ impl Gallery {
             self.surface.draw_abs(cx, frame);
             background.size.y += 28.;
         }
-        self.sheet.color = Vec4f::from_u32(BORDER);
+        self.sheet.color = Vec4f::from_u32(colors.outline);
         self.sheet.draw_abs(cx, background);
         let inset = dvec2(if wide { 1. } else { 0. }, 1.);
         background.pos += inset;
         background.size -= inset * 2.;
-        self.sheet.color = Vec4f::from_u32(SURFACE);
+        self.sheet.color = Vec4f::from_u32(colors.popover);
         self.sheet.draw_abs(cx, background);
         if let Some(handle) = layout.handle {
             self.pill(
                 cx,
                 rect(handle.pos + dvec2(handle.size.x / 2. - 18., 9.), 36., 4.),
-                0x383838ff,
+                colors.outline,
             );
         }
 
@@ -240,7 +234,7 @@ impl Gallery {
                 },
                 Layout::default(),
             );
-            self.counter.color = Vec4f::from_u32(MUTED);
+            self.counter.color = Vec4f::from_u32(colors.muted_foreground);
             self.counter.draw_abs(cx, origin, "Sites");
             if !sites.is_empty() {
                 self.counter.draw_abs(
@@ -257,14 +251,30 @@ impl Gallery {
                 {
                     continue;
                 }
-                self.pill(cx, bounds, if selected { GOLD } else { CHIP });
+                self.pill(
+                    cx,
+                    bounds,
+                    if selected {
+                        colors.primary
+                    } else {
+                        colors.muted
+                    },
+                );
                 self.draw_account_logo_with_ink(
                     cx,
                     logo,
                     rect(bounds.pos + dvec2(14., pill_height / 2. - 8.), 16., 16.),
-                    if selected { INK } else { 0xffffff99 },
+                    if selected {
+                        colors.primary_foreground
+                    } else {
+                        colors.muted_foreground
+                    },
                 );
-                self.chip_text.color = Vec4f::from_u32(if selected { INK } else { WHITE });
+                self.chip_text.color = Vec4f::from_u32(if selected {
+                    colors.primary_foreground
+                } else {
+                    colors.foreground
+                });
                 self.chip_text.draw_walk_with_wrap(
                     cx,
                     Walk {
@@ -280,17 +290,17 @@ impl Gallery {
             self.chip_text.text_overflow = prior_overflow;
             cx.end_turtle();
         }
-        self.counter.color = Vec4f::from_u32(MUTED);
+        self.counter.color = Vec4f::from_u32(colors.muted_foreground);
         self.counter
             .draw_abs(cx, layout.input.pos - dvec2(0., LABEL_ROW), "Search");
-        self.pill(cx, layout.input, CHIP);
+        self.pill(cx, layout.input, colors.muted);
         if has_text {
             chrome::glyph(
                 cx,
                 &mut self.close_icon,
                 clear_slot(layout.input).pos + dvec2(10., 10.),
                 16.,
-                MUTED,
+                colors.muted_foreground,
             );
         }
     }

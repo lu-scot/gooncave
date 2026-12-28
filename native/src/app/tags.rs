@@ -17,10 +17,13 @@ struct Data {
     tags: Vec<Row>,
     implied: Vec<String>,
     favorite_sources: Vec<String>,
+    #[serde(default)]
+    favorite_source_links: Vec<sources::Favorite>,
 }
 
 #[derive(Debug)]
 pub struct Panel {
+    pub(super) links: Vec<sources::Favorite>,
     groups: Vec<(String, Vec<String>)>,
     sources: String,
     originals: BTreeMap<String, String>,
@@ -123,6 +126,7 @@ fn group(data: Data) -> Panel {
     }
     let groups = ordered_groups(groups);
     Panel {
+        links: data.favorite_source_links,
         originals,
         groups,
         sources: if sources.is_empty() {
@@ -133,17 +137,9 @@ fn group(data: Data) -> Panel {
     }
 }
 
-pub(super) fn palette(category: &str) -> (u32, u32) {
-    match category {
-        "artist" => (0xedd198ff, 0x382200ff),
-        "character" => (0xafe4b9ff, 0x00310fff),
-        "copyright" => (0xf3c2eeff, 0x3b1539ff),
-        "species" => (0xffc4a9ff, 0x441600ff),
-        "lore" => (0xcddda1ff, 0x222b00ff),
-        "invalid" => (0xffc0bfff, 0x461115ff),
-        "meta" => (0xcfd5dbff, 0x23272bff),
-        _ => (0xadd9ffff, 0x00274bff),
-    }
+pub(super) fn palette(category: &str, colors: crate::appearance::Palette) -> (u32, u32, u32) {
+    let (fill, ink, light_heading) = crate::appearance::tag_colors(category);
+    (fill, ink, if colors.dark { fill } else { light_heading })
 }
 
 pub(super) fn ordered_groups(groups: BTreeMap<String, Vec<String>>) -> Vec<(String, Vec<String>)> {
@@ -223,6 +219,7 @@ pub(super) fn measure(cx: &mut Cx2d, font: &mut DrawText, s: &str) -> f64 {
 
 pub(super) fn draw(
     cx: &mut Cx2d,
+    colors: crate::appearance::Palette,
     panel: Option<&Result<Panel, String>>,
     editor: &mut Editor,
     blacklist: &HashSet<String>,
@@ -242,7 +239,7 @@ pub(super) fn draw(
 ) -> f64 {
     editor.targets.clear();
     if editor.editing {
-        pill.color = Vec4f::from_u32(0xffc87c2e);
+        pill.color = Vec4f::from_u32(colors.primary & 0xffffff2e);
         pill.draw_abs(cx, form.edit);
     }
     chrome::glyph(
@@ -251,9 +248,9 @@ pub(super) fn draw(
         form.edit.pos + dvec2(6., 6.),
         16.,
         if editor.editing {
-            0xffc87cff
+            colors.primary
         } else {
-            0xa6a6a6ff
+            colors.muted_foreground
         },
     );
     chrome::glyph(
@@ -262,15 +259,15 @@ pub(super) fn draw(
         form.refresh().pos + dvec2(6., 6.),
         16.,
         if editor.pending {
-            0xa6a6a680
+            colors.muted_foreground & 0xffffff80
         } else {
-            0xa6a6a6ff
+            colors.muted_foreground
         },
     );
     title.draw_abs(cx, pos + dvec2(0., 5.), "TAGS");
-    pill.color = Vec4f::from_u32(0x2e2e2eff);
+    pill.color = Vec4f::from_u32(colors.muted);
     if editor.focused {
-        pill.color = Vec4f::from_u32(0xffc87cff);
+        pill.color = Vec4f::from_u32(colors.primary);
         pill.draw_abs(
             cx,
             Rect {
@@ -278,7 +275,7 @@ pub(super) fn draw(
                 size: form.input.size + dvec2(4., 4.),
             },
         );
-        pill.color = Vec4f::from_u32(0x2e2e2eff);
+        pill.color = Vec4f::from_u32(colors.muted);
     }
     pill.draw_abs(cx, form.input);
     pill.draw_abs(cx, form.add);
@@ -325,8 +322,8 @@ pub(super) fn draw(
         y += 28.;
     }
     for (category, tags) in &panel.groups {
-        let (bg, fg) = palette(category);
-        label.color = Vec4f::from_u32(bg);
+        let (bg, fg, heading) = palette(category, colors);
+        label.color = Vec4f::from_u32(heading);
         label.draw_abs(cx, pos + dvec2(0., y + 3.), &category.to_uppercase());
         y += 24.;
         pill.color = Vec4f::from_u32(bg);
@@ -397,8 +394,8 @@ pub(super) fn draw(
         }
         y += 32.;
     }
-    label.color = Vec4f::from_u32(0xffffffff);
-    value.color = Vec4f::from_u32(0xa6a6a6ff);
+    label.color = Vec4f::from_u32(colors.foreground);
+    value.color = Vec4f::from_u32(colors.muted_foreground);
     label.draw_abs(cx, pos + dvec2(0., y + 3.), "Sources:");
     let mut x = measure(cx, label, "Sources:") + 4.;
     for line in chrome::notice_lines(&panel.sources, width - x, |s| measure(cx, value, s)) {
@@ -436,6 +433,7 @@ mod tests {
                 row("sol", "artist", "MANUAL"),
             ],
             implied: vec!["sun".into(), "day".into()],
+            favorite_source_links: vec![],
             favorite_sources: vec!["site".into(), "EXTRA".into()],
         });
         assert_eq!(result.originals["sun"], "sol, sun");
@@ -607,6 +605,8 @@ impl App {
             self.manual_generation = generation;
             input.set_text(cx, "");
             if generation.is_some() {
+                style_field(cx, input.clone(), g.palette());
+                style_dropdown(cx, category.clone(), g.palette());
                 category.set_labels(
                     cx,
                     gooncave_core::MANUAL_CATEGORIES
@@ -621,12 +621,15 @@ impl App {
             .detail
             .as_ref()
             .filter(|d| {
-                !g.explore.open
+                g.welcome.appearance.shows(Section::Tags)
+                    && !g.explore.open
+                    && !g.settings.open
                     && !g.trash.busy()
                     && !d.fullscreen
                     && d.video.is_none()
                     && d.editor.remove.is_none()
                     && d.tag_menu.is_none()
+                    && d.sources.is_none()
             })
             .map(|d| Form::new(d.layout(frame, &g.files[d.index]).media));
         if self.manual_rect != form {
@@ -694,6 +697,30 @@ impl App {
             );
             g.request(cx, request);
             g.area.redraw(cx);
+        }
+    }
+}
+
+#[test]
+fn category_headings_contrast_with_the_page_without_changing_the_badge() {
+    let appearance = crate::appearance::Appearance::default();
+    for category in [
+        "artist",
+        "character",
+        "copyright",
+        "species",
+        "lore",
+        "invalid",
+        "meta",
+        "unknown",
+    ] {
+        let (fill, ink, dark_heading) = palette(category, appearance.palette(true));
+        let (light_fill, light_ink, light_heading) = palette(category, appearance.palette(false));
+        assert_eq!((fill, ink), (light_fill, light_ink));
+        for shift in [8u32, 16, 24] {
+            let channel = |color: u32| (color >> shift) & 255;
+            assert!(channel(light_heading) < channel(dark_heading), "{category}");
+            assert!(channel(ink) < channel(fill), "{category}");
         }
     }
 }

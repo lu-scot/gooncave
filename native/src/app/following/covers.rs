@@ -101,6 +101,7 @@ impl Gallery {
             return 0.;
         }
         let layout = Layout::new(bounds.size.x - 2. * PAD);
+        let colors = self.palette();
         let expanded = self.following.expanded[2];
         let (limit, more) = layout.fold(pools.len(), expanded);
         let editing = self.following.editing[2];
@@ -221,7 +222,7 @@ impl Gallery {
                 self.draw_followed_cover(cx, pool.cover_url.as_deref(), image);
                 let title_pos = image.pos + dvec2(0., image.size.y + 8.);
                 let color = self.info_value.color;
-                self.info_value.color = Vec4f::from_u32(0xffffffff);
+                self.info_value.color = Vec4f::from_u32(colors.foreground);
                 self.info_value.draw_walk_laidout(
                     cx,
                     Walk {
@@ -241,12 +242,12 @@ impl Gallery {
                             pos: meta_pos + dvec2(0., 1.),
                             size: dvec2(16., 16.),
                         },
-                        0xa6a6a6ff,
+                        colors.muted_foreground,
                     );
                 }
                 let font_size = self.info_value.text_style.font_size;
                 self.info_value.text_style.font_size = 9.;
-                self.info_value.color = Vec4f::from_u32(0xa6a6a6ff);
+                self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
                 self.info_value.draw_walk_laidout(
                     cx,
                     Walk {
@@ -296,6 +297,7 @@ impl Gallery {
                 }
             }
             if let Some(start) = fade_start {
+                self.following_fold_fade.color = Vec4f::from_u32(colors.section);
                 self.following_fold_fade.draw_abs(
                     cx,
                     Rect {
@@ -326,6 +328,7 @@ impl Gallery {
     }
 
     fn draw_followed_cover(&mut self, cx: &mut Cx2d, url: Option<&str>, bounds: Rect) {
+        let colors = self.palette();
         let covers = &mut self.following.covers;
         if let Some(texture) = url.and_then(|url| covers.textures.get(url)) {
             let radius = self.picture.border_radius;
@@ -335,7 +338,7 @@ impl Gallery {
             return;
         }
         let color = self.active_more.color;
-        self.active_more.color = Vec4f::from_u32(0x0a0a0aff);
+        self.active_more.color = Vec4f::from_u32(colors.background);
         self.active_more.draw_abs(cx, bounds);
         self.active_more.color = color;
         if let Some(url) = url {

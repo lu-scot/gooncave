@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(crate) async fn run(db: &Database, id: &str, provider: &str) -> Result<Option<Value>> {
+pub async fn run(db: &Database, id: &str, provider: &str) -> Result<Option<Value>> {
     run_with(db, id, provider, &Transport::default(), None).await
 }
 

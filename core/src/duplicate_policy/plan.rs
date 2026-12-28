@@ -8,15 +8,6 @@ pub(super) fn base_name(path: &str) -> String {
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned())
 }
 
-/// Minimum match score for a reverse-image result to count as the file's source.
-pub(super) fn threshold(provider: &str) -> f64 {
-    match provider {
-        "SAUCENAO" => 90.0,
-        "FLUFFLE" => 95.0,
-        _ => 0.0,
-    }
-}
-
 pub(super) struct Favorite {
     provider: String,
     remote_id: String,
@@ -117,7 +108,7 @@ pub(super) fn plan_group(
                 let Some(score) = candidate["score"].as_f64().filter(|s| s.is_finite()) else {
                     continue;
                 };
-                if score < threshold(provider) {
+                if score < crate::source_threshold(provider).unwrap_or_default() {
                     continue;
                 }
                 let Some(url) = candidate["sourceUrl"].as_str() else {

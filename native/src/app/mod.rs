@@ -1,3 +1,4 @@
+use crate::appearance::Section;
 mod accounts;
 #[cfg(target_os = "android")]
 mod android_runtime;
@@ -16,11 +17,14 @@ mod selection;
 mod settings;
 #[cfg(target_os = "android")]
 mod sound;
+mod sources;
 mod tag_menu;
 mod tags;
 mod trash;
+mod video_overlay;
 mod viewer_actions;
 use makepad_widgets::makepad_platform::event::finger::DigitId;
+mod welcome;
 mod worker;
 use crate::{
     library::{File, PageMode, PAGE_SIZE},
@@ -32,9 +36,17 @@ use makepad_widgets::*;
 use std::collections::{HashMap, HashSet};
 use worker::{Reply, Request, Worker};
 
-app_main!(App, font_assets: ["gooncave_native/resources/gallery/bricolage.ttf"]);
+app_main!(
+    App,
+    font_assets: [
+        "gooncave_native/resources/gallery/bricolage.ttf",
+        "gooncave_native/resources/gallery/bricolage-welcome.ttf"
+    ]
+);
 
 pub fn run() {
+    #[cfg(target_os = "ios")]
+    crate::photos::start();
     main();
 }
 
@@ -62,6 +74,9 @@ script_mod! {
     let display = FontFamily{
         latin := FontMember{res:crate_resource("self:resources/gallery/bricolage.ttf") asc:0.0 desc:0.0 weight:800.0}
     }
+    let welcome_display = FontFamily{
+        latin := FontMember{res:crate_resource("self:resources/gallery/bricolage-welcome.ttf") asc:0.0 desc:0.0 weight:700.0}
+    }
     let AccountInput = TextInput{width:Fill height:Fill empty_text:""
         autocorrect:Disabled autocapitalize:None
         padding:Inset{left:16 right:16}
@@ -78,12 +93,16 @@ script_mod! {
         account_minus_icon +: {svg:crate_resource("self:resources/gallery/Minus.svg")}
         account_next_icon +: {svg:crate_resource("self:resources/gallery/ChevronRight.svg")}
         settings_palette_icon +: {svg:crate_resource("self:resources/gallery/Palette.svg")}
+        welcome_sun_icon +: {svg:crate_resource("self:resources/gallery/Sun.svg")}
+        welcome_moon_icon +: {svg:crate_resource("self:resources/gallery/Moon.svg")}
+        welcome_monitor_icon +: {svg:crate_resource("self:resources/gallery/Monitor.svg")}
         settings_keyboard_icon +: {svg:crate_resource("self:resources/gallery/Keyboard.svg")}
         settings_users_icon +: {svg:crate_resource("self:resources/gallery/UsersRound.svg")}
         settings_source_icon +: {svg:crate_resource("self:resources/gallery/ScanSearch.svg")}
         settings_blacklist_icon +: {svg:crate_resource("self:resources/gallery/EyeOff.svg")}
         settings_backup_icon +: {svg:crate_resource("self:resources/gallery/FolderSync.svg")}
         settings_extra_icon +: {svg:crate_resource("self:resources/gallery/Sparkles.svg")}
+        report_logs_icon +: {svg:crate_resource("self:resources/gallery/ScrollText.svg")}
         settings_report_icon +: {svg:crate_resource("self:resources/gallery/Bug.svg")}
         extra_move_icon +: {svg:crate_resource("self:resources/gallery/MoveVertical.svg")}
         extra_pointer_icon +: {svg:crate_resource("self:resources/gallery/Pointer.svg")}
@@ -95,11 +114,21 @@ script_mod! {
         extra_drive_icon +: {svg:crate_resource("self:resources/gallery/HardDrive.svg")}
         extra_upscale_icon +: {svg:crate_resource("self:resources/gallery/ImageUpscale.svg")}
         explore_filled_heart_icon +: {svg:crate_resource("self:resources/gallery/HeartFilled.svg")}
-        explore_menu_surface +: {pixel:fn(){
+        explore_menu_surface +: {outline: instance(#x353535) pixel:fn(){
             let sdf=Sdf2d.viewport(self.pos*self.rect_size)
             sdf.box(0.5,0.5,self.rect_size.x-1.0,self.rect_size.y-1.0,9.75)
-            sdf.fill_keep(#x1a1a1a)
-            sdf.stroke(#x353535,1.0)
+            sdf.fill_keep(self.color)
+            sdf.stroke(self.outline,1.0)
+            return sdf.result
+        }}
+        quick_none +: {radius: instance(12.0) pixel:fn(){
+            let p = self.pos*self.rect_size
+            let sdf = Sdf2d.viewport(p)
+            let d = abs(p-self.rect_size*0.5)
+            let along = min(d.x,d.y)
+            sdf.box(1.0,1.0,self.rect_size.x-2.0,self.rect_size.y-2.0,self.radius)
+            let dash = smoothstep(-0.3,0.3,cos(along*0.56))
+            sdf.stroke(vec4(self.color.xyz,self.color.w*dash),2.0)
             return sdf.result
         }}
         explore_menu_corner +: {color:#xffc87c pixel:fn(){
@@ -174,11 +203,14 @@ script_mod! {
             sdf.fill(self.color)
             return sdf.result
         }}
-        account_card_surface +: {pixel:fn(){
+        account_card_surface +: {
+            radii: instance(vec2(0.0))
+            outline: instance(#0000)
+            pixel:fn(){
             let sdf=Sdf2d.viewport(self.pos*self.rect_size)
-            sdf.box_y(0.0,0.0,self.rect_size.x,self.rect_size.y,self.color.x,self.color.y)
-            sdf.fill_keep(if self.color.z > 0.0 { #x2e2e2e } else { #x1a1a1a })
-            if self.color.w > 0.0 { sdf.stroke(#xffc87c, 2.0) }
+            sdf.box_y(0.0,0.0,self.rect_size.x,self.rect_size.y,self.radii.x,self.radii.y)
+            sdf.fill_keep(self.color)
+            if self.outline.w > 0.0 { sdf.stroke(self.outline, 2.0) }
             return sdf.result
         }}
         first_segment +: {color:#x2e2e2e pixel:fn(){
@@ -204,8 +236,11 @@ script_mod! {
         close_icon +: {svg:crate_resource("self:resources/gallery/X.svg")}
         panel_icon +: {svg:crate_resource("self:resources/gallery/PanelLeft.svg")}
         search_icon +: {svg:crate_resource("self:resources/gallery/Search.svg")}
+        sync_upload_icon +: {svg:crate_resource("self:resources/gallery/CloudUpload.svg")}
+        keep_icon +: {svg:crate_resource("self:resources/gallery/CloudDownload.svg")}
         add_icon +: {svg:crate_resource("self:resources/gallery/ImagePlus.svg")}
         heading +: {color:#xffc87c text_style:theme.font_bold{font_family:display font_size:28.8}}
+        welcome_heading_text +: {color:#xffffff text_style:theme.font_bold{font_family:welcome_display font_size:27.0}}
         brand +: {color:#xffc87c text_style:theme.font_bold{font_family:display font_size:19.2}}
         prompt_title +: {color:#xffffff text_style:theme.font_bold{font_family:semibold font_size:13.5}}
         confirm_button +: {pixel:fn(){
@@ -219,18 +254,10 @@ script_mod! {
             let alpha=clamp(self.pos.y,0.0,1.0)
             return vec4(self.color.xyz*alpha,alpha)
         }}
-        suggestion_surface +: {pixel:fn(){
+        suggestion_surface +: {color:#x242424 pixel:fn(){
             let sdf=Sdf2d.viewport(self.pos*self.rect_size)
             sdf.box(0.5,0.5,self.rect_size.x-1.0,self.rect_size.y-1.0,8.0)
-            sdf.fill_keep(#x242424)
-            sdf.stroke(#x333333,1.0)
-            return sdf.result
-        }}
-        prompt_surface +: {pixel:fn(){
-            let sdf=Sdf2d.viewport(self.pos*self.rect_size)
-            sdf.box(0.5,0.5,self.rect_size.x-1.0,self.rect_size.y-1.0,8.0)
-            sdf.fill_keep(#x1f1f1f)
-            sdf.stroke(#x333333,1.0)
+            sdf.fill(self.color)
             return sdf.result
         }}
         nav_text +: {color:#xa6a6a6 text_style:theme.font_bold{font_family:semibold font_size:12.0}}
@@ -240,15 +267,15 @@ script_mod! {
         chip_text +: {color:#xffffff text_style:theme.font_bold{font_family:semibold font_size:9.75}}
         bar_text +: {color:#xffffff text_style:theme.font_regular{font_family:medium font_size:10.5}}
         menu_text +: {color:#xffffff text_style:theme.font_regular{font_family:medium font_size:11.25}}
-        outline +: {pixel:fn(){
+        outline +: {accent: instance(#xffc87c) pixel:fn(){
             let sdf=Sdf2d.viewport(self.pos*self.rect_size)
             sdf.box_all(0.0,0.0,self.rect_size.x,self.rect_size.y,self.color.x,self.color.y,self.color.z,self.color.w)
-            sdf.fill(#xffc87c)
+            sdf.fill(self.accent)
             return sdf.result
         }}
-        fillet +: {pixel:fn(){
+        fillet +: {accent: instance(#xffc87c) pixel:fn(){
             let d=length((self.pos-self.color.xy)*self.rect_size)
-            return #xffc87c * clamp(d-self.rect_size.x+0.5,0.0,1.0)
+            return self.accent * clamp(d-self.rect_size.x+0.5,0.0,1.0)
         }}
         menu_surface +: {color:#x1a1a1a pixel:fn(){
             let sdf=Sdf2d.viewport(self.pos*self.rect_size)
@@ -289,9 +316,13 @@ script_mod! {
                     flow: Overlay
                     event_order: EventOrder.Up
                     gallery := Gallery{}
+                    report_text_bar := View{visible:false report_text := AccountInput{empty_text:"What you did, what you expected and what you saw." is_multiline:true}}
                     follow_add_bar := View{visible:false follow_add := AccountInput{empty_text:"tags · ~either · -not · score:>5"}}
                     follow_filter_bar := View{visible:false follow_filter := AccountInput{empty_text:"Name"}}
                     follow_text_bar := View{visible:false follow_text := AccountInput{empty_text:"One search per row" is_multiline:true}}
+                    dav_url_bar := View{visible:false dav_url := AccountInput{empty_text:"https://cloud.example.org/remote.php/dav/files/you/GoonCave"}}
+                    dav_user_bar := View{visible:false dav_user := AccountInput{}}
+                    dav_pass_bar := View{visible:false dav_pass := AccountInput{is_password:true}}
                     account_address_bar := View{visible:false account_address := AccountInput{empty_text:"Any booru address"}}
                     account_user_bar := View{visible:false account_user := AccountInput{}}
                     account_api_bar := View{visible:false account_api := AccountInput{is_password:true}}
@@ -319,6 +350,7 @@ script_mod! {
                     edit_bar := View{
                         visible:false
                         edit_tags := TextInput{width:Fill height:Fill empty_text:"tags, separated by spaces"
+                            keep_focus_on_submit:true
                             autocorrect:Disabled autocapitalize:None
                             padding: Inset{left:15 right:15}
                             draw_bg +: {pixel:fn(){return vec4(0.0)}}
@@ -351,7 +383,6 @@ script_mod! {
                         refresh := Button{visible:false text:"Refresh library"}
                     }
                     playback := View{ visible:false width:Fill height:Fill player := VideoPlayer{visible:false} }
-                    back := Button{visible:false text:"‹" width:48 height:48}
                 }
             }
         }
@@ -367,15 +398,74 @@ pub struct App {
     #[rust]
     playback_rect: Option<Rect>,
     #[rust]
+    playback_margin: f64,
+    #[rust]
     following_fields: following::Fields,
     #[rust]
     account_fields: accounts::Fields,
     #[rust]
+    sync_fields: [Option<Rect>; 3],
+    #[rust]
+    report_field: Option<Rect>,
+    #[rust]
     input_rect: Option<Rect>,
+    #[rust]
+    focus_search_after_draw: bool,
     #[rust]
     manual_rect: Option<tags::Form>,
     #[rust]
     manual_generation: Option<usize>,
+}
+
+impl MediaLayout {
+    fn draw_background(
+        self,
+        cx: &mut Cx2d,
+        frame: Rect,
+        colors: crate::appearance::Palette,
+        page: &mut DrawColor,
+        media: &mut DrawColor,
+    ) {
+        let fullscreen = self.back.is_none();
+        page.color = Vec4f::from_u32(if fullscreen { 0x000000ff } else { colors.page });
+        page.draw_abs(cx, frame);
+        if !fullscreen {
+            media.color = Vec4f::from_u32(colors.surface_media);
+            // box_y takes half the 16px gallery corner radius.
+            media.draw_vars.set_dyn_instance(cx, id!(radii), &[8., 8.]);
+            media.draw_vars.set_dyn_instance(cx, id!(outline), &[0.; 4]);
+            media.draw_abs(cx, self.media);
+        }
+    }
+}
+
+fn style_dropdown(cx: &mut Cx, mut field: DropDownRef, palette: crate::appearance::Palette) {
+    let ink = Vec4f::from_u32(palette.foreground);
+    let fill = Vec4f::from_u32(palette.muted);
+    let hover = Vec4f::from_u32(palette.button_hover);
+    script_apply_eval!(cx, field, {
+        draw_text +: {
+            color: #(ink) color_hover: #(ink) color_down: #(ink) color_focus: #(ink)
+        }
+        draw_bg +: {
+            color: #(fill) color_hover: #(hover) color_down: #(hover) color_focus: #(fill)
+            color_2: #(fill) color_2_hover: #(hover) color_2_down: #(hover) color_2_focus: #(fill)
+            arrow_color: #(ink) arrow_color_hover: #(ink) arrow_color_down: #(ink) arrow_color_focus: #(ink)
+        }
+    });
+}
+
+fn style_field(cx: &mut Cx, mut field: TextInputRef, palette: crate::appearance::Palette) {
+    let ink = Vec4f::from_u32(palette.foreground);
+    let muted = Vec4f::from_u32(palette.muted_foreground);
+
+    script_apply_eval!(cx, field, {
+        draw_text +: {
+            color: #(ink) color_hover: #(ink) color_down: #(ink) color_focus: #(ink)
+            color_empty: #(muted) color_empty_hover: #(muted) color_empty_focus: #(muted)
+        }
+        draw_cursor +: {color: #(ink)}
+    });
 }
 
 fn play(cx: &mut Cx, player: VideoPlayerRef, path: &std::path::Path) {
@@ -490,6 +580,61 @@ fn single_line_enter_does_not_submit_pastes_or_composition() {
     assert!(!android_enter(&event, ""));
 }
 
+fn preserve_video_pause(cx: &mut Cx, player: &VideoPlayerRef) {
+    // Makepad handles the lifecycle on its Video, independently of VideoPlayer's controls.
+    // Reconcile after Resume, before the platform consumes the resume and pause operations.
+    if !player.is_playing() {
+        player.video(cx).pause_playback(cx);
+    }
+}
+
+#[test]
+fn resuming_an_app_preserves_both_manual_pause_and_playback_intent() {
+    use makepad_widgets::makepad_platform::event::VideoPlaybackPreparedEvent;
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    let widget = cx.with_vm(|vm| {
+        makepad_widgets::script_mod(vm);
+        let value = script_eval!(vm, { use mod.widgets.* VideoPlayer{} });
+        WidgetRef::script_from_value(vm, value)
+    });
+    let player = widget.as_video_player();
+    player.open(&mut cx, "/fixture.mp4");
+    let video_id = cx
+        .take_platform_ops()
+        .into_iter()
+        .find_map(|op| match op {
+            CxOsOp::PrepareVideoPlayback(id, ..) => Some(id),
+            _ => None,
+        })
+        .expect("the fixture video must be preparing");
+    widget.handle_event(
+        &mut cx,
+        &Event::VideoPlaybackPrepared(VideoPlaybackPreparedEvent {
+            video_id,
+            video_width: 16,
+            video_height: 9,
+            duration: 1000,
+            is_seekable: true,
+            video_tracks: Vec::new(),
+            audio_tracks: Vec::new(),
+        }),
+        &mut Scope::empty(),
+    );
+
+    widget.handle_event(&mut cx, &Event::Pause, &mut Scope::empty());
+    assert!(player.is_playing(), "backgrounding kept the intent to play");
+    widget.handle_event(&mut cx, &Event::Resume, &mut Scope::empty());
+    preserve_video_pause(&mut cx, &player);
+    assert!(player.video(&mut cx).is_playing());
+
+    player.pause(&mut cx);
+    widget.handle_event(&mut cx, &Event::Pause, &mut Scope::empty());
+    widget.handle_event(&mut cx, &Event::Resume, &mut Scope::empty());
+    preserve_video_pause(&mut cx, &player);
+    assert!(!player.is_playing());
+    assert!(player.video(&mut cx).is_paused());
+}
+
 impl AppMain for App {
     fn script_mod(vm: &mut ScriptVm) -> ScriptValue {
         makepad_widgets::script_mod(vm);
@@ -497,8 +642,16 @@ impl AppMain for App {
     }
 
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
-        if matches!(event, Event::Pause) && self.playing.is_some() {
-            self.ui.video_player(cx, ids!(player)).pause(cx);
+        if matches!(
+            event,
+            Event::MouseDown(_)
+                | Event::TouchUpdate(_)
+                | Event::KeyDown(_)
+                | Event::Scroll(_)
+                | Event::TextInput(_)
+                | Event::Resume
+        ) {
+            gooncave_core::note_activity();
         }
         #[cfg(target_os = "android")]
         let enter = Event::ImeAction(makepad_platform::event::ImeActionEvent {
@@ -523,13 +676,45 @@ impl AppMain for App {
         } else {
             event
         };
+        if matches!(
+            event,
+            Event::MouseDown(_)
+                | Event::MouseUp(_)
+                | Event::MouseMove(_)
+                | Event::TouchUpdate(_)
+                | Event::Scroll(_)
+                | Event::KeyDown(_)
+                | Event::BackPressed { .. }
+                | Event::FingerCancel(_)
+        ) {
+            let widget = self.ui.widget(cx, ids!(gallery));
+            if let Some(mut g) = widget.borrow_mut::<Gallery>() {
+                if g.settings.shortcuts.open && dismiss_requested(event) {
+                    g.dismiss_shortcuts(cx);
+                    return;
+                }
+                if g.detail.as_ref().is_some_and(|d| d.sources.is_some()) {
+                    g.source_input(cx, event);
+                    return;
+                }
+            };
+        }
         let mut handled = false;
         if let Event::KeyDown(e) = event {
             let widget = self.ui.widget(cx, ids!(gallery));
             if let Some(mut gallery) = widget.borrow_mut::<Gallery>() {
+                if gallery.welcome_open() {
+                    gallery.welcome_input(cx, event);
+                    return;
+                }
                 let input = self.tag_input(cx, &gallery);
                 if gallery.accounts.open {
                     handled = self.account_key(cx, e, &mut gallery);
+                } else if gallery.settings.open && gallery.settings.file_sources.open {
+                    handled = gallery.file_sources_editing()
+                        && self.file_sources_field_key(cx, e, &mut gallery);
+                } else if gallery.settings.open && gallery.settings.backup.open {
+                    handled = self.sync_field_key(cx, e);
                 } else {
                     let opens_recents = e.key_code == KeyCode::ArrowDown
                         && !gallery.completion.visible()
@@ -580,13 +765,19 @@ impl AppMain for App {
         {
             self.ui.widget(cx, ids!(gallery)).set_key_focus(cx);
         }
-        if !handled {
+        if !handled && !self.video_overlay_event(cx, event) {
             self.ui.handle_event(cx, event, &mut Scope::empty());
+        }
+        if matches!(event, Event::Resume) && self.playing.is_some() {
+            preserve_video_pause(cx, &self.ui.video_player(cx, ids!(player)));
         }
         let gallery = self.ui.widget(cx, ids!(gallery));
         let Some(mut gallery) = gallery.borrow_mut::<Gallery>() else {
             return;
         };
+        if gallery.welcome_open() {
+            return;
+        }
         self.notice_events(cx, event, &mut gallery);
         if self.following_events(cx, event, &mut gallery) {
             return;
@@ -629,7 +820,17 @@ impl AppMain for App {
             gallery.completion.dismiss(cx, true);
             gallery.area.redraw(cx);
         }
+        if gallery.settings.file_sources.open {
+            self.file_sources_field(cx, event, &mut gallery);
+        } else {
+            self.device_sync_fields(cx, event, &mut gallery);
+        }
+        self.report_field(cx, event, &mut gallery);
         if self.settings_events(cx, event, &mut gallery) {
+            if self.manual_rect.is_some() || self.playing.is_some() {
+                self.manual_events(cx, event, &mut gallery);
+                self.sync_playback(cx, &gallery);
+            }
             return;
         }
         if self.trash_events(cx, event, &mut gallery) {
@@ -690,14 +891,6 @@ impl AppMain for App {
             {
                 self.filters(cx, actions, &mut gallery);
             }
-            if self.ui.button(cx, ids!(back)).clicked(actions) {
-                if gallery.explore.detail.is_some() {
-                    gallery.close_explore_detail(cx);
-                } else {
-                    gallery.close(cx);
-                }
-                gallery.area.redraw(cx);
-            }
         }
         self.ui.button(cx, ids!(refresh)).set_visible(
             cx,
@@ -747,11 +940,19 @@ impl AppMain for App {
         } else {
             None
         };
+        // The text field has no focusable draw area until its first visible frame.
+        if self.focus_search_after_draw && matches!(event, Event::Draw(_)) {
+            self.focus_search_after_draw = false;
+            if input_rect.is_some() && self.input_rect.is_some() {
+                self.ui.text_input(cx, ids!(tags)).set_key_focus(cx);
+            }
+        }
         if self.input_rect != input_rect {
             let toolbar = self.ui.view(cx, ids!(toolbar));
             toolbar.set_visible(cx, input_rect.is_some());
             if let Some(r) = input_rect {
                 if self.input_rect.is_none() {
+                    style_field(cx, self.ui.text_input(cx, ids!(tags)), gallery.palette());
                     let hint = if gallery.explore.editing && gallery.explore.history() {
                         "tags"
                     } else if gallery.explore.editing {
@@ -772,16 +973,26 @@ impl AppMain for App {
                         ..Default::default()
                     },
                 );
-                if self.input_rect.is_none() && gallery.chrome.open_input() {
-                    self.ui.text_input(cx, ids!(tags)).set_key_focus(cx);
+                if self.input_rect.is_none() {
+                    self.focus_search_after_draw = gallery.chrome.open_input();
                 }
             } else {
+                self.focus_search_after_draw = false;
                 cx.set_key_focus(gallery.area);
             }
             self.input_rect = input_rect;
         }
         self.manual_events(cx, event, &mut gallery);
-        let video = if gallery.explore.open {
+        self.sync_playback(cx, &gallery);
+    }
+}
+
+impl App {
+    fn sync_playback(&mut self, cx: &mut Cx, gallery: &Gallery) {
+        let frame = gallery.area.rect(cx);
+        let video = if gallery.settings.open {
+            None
+        } else if gallery.explore.open {
             gallery
                 .explore
                 .detail
@@ -794,7 +1005,24 @@ impl AppMain for App {
                 .and_then(|d| d.video.as_deref().map(|p| ((false, d.generation), p)))
         };
         let generation = video.map(|(id, _)| id);
-        let bounds = video.map(|_| gallery.explore_video_rect(frame).unwrap_or(frame));
+        let layout = video.and_then(|_| gallery.video_layout(frame));
+        let bounds = layout.map(|layout| layout.media);
+        let margin = layout.map_or(0., |layout| {
+            video_overlay::transport_margin(layout, gallery.settings.fullscreen_actions)
+        });
+        if self.playback_margin != margin || self.playback_rect != bounds {
+            let bar = self.ui.widget(cx, ids!(player.controls.bottom_row.bar));
+            if let Some(mut bar) = bar.borrow_mut::<GaussRoundedView>() {
+                bar.walk.margin.right = margin;
+                bar.redraw(cx);
+            }
+            if let Some(rect) = bounds {
+                let (skip, elapsed) = video_overlay::transport_labels(rect.size.x, margin);
+                bar.widget(cx, ids!(skip_button)).set_visible(cx, skip);
+                bar.widget(cx, ids!(elapsed)).set_visible(cx, elapsed);
+            }
+            self.playback_margin = margin;
+        }
         if self.playback_rect != bounds {
             let playback = self.ui.view(cx, ids!(playback));
             playback.set_visible(cx, bounds.is_some());
@@ -818,9 +1046,6 @@ impl AppMain for App {
             }
             self.ui
                 .widget(cx, ids!(player))
-                .set_visible(cx, video.is_some());
-            self.ui
-                .widget(cx, ids!(back))
                 .set_visible(cx, video.is_some());
             if let Some((_, path)) = video {
                 let mut controls = self.ui.widget(cx, ids!(player.controls));
@@ -879,11 +1104,15 @@ const HEADER_HEIGHT: f64 = 104.;
 
 #[derive(Default)]
 struct Detail {
+    file_id: String,
+    kept: Option<bool>,
     generation: usize,
     index: usize,
     image: Option<(Texture, Vec2d)>,
     video: Option<std::path::PathBuf>,
     failed: bool,
+    original_error: Option<String>,
+    retry_original: Option<Rect>,
     zoom: Zoom,
     fullscreen: bool,
     pull: FullscreenPull,
@@ -892,6 +1121,7 @@ struct Detail {
     tags_height: f64,
     editor: tags::Editor,
     tag_menu: Option<tag_menu::Menu>,
+    sources: Option<sources::Dialog>,
     scroll: f64,
     buffered: Option<animation::Frame>,
     timer: Option<Timer>,
@@ -924,6 +1154,12 @@ impl Detail {
         }
         layout
     }
+    fn retry_failed_original(&mut self) {
+        self.failed = false;
+        self.original_error = None;
+        self.retry_original = None;
+    }
+
     fn toggle_fullscreen(&mut self) {
         self.fullscreen = !self.fullscreen;
         self.zoom = Zoom::default();
@@ -969,6 +1205,8 @@ pub struct Gallery {
     #[redraw]
     #[rust]
     area: Area,
+    #[rust]
+    video_overlay: video_overlay::Overlay,
     #[live]
     picture: makepad_widgets::image::DrawImage,
     #[live]
@@ -984,6 +1222,12 @@ pub struct Gallery {
     #[live]
     settings_palette_icon: DrawSvg,
     #[live]
+    welcome_sun_icon: DrawSvg,
+    #[live]
+    welcome_moon_icon: DrawSvg,
+    #[live]
+    welcome_monitor_icon: DrawSvg,
+    #[live]
     settings_keyboard_icon: DrawSvg,
     #[live]
     settings_users_icon: DrawSvg,
@@ -997,6 +1241,8 @@ pub struct Gallery {
     settings_extra_icon: DrawSvg,
     #[live]
     settings_report_icon: DrawSvg,
+    #[live]
+    report_logs_icon: DrawSvg,
     #[live]
     extra_move_icon: DrawSvg,
     #[live]
@@ -1019,6 +1265,8 @@ pub struct Gallery {
     explore_filled_heart_icon: DrawSvg,
     #[live]
     explore_menu_surface: DrawColor,
+    #[live]
+    quick_none: DrawColor,
     #[live]
     explore_menu_corner: DrawColor,
     #[live]
@@ -1122,15 +1370,19 @@ pub struct Gallery {
     #[live]
     search_icon: DrawSvg,
     #[live]
+    sync_upload_icon: DrawSvg,
+    #[live]
+    keep_icon: DrawSvg,
+    #[live]
     add_icon: DrawSvg,
     #[live]
     heading: DrawText,
     #[live]
+    welcome_heading_text: DrawText,
+    #[live]
     brand: DrawText,
     #[live]
     prompt_title: DrawText,
-    #[live]
-    prompt_surface: DrawColor,
     #[live]
     following_fold_fade: DrawColor,
     #[live]
@@ -1190,6 +1442,10 @@ pub struct Gallery {
     #[rust]
     saved_searches: HashSet<String>,
     #[rust]
+    pending_sources: sources::Pending,
+    #[rust]
+    saving_source: Option<String>,
+    #[rust]
     viewer_actions: viewer_actions::State,
     #[rust]
     explore: explore::State,
@@ -1217,6 +1473,8 @@ pub struct Gallery {
     trash: trash::Trash,
     #[rust]
     settings: settings::Panel,
+    #[rust]
+    welcome: welcome::State,
     #[rust]
     points: Vec<(DigitId, Vec2d)>,
     #[rust]
@@ -1265,6 +1523,8 @@ pub struct Gallery {
     revision: usize,
     #[rust]
     max_columns: usize,
+    #[rust]
+    explore_stack_duplicates: bool,
     #[rust]
     stars_enabled: bool,
     #[rust]
@@ -1315,11 +1575,7 @@ impl Gallery {
     }
 
     fn leave_detail(&mut self, cx: &mut Cx) {
-        if let Some(detail) = self
-            .detail
-            .as_mut()
-            .filter(|d| d.fullscreen && d.video.is_none())
-        {
+        if let Some(detail) = self.detail.as_mut().filter(|d| d.fullscreen) {
             detail.toggle_fullscreen();
         } else {
             self.close(cx);
@@ -1335,7 +1591,7 @@ impl Gallery {
             if let Some(timer) = detail.timer {
                 cx.stop_timer(timer);
             }
-            self.request(cx, Request::Release);
+            self.request(cx, Request::ReleaseOriginal(detail.file_id));
         }
         self.restore_local_history(cx, return_to_history);
     }
@@ -1348,16 +1604,29 @@ impl Gallery {
             self.close(cx);
             self.generation = self.generation.wrapping_add(1);
             self.detail = Some(Detail {
+                file_id: self.files[index].id.clone(),
                 generation: self.generation,
-                info: info::rows(&self.files[index], self.stars_enabled),
+                info: if self.welcome.appearance.shows(Section::Info) {
+                    info::rows(&self.files[index], self.stars_enabled)
+                } else {
+                    Vec::new()
+                },
                 index,
                 ..Default::default()
             });
-            self.request(cx, Request::LibraryOpened(self.files[index].id.clone()));
             self.request(
                 cx,
-                Request::Tags(self.generation, self.files[index].id.clone()),
+                Request::LibraryOpened(
+                    self.files[index].id.clone(),
+                    (!self.viewer_actions.keep_all).then_some(self.generation),
+                ),
             );
+            if self.welcome.appearance.shows(Section::Tags) {
+                self.request(
+                    cx,
+                    Request::Tags(self.generation, self.files[index].id.clone()),
+                );
+            }
         }
     }
 
@@ -1515,7 +1784,17 @@ impl Gallery {
                 }
                 if let Some(detail) = &mut self.detail {
                     let layout = layout.unwrap();
-                    if tap && !detail.fullscreen && e.abs.y >= media.pos.y + media.size.y {
+                    if tap
+                        && detail
+                            .retry_original
+                            .is_some_and(|r| r.contains(e.abs) && r.contains(e.abs_start))
+                    {
+                        detail.retry_failed_original();
+                    } else if tap
+                        && self.welcome.appearance.shows(Section::Tags)
+                        && !detail.fullscreen
+                        && e.abs.y >= media.pos.y + media.size.y
+                    {
                         detail.tap_tags(media, e.abs);
                     } else if tap && layout.toggle.contains(e.abs) {
                         detail.toggle_fullscreen();
@@ -1557,6 +1836,23 @@ impl Gallery {
         self.area.redraw(cx);
     }
 
+    fn animation_event(&mut self, cx: &mut Cx, event: &Event) {
+        if matches!(event, Event::Timer(_) | Event::Pause | Event::Resume) {
+            if let (Some(detail), Some(worker)) = (&mut self.detail, &self.worker) {
+                match event {
+                    Event::Pause => detail.paused = true,
+                    Event::Resume => detail.paused = false,
+                    _ if detail.timer.is_some_and(|t| t.is_event(event).is_some()) => {
+                        detail.timer = None
+                    }
+                    _ => return,
+                }
+                detail.present(cx, worker);
+                self.area.redraw(cx);
+            }
+        }
+    }
+
     fn request(&mut self, cx: &Cx, req: Request) {
         let history_removal = matches!(&req, Request::RemoveHistory(..));
         if self
@@ -1568,6 +1864,7 @@ impl Gallery {
         {
             self.trash.running = false;
             self.settings.pending = 0;
+            self.welcome.disconnected();
             self.bulk.running = false;
             if history_removal {
                 self.history_removal_unavailable();
@@ -1578,6 +1875,16 @@ impl Gallery {
 }
 impl Widget for Gallery {
     fn handle_event(&mut self, cx: &mut Cx, event: &Event, _scope: &mut Scope) {
+        if self.welcome_open() && !matches!(event, Event::Signal) {
+            self.welcome_input(cx, event);
+            return;
+        }
+        self.animation_event(cx, event);
+        self.source_save_event(cx, event);
+        self.backup_file_event(cx, event);
+        self.storage_tick(cx, event);
+        self.sync_tick(cx, event);
+        self.file_sources_tick(cx, event);
         self.viewer_action_event(cx, event);
         self.favorites_event(cx, event);
         self.post_favorite_event(cx, event);
@@ -1607,7 +1914,19 @@ impl Widget for Gallery {
             return;
         }
         if self.settings.open && !matches!(event, Event::Signal) {
-            if self.settings.extra {
+            if self.settings.appearance {
+                self.welcome_input(cx, event);
+            } else if self.settings.shortcuts.open {
+                self.shortcuts_input(cx, event);
+            } else if self.settings.report.open {
+                self.report_input(cx, event);
+            } else if self.settings.file_sources.open {
+                self.file_sources_input(cx, event);
+            } else if self.settings.backup.open {
+                self.backup_input(cx, event);
+            } else if self.settings.matching.open {
+                self.settings_matching_input(cx, event);
+            } else if self.settings.extra {
                 self.settings_extra_input(cx, event);
             } else {
                 self.settings_root_input(cx, event);
@@ -1638,20 +1957,6 @@ impl Widget for Gallery {
         }
         self.hold_event(cx, event);
         match event {
-            Event::Timer(_) | Event::Pause | Event::Resume => {
-                if let (Some(detail), Some(worker)) = (&mut self.detail, &self.worker) {
-                    match event {
-                        Event::Pause => detail.paused = true,
-                        Event::Resume => detail.paused = false,
-                        _ if detail.timer.is_some_and(|t| t.is_event(event).is_some()) => {
-                            detail.timer = None
-                        }
-                        _ => return,
-                    }
-                    detail.present(cx, worker);
-                    self.area.redraw(cx);
-                }
-            }
             Event::Signal => {
                 let mut imported = false;
                 {
@@ -1674,6 +1979,10 @@ impl Widget for Gallery {
                                 self.following_cover_reply(cx, id, url, result)
                             }
                             Reply::Accounts(id, result) => self.accounts_reply(cx, id, *result),
+                            Reply::Appearance(result) => self.welcome.appearance_reply(result),
+                            Reply::Saved(result) if self.welcome.pending.is_some() => {
+                                self.welcome_saved(cx, result)
+                            }
                             Reply::Saved(result) => self.settings.saved.push(result),
                             Reply::TrashSetting(result) => match result {
                                 Ok(enabled) => self.trash.enabled = Some(enabled),
@@ -1735,7 +2044,17 @@ impl Widget for Gallery {
                             Reply::Suggestions(revision, result) => {
                                 self.completion.receive(revision, result);
                             }
-                            Reply::Edited(report) => {
+                            Reply::Edited((report, votes)) => {
+                                if !votes.is_empty() {
+                                    for file in self.files.iter_mut().chain(
+                                        self.explore.local_history.library.iter_mut().flatten(),
+                                    ) {
+                                        if let Some(values) = votes.get(&file.id) {
+                                            values.apply(file);
+                                        }
+                                    }
+                                    self.update_viewer_info(cx);
+                                }
                                 self.bulk.running = false;
                                 self.notices.push_back(report);
                                 if !self.query.tags.is_empty() || self.query.order == Order::Stars {
@@ -1754,6 +2073,21 @@ impl Widget for Gallery {
                                     )),
                                 }
                             }
+                            Reply::MatchingImages(token, result) => {
+                                self.matching_reply(cx, token, result)
+                            }
+                            Reply::Tagging(result) => self.tagging_reply(cx, result),
+                            Reply::QualityProgress(result) => {
+                                self.settings.quality_busy = false;
+                                if self.settings.open
+                                    && self.settings.extra
+                                    && self.settings.debug_info
+                                    && self.settings.keep_best_quality
+                                {
+                                    self.settings.quality = Some(result);
+                                    self.area.redraw(cx);
+                                }
+                            }
                             Reply::CacheUsage(result) => {
                                 if self.settings.debug_info {
                                     self.settings.cache_usage = Some(result);
@@ -1764,6 +2098,35 @@ impl Widget for Gallery {
                             Reply::HistoryFile(generation, token, result) => {
                                 self.local_history_file_reply(cx, generation, token, result);
                             }
+                            #[cfg(any(target_os = "android", target_os = "ios"))]
+                            Reply::ShareFinished(result) => {
+                                self.saving_source = None;
+                                if let Err(message) = result {
+                                    self.notices.push_back(imports::Notice::Error(message));
+                                }
+                            }
+                            Reply::SourceSaved(result) => self.notices.push_back(match result {
+                                Ok(()) => imports::Notice::Success("File saved".into()),
+                                Err(error) => imports::Notice::Error(error),
+                            }),
+                            Reply::Sources(id, scan, report) => {
+                                self.source_reply(cx, id, scan, *report)
+                            }
+                            Reply::FileKeep(generation, result) => {
+                                if let Some(detail) =
+                                    self.detail.as_mut().filter(|d| d.generation == generation)
+                                {
+                                    match result {
+                                        Ok(value) => detail.kept = Some(value.kept),
+                                        Err(error) => {
+                                            self.notices.push_back(imports::Notice::Error(format!(
+                                                "Could not read whether this file is kept: {error}"
+                                            )))
+                                        }
+                                    }
+                                }
+                            }
+                            Reply::Kept(sha, result) => self.keep_reply(cx, sha, result),
                             Reply::ViewerStar(id, result) => self.viewer_star_reply(cx, id, result),
                             Reply::ViewerDeleted(sha, result) => {
                                 self.viewer_delete_reply(cx, sha, result)
@@ -1771,6 +2134,7 @@ impl Widget for Gallery {
                             reply @ (Reply::SubscriptionCount(..)
                             | Reply::ExploreSites(..)
                             | Reply::ExplorePage(..)
+                            | Reply::ExploreGalleryFavorites(..)
                             | Reply::Pool(..)
                             | Reply::ExploreRelations(..)
                             | Reply::RelatedThumb(..)
@@ -1799,26 +2163,49 @@ impl Widget for Gallery {
                             Reply::Notice(message) => {
                                 self.notices.push_back(imports::Notice::Error(message))
                             }
+                            Reply::LibrarySyncStopped => self.library_sync_stopped(cx),
+                            Reply::Backup(result) => self.backup_reply(cx, result),
+                            Reply::OriginalSettings(result) => self.storage_reply(cx, result),
+                            Reply::Shortcuts(token, result) => {
+                                self.shortcuts_reply(cx, token, result)
+                            }
+                            Reply::IssueReport(token, result) => {
+                                self.report_reply(cx, token, result)
+                            }
+                            Reply::FileSources(token, result) => {
+                                self.file_sources_reply(cx, token, result)
+                            }
+                            Reply::DeviceSync(token, result, changed) => {
+                                self.sync_reply(cx, token, result, changed)
+                            }
                             Reply::Indexed => self.updated = true,
                             Reply::ScanDone(changed) => {
                                 self.scanning = false;
                                 self.updated |= changed;
                             }
                             Reply::Preferences(prefs) => {
+                                self.viewer_actions.keep_all = prefs.keep_all;
+                                self.favorites.has_sites = prefs.has_sites;
+                                self.settings.statistics = prefs.statistics;
                                 self.settings.tracking = prefs.read_tracking_enabled;
                                 self.settings.fullscreen_actions = prefs.fullscreen_actions;
                                 self.settings.pull_fullscreen = prefs.pull_fullscreen;
                                 self.settings.double_tap = prefs.double_tap;
+                                self.explore_stack_duplicates = prefs.explore_stack_duplicates;
+                                self.settings.keep_best_quality = prefs.keep_best_quality;
                                 self.settings.debug_info = prefs.debug_info;
                                 self.settings.cache_limit = prefs.cache_limit_gb;
                                 self.settings.video_skip = prefs.video_skip_seconds;
                                 self.post_favorites.auto_vote = prefs.auto_vote_on_favorite;
                                 self.blacklist = prefs.blacklist.tags.into_iter().collect();
-                                self.scanning = true;
-                                self.ready = true;
-                                if self.query.order == Order::Newest {
-                                    self.query.order = prefs.order;
+                                if !self.ready {
+                                    self.shortcuts_request(cx, settings::shortcuts::Job::Read);
+                                    self.scanning = true;
+                                    if self.query.order == Order::Newest {
+                                        self.query.order = prefs.order;
+                                    }
                                 }
+                                self.ready = true;
                                 self.max_columns = prefs.max_grid_columns;
                                 self.stars_enabled = prefs.stars_enabled;
                                 self.grid = None;
@@ -1859,8 +2246,26 @@ impl Widget for Gallery {
                                 self.loading = false;
                                 self.grid = None;
                             }
+                            Reply::OriginalPath(generation, result) => {
+                                if let Some(detail) =
+                                    self.detail.as_mut().filter(|d| d.generation == generation)
+                                {
+                                    match result {
+                                        Ok(path) => {
+                                            self.request(cx, Request::Original(generation, path))
+                                        }
+                                        Err(error) => {
+                                            detail.failed = true;
+                                            detail.original_error = Some(error);
+                                            self.original_loading = None;
+                                        }
+                                    }
+                                }
+                            }
                             Reply::Video(generation, path) => {
-                                self.original_loading = None;
+                                if self.original_loading == Some(generation) {
+                                    self.original_loading = None;
+                                }
                                 if let Some(detail) =
                                     self.detail.as_mut().filter(|d| d.generation == generation)
                                 {
@@ -1880,7 +2285,9 @@ impl Widget for Gallery {
                                             detail.present(cx, worker);
                                         }
                                         Err(e) => {
-                                            eprintln!("[developer] Cannot play animation: {e}");
+                                            gooncave_core::eprintln!(
+                                                "[developer] Cannot play animation: {e}"
+                                            );
                                             detail.image = None;
                                             detail.failed = true;
                                         }
@@ -1900,7 +2307,9 @@ impl Widget for Gallery {
                                             detail.image = Some((data.into_new_texture(cx), size));
                                         }
                                         Err(e) => {
-                                            eprintln!("[developer] Cannot display original: {e}");
+                                            gooncave_core::eprintln!(
+                                                "[developer] Cannot display original: {e}"
+                                            );
                                             detail.failed = true;
                                         }
                                     }
@@ -1915,7 +2324,9 @@ impl Widget for Gallery {
                                 let texture = match image {
                                     Ok(data) => Some(data.into_new_texture(cx)),
                                     Err(e) => {
-                                        eprintln!("[developer] Thumbnail unavailable: {e}");
+                                        gooncave_core::eprintln!(
+                                            "[developer] Thumbnail unavailable: {e}"
+                                        );
                                         None
                                     }
                                 };
@@ -1974,38 +2385,70 @@ impl Widget for Gallery {
                 if self.viewer_action_key(cx, e) {
                     return;
                 }
-                match e.key_code {
-                    KeyCode::Escape => self.leave_detail(cx),
-                    KeyCode::KeyF
-                        if !e.is_repeat
-                            && !e.modifiers.control
-                            && !e.modifiers.logo
-                            && !e.modifiers.alt =>
-                    {
-                        if let Some(d) = self.detail.as_mut().filter(|d| d.video.is_none()) {
-                            d.toggle_fullscreen();
-                        }
+                if !e.is_repeat
+                    && matches!(e.key_code, KeyCode::ReturnKey | KeyCode::NumpadEnter)
+                    && self.detail.as_ref().is_some_and(|detail| detail.failed)
+                {
+                    if let Some(detail) = &mut self.detail {
+                        detail.retry_failed_original();
                     }
-                    KeyCode::ArrowLeft => self.step(cx, -1),
-                    KeyCode::ArrowRight => self.step(cx, 1),
-                    _ => return,
+                } else {
+                    use settings::shortcuts::{Context, ShortcutAction};
+                    match self.shortcut_action(e, Context::Detail) {
+                        Some(ShortcutAction::Close) => self.leave_detail(cx),
+                        Some(ShortcutAction::Fullscreen) if !e.is_repeat => {
+                            if let Some(detail) = &mut self.detail {
+                                detail.toggle_fullscreen();
+                            }
+                        }
+                        Some(ShortcutAction::Prev) => self.step(cx, -1),
+                        Some(ShortcutAction::Next) => self.step(cx, 1),
+                        _ => return,
+                    }
                 }
                 self.area.redraw(cx);
             }
-            _ if self.detail.as_ref().is_some_and(|d| d.video.is_some()) => {}
             _ => self.input(cx, event),
         }
     }
     fn draw_walk(&mut self, cx: &mut Cx2d, _scope: &mut Scope, walk: Walk) -> DrawStep {
         cx.begin_turtle(walk, Layout::default());
         let frame = cx.turtle().rect();
+        if self.worker.is_none() {
+            self.worker = Some(Worker::start(cx));
+        }
         self.chrome.wave_frame = NextFrame::default();
+        if self.welcome_open() {
+            if self.ready {
+                self.draw_welcome(cx, frame);
+            }
+            cx.end_turtle_with_area(&mut self.area);
+            return DrawStep::done();
+        }
         if self.settings.open {
-            if self.settings.extra {
+            let colors = self.palette();
+            let previous = self.focus_pill.color;
+            self.focus_pill.color = Vec4f::from_u32(colors.ring);
+            self.surface.color = Vec4f::from_u32(colors.page);
+            self.surface.draw_abs(cx, frame);
+            if self.settings.appearance {
+                self.draw_settings_appearance(cx, frame);
+            } else if self.settings.shortcuts.open {
+                self.draw_settings_shortcuts(cx, frame);
+            } else if self.settings.report.open {
+                self.draw_settings_report(cx, frame);
+            } else if self.settings.file_sources.open {
+                self.draw_settings_file_sources(cx, frame);
+            } else if self.settings.backup.open {
+                self.draw_settings_backup(cx, frame);
+            } else if self.settings.matching.open {
+                self.draw_settings_matching(cx, frame);
+            } else if self.settings.extra {
                 self.draw_settings_extra(cx, frame);
             } else {
                 self.draw_settings_root(cx, frame);
             }
+            self.focus_pill.color = previous;
             cx.end_turtle_with_area(&mut self.area);
             return DrawStep::done();
         }
@@ -2021,20 +2464,53 @@ impl Widget for Gallery {
             cx.end_turtle_with_area(&mut self.area);
             return DrawStep::done();
         }
+        let colors = self.palette();
+        let previous = (
+            self.info_title.color,
+            self.info_label.color,
+            self.info_value.color,
+            self.empty_label.color,
+            self.message.color,
+        );
+        if self.explore.detail.is_some() || self.detail.is_some() {
+            self.explore_menu_surface.color = Vec4f::from_u32(colors.popover);
+            let edge = Vec4f::from_u32(colors.outline);
+            self.explore_menu_surface.draw_vars.set_dyn_instance(
+                cx,
+                id!(outline),
+                &[edge.x, edge.y, edge.z, edge.w],
+            );
+            self.info_title.color = Vec4f::from_u32(colors.foreground);
+            self.info_label.color = self.info_title.color;
+            self.empty_label.color = self.info_title.color;
+            self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
+            self.message.color = self.info_value.color;
+        }
         if self.explore.open {
             self.draw_explore(cx, frame);
             if self.local_history_delete_undo_visible() {
                 self.draw_viewer_actions(cx, frame);
             }
+            (
+                self.info_title.color,
+                self.info_label.color,
+                self.info_value.color,
+                self.empty_label.color,
+                self.message.color,
+            ) = previous;
             cx.end_turtle_with_area(&mut self.area);
             return DrawStep::done();
         }
         if let Some(detail) = &mut self.detail {
-            if detail.video.is_some() {
-                cx.end_turtle_with_area(&mut self.area);
-                return DrawStep::done();
-            }
+            let video = detail.video.is_some();
             let layout = detail.layout(frame, &self.files[detail.index]);
+            layout.draw_background(
+                cx,
+                frame,
+                colors,
+                &mut self.surface,
+                &mut self.account_card_surface,
+            );
             if !detail.fullscreen {
                 detail.scroll = detail.offset(
                     frame,
@@ -2043,42 +2519,52 @@ impl Widget for Gallery {
                         .media,
                 );
                 let mut pos = layout.media.pos + dvec2(0., layout.media.size.y + 16.);
-                detail.tags_height = tags::draw(
-                    cx,
-                    detail.tags.as_ref(),
-                    &mut detail.editor,
-                    &self.blacklist,
-                    &mut self.ban_icon,
-                    &self.subscriptions,
-                    &mut self.user_round_icon,
-                    &mut self.pencil_icon,
-                    &mut self.refresh_icon,
-                    tags::Form::new(layout.media),
-                    &mut self.empty_label,
-                    pos,
-                    layout.media.size.x,
-                    &mut self.info_title,
-                    &mut self.info_label,
-                    &mut self.info_value,
-                    &mut self.capsule,
-                );
-                pos.y += detail.tags_height;
-                self.info_title
-                    .draw_abs(cx, pos + dvec2(0., 4.), "FILE INFO");
-                pos.y += 37.4;
-                for (label, value) in &detail.info {
-                    self.info_label.draw_abs(cx, pos, label);
-                    let width = self
-                        .info_label
-                        .layout(cx, 0., 0., None, false, Align::default(), label)
-                        .size_in_lpxs
-                        .width;
-                    self.info_value
-                        .draw_abs(cx, pos + dvec2(width as f64 + 4., 0.), value);
-                    pos.y += 20.;
+                detail.tags_height = if self.welcome.appearance.shows(Section::Tags) {
+                    tags::draw(
+                        cx,
+                        colors,
+                        detail.tags.as_ref(),
+                        &mut detail.editor,
+                        &self.blacklist,
+                        &mut self.ban_icon,
+                        &self.subscriptions,
+                        &mut self.user_round_icon,
+                        &mut self.pencil_icon,
+                        &mut self.refresh_icon,
+                        tags::Form::new(layout.media),
+                        &mut self.empty_label,
+                        pos,
+                        layout.media.size.x,
+                        &mut self.info_title,
+                        &mut self.info_label,
+                        &mut self.info_value,
+                        &mut self.capsule,
+                    )
+                } else {
+                    0.
+                };
+                if !detail.info.is_empty() {
+                    pos.y += detail.tags_height;
+                    self.info_title
+                        .draw_abs(cx, pos + dvec2(0., 4.), "FILE INFO");
+                    pos.y += 37.4;
+                    for (label, value) in &detail.info {
+                        self.info_label.draw_abs(cx, pos, label);
+                        let width = self
+                            .info_label
+                            .layout(cx, 0., 0., None, false, Align::default(), label)
+                            .size_in_lpxs
+                            .width;
+                        self.info_value
+                            .draw_abs(cx, pos + dvec2(width as f64 + 4., 0.), value);
+                        pos.y += 20.;
+                    }
                 }
             }
-            if let Some((texture, size)) = &detail.image {
+            if video {
+                self.surface.color = Vec4f::from_u32(0x000000ff);
+                self.surface.draw_abs(cx, layout.media);
+            } else if let Some((texture, size)) = &detail.image {
                 self.picture.draw_vars.set_texture(0, texture);
                 let fitted = detail.zoom.fit(layout.media, *size);
                 self.picture.border_radius =
@@ -2104,54 +2590,81 @@ impl Widget for Gallery {
                 self.picture.draw_abs(cx, picture);
                 cx.end_turtle();
             } else {
-                let text = if detail.failed {
-                    "Cannot display this file. Go back and try another."
-                } else {
-                    "Loading…"
-                };
-                self.message
-                    .draw_abs(cx, frame.pos + dvec2(PADDING, HEADER_HEIGHT), text);
-                if !detail.failed && self.original_loading.is_none() {
-                    let index = detail.index;
-                    let generation = detail.generation;
-                    self.original_loading = Some(generation);
-                    self.request(
-                        cx,
-                        Request::Original(generation, self.files[index].id.clone()),
+                let pos = layout.media.pos + dvec2(PADDING, HEADER_HEIGHT);
+                detail.retry_original = None;
+                if detail.failed {
+                    let reason = detail.original_error.as_deref().unwrap_or(
+                        "The file is on this device, but this viewer cannot show its format.",
                     );
+                    let width = (layout.media.size.x - 48.).max(1.);
+                    let lines = chrome::notice_lines(reason, width, |line| {
+                        tags::measure(cx, &mut self.info_value, line)
+                    });
+                    let middle = layout.media.pos.x + layout.media.size.x * 0.5;
+                    let content_height = 74. + lines.len() as f64 * 20.;
+                    let top = layout.media.pos.y
+                        + ((layout.media.size.y - content_height) * 0.5).max(24.);
+                    let title = "This file could not be opened.";
+                    let title_width = tags::measure(cx, &mut self.message, title);
+                    self.message
+                        .draw_abs(cx, dvec2(middle - title_width * 0.5, top), title);
+                    for (i, line) in lines.iter().enumerate() {
+                        let line_width = tags::measure(cx, &mut self.info_value, line);
+                        self.info_value.draw_abs(
+                            cx,
+                            dvec2(middle - line_width * 0.5, top + 28. + i as f64 * 20.),
+                            line,
+                        );
+                    }
+                    let retry = Rect {
+                        pos: dvec2(middle - 50., top + 38. + lines.len() as f64 * 20.),
+                        size: dvec2(100., 36.),
+                    };
+                    let colors = self.palette();
+                    self.pill(cx, retry, colors.button);
+                    let ink = self.bar_text.color;
+                    self.bar_text.color = Vec4f::from_u32(colors.foreground);
+                    self.bar_text
+                        .draw_abs(cx, retry.pos + dvec2(14., 10.), "Try again");
+                    self.bar_text.color = ink;
+                    self.detail.as_mut().unwrap().retry_original = Some(retry);
+                } else {
+                    self.message.draw_abs(cx, pos, "Loading…");
+                    if self.original_loading != Some(detail.generation) {
+                        let id = detail.file_id.clone();
+                        let generation = detail.generation;
+                        self.original_loading = Some(generation);
+                        self.request(cx, Request::ResolveOriginal(generation, id));
+                    }
                 }
             }
-            self.capsule.color = Vec4f::from_u32(0x2e2e2e9e);
-            if let Some(back) = layout.back {
-                self.capsule.draw_abs(cx, back);
-                chrome::glyph(
-                    cx,
-                    &mut self.back_icon,
-                    back.pos + dvec2(13.2, 13.2),
-                    17.6,
-                    0xffffffff,
-                );
-            }
-            self.capsule.draw_abs(cx, layout.toggle);
-            let icon = if layout.back.is_none() {
-                &mut self.shrink_icon
-            } else {
-                &mut self.expand_icon
-            };
-            chrome::glyph(
-                cx,
-                icon,
-                layout.toggle.pos + dvec2(13.2, 13.2),
-                17.6,
-                0xffffffff,
-            );
+            let mut overlay = video.then(|| self.begin_video_overlay(cx));
+            self.draw_media_buttons(cx, layout);
             self.draw_viewer_actions(cx, frame);
-            if self.trash.busy() || self.removing_tag() {
+            if self.detail.as_ref().is_some_and(|d| d.sources.is_some()) {
+                self.draw_sources(cx, frame);
+            } else if self.trash.busy() || self.removing_tag() {
                 self.draw_confirmation(cx, frame);
             } else if self.tag_menu_open() {
                 self.draw_tag_menu(cx, frame);
             }
+            if let Some(overlay) = overlay.take() {
+                self.end_video_overlay(
+                    cx,
+                    overlay,
+                    frame,
+                    layout,
+                    self.video_library_actions(frame),
+                );
+            }
             self.draw_notice(cx, frame);
+            (
+                self.info_title.color,
+                self.info_label.color,
+                self.info_value.color,
+                self.empty_label.color,
+                self.message.color,
+            ) = previous;
             cx.end_turtle_with_area(&mut self.area);
             return DrawStep::done();
         }
@@ -2183,9 +2696,6 @@ impl Widget for Gallery {
                 self.grid = Some(grid);
                 self.grid_width = rect.size.x;
             }
-        }
-        if self.worker.is_none() {
-            self.worker = Some(Worker::start(cx));
         }
         if self.updated && !self.trash.open && !self.loading && self.error.is_none() {
             self.updated = false;
@@ -2304,7 +2814,10 @@ impl Widget for Gallery {
             }
         }
         if self.files.is_empty() && !self.trash.open {
+            let old_text = self.empty_text.color;
+            self.empty_text.color = Vec4f::from_u32(self.palette().muted_foreground);
             self.draw_empty(cx, rect, frame);
+            self.empty_text.color = old_text;
         } else if let Some(e) = &self.error {
             self.message.draw_abs(cx, rect.pos, e);
         } else if self.files.is_empty() && self.trash.open {

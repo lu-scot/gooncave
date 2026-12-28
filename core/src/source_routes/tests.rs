@@ -7,6 +7,66 @@ use axum::{
 use std::sync::Arc;
 use tower::ServiceExt;
 
+#[tokio::test]
+async fn native_source_settings_preserve_disabled_targets_and_redact_credentials() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(
+        &directory.path().join("data"),
+        &directory.path().join("library"),
+    )
+    .unwrap();
+    db.call(|c| {
+        c.execute(
+            "INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,preset_key,enabled,sort_order,created_at,updated_at)
+             VALUES ('enabled',?1,'Enabled','e621','https://enabled.example',1,'ENABLED',1,0,'now','now'),
+                    ('disabled',?1,'Disabled','e621','https://disabled.example',1,'DISABLED',0,1,'now','now')",
+            [OWNER_ID],
+        )?;
+        write_setting(c, "source_targets", &json!(["DISABLED"]))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let overview = read_file_sources(&db).await.unwrap();
+    assert_eq!(
+        overview["sources"],
+        json!([{"key":"enabled","label":"Enabled"}])
+    );
+    assert_eq!(overview["settings"]["targets"], json!(["DISABLED"]));
+    assert_eq!(overview["settings"]["automatic"], true);
+    let saved = save_file_source_settings(&db, json!({"targets":[]}))
+        .await
+        .unwrap();
+    assert_eq!(saved["settings"]["automatic"], true);
+    assert!(save_file_source_settings(&db, json!({"targets":["WD14"]}))
+        .await
+        .is_err());
+    let saved =
+        save_source_credential(&db, json!({"provider":"SAUCENAO","apiKey":"synthetic-key"}))
+            .await
+            .unwrap();
+    assert_eq!(saved["credential"]["hasApiKey"], true);
+    assert!(!saved.to_string().contains("synthetic-key"));
+    assert!(!read_source_credentials(&db)
+        .await
+        .unwrap()
+        .to_string()
+        .contains("synthetic-key"));
+    assert!(
+        save_source_credential(&db, json!({"provider":"SAUCENAO","apiKey":"bad\nkey"}))
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        read_source_credentials(&db).await.unwrap()["credentials"][0]["hasApiKey"],
+        true
+    );
+    assert_eq!(
+        retry_file_sources(&db).await.unwrap()["progress"]["queued"],
+        0
+    );
+}
+
 async fn request(server: &Server, method: &str, path: &str, body: Value) -> (u16, Value) {
     let response = server
         .router

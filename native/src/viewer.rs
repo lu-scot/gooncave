@@ -448,14 +448,16 @@ pub(crate) enum FrameAction {
 pub(crate) fn frame_action(
     pts_ms: Option<u64>,
     now: u64,
+    duration_ms: u64,
     seeking: bool,
     playing: bool,
 ) -> FrameAction {
     match pts_ms {
         Some(pts) if seeking || pts <= now => FrameAction::Show,
         Some(_) => FrameAction::Wait,
-        None if playing => FrameAction::Loop,
-        None => FrameAction::End,
+        None if playing && now >= duration_ms => FrameAction::Loop,
+        None if seeking && !playing => FrameAction::End,
+        None => FrameAction::Wait,
     }
 }
 
@@ -464,13 +466,17 @@ mod playback_tests {
     use super::{frame_action, FrameAction::*};
     #[test]
     fn paused_seek_displays_the_first_decoded_frame_even_between_timestamps() {
-        assert_eq!(frame_action(Some(5541), 5520, true, false), Show);
-        assert_eq!(frame_action(Some(5583), 5520, false, false), Wait);
-        assert_eq!(frame_action(Some(5583), 5583, false, true), Show);
+        assert_eq!(frame_action(Some(5541), 5520, 8000, true, false), Show);
+        assert_eq!(frame_action(Some(5583), 5520, 8000, false, false), Wait);
+        assert_eq!(frame_action(Some(5583), 5583, 8000, false, true), Show);
     }
     #[test]
-    fn only_a_playing_video_restarts_at_the_end() {
-        assert_eq!(frame_action(None, 8000, false, true), Loop);
-        assert_eq!(frame_action(None, 8000, true, false), End);
+    fn retaining_the_last_frame_until_the_duration_preserves_pause_and_loop() {
+        assert_eq!(frame_action(None, 2000, 8000, false, true), Wait);
+        assert_eq!(frame_action(None, 7999, 8000, false, true), Wait);
+        assert_eq!(frame_action(None, 8000, 8000, false, true), Loop);
+        assert_eq!(frame_action(None, 4000, 8000, false, false), Wait);
+        assert_eq!(frame_action(None, 8000, 8000, true, false), End);
+        assert_eq!(frame_action(None, 500, 0, false, true), Loop);
     }
 }

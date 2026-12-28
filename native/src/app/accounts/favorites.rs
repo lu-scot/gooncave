@@ -35,6 +35,7 @@ impl Command {
 
 #[derive(Default)]
 pub(in crate::app) struct State {
+    pub(in crate::app) has_sites: bool,
     status: Option<Status>,
     pending: Option<Command>,
     timer: Option<Timer>,
@@ -43,6 +44,10 @@ pub(in crate::app) struct State {
     started: bool,
 }
 impl State {
+    pub(in crate::app) fn busy(&self) -> bool {
+        self.started || self.pending.is_some() || self.running()
+    }
+
     fn running(&self) -> bool {
         self.status
             .as_ref()
@@ -57,6 +62,12 @@ fn percent(providers: impl Iterator<Item = (u64, u64)>) -> Option<f64> {
     (total > 0.).then(|| (100. * read / total).round())
 }
 impl Gallery {
+    pub(in crate::app) fn sync_library_favorites(&mut self, cx: &mut Cx) {
+        if self.favorites.has_sites && !self.favorites.busy() {
+            self.favorites_action(cx, Action::Sync(Command::Start));
+        }
+    }
+
     pub(super) fn favorites_action(&mut self, cx: &mut Cx, action: Action) {
         let s = &mut self.favorites;
         match action {
@@ -100,7 +111,14 @@ impl Gallery {
                 s.started = false;
                 s.status = Some(status);
             }
-            Err(error) => s.error = Some(error),
+            Err(error) => {
+                if !self.accounts.open {
+                    self.notices.push_back(imports::Notice::Error(format!(
+                        "Could not sync favorites: {error}"
+                    )));
+                }
+                s.error = Some(error);
+            }
         }
         if s.started || s.running() {
             s.timer = Some(cx.start_timeout(POLL_SECONDS));
@@ -115,14 +133,15 @@ impl Gallery {
         mut y: f64,
         hits: &mut Vec<(Rect, Action)>,
     ) -> f64 {
+        let colors = self.palette();
         let s = &self.favorites;
         let left = bounds.pos.x;
         let width = bounds.size.x;
         let running = s.running();
         let mut x = left;
         for (label, cmd, ink) in [
-            ("Sync favorites", Command::Start, 0xffffffff),
-            ("Cancel sync", Command::Cancel, 0xf87171ff),
+            ("Sync favorites", Command::Start, colors.foreground),
+            ("Cancel sync", Command::Cancel, colors.destructive),
         ] {
             if matches!(cmd, Command::Cancel) && !running {
                 break;
@@ -143,16 +162,20 @@ impl Gallery {
             };
             let enabled = !matches!(s.pending, Some(Command::Start | Command::Cancel))
                 && (!running || matches!(cmd, Command::Cancel));
-            self.capsule.color = Vec4f::from_u32(0x2e2e2eff);
+            self.capsule.color = Vec4f::from_u32(colors.button);
             self.capsule.draw_abs(cx, r);
-            self.info_label.color = Vec4f::from_u32(if enabled { ink } else { 0x919191ff });
+            self.info_label.color = Vec4f::from_u32(if enabled {
+                ink
+            } else {
+                colors.muted_foreground
+            });
             self.info_label.draw_abs(cx, r.pos + dvec2(16., 7.), label);
             if enabled {
                 hits.push((r, Action::Sync(cmd)));
             }
             x += w + 8.;
         }
-        self.info_label.color = Vec4f::from_u32(0xffffffff);
+        self.info_label.color = Vec4f::from_u32(colors.foreground);
         y += 44.;
         let mut text = |cx: &mut Cx2d, y: &mut f64, color: u32, label: &str| {
             *y += editor::wrapped(
@@ -164,8 +187,8 @@ impl Gallery {
                 label,
             );
         };
-        let muted = 0xa6a6a6ff;
-        let danger = 0xf87171ff;
+        let muted = colors.muted_foreground;
+        let danger = colors.destructive;
         if let Some(error) = &s.error {
             text(cx, &mut y, danger, &format!("Error: {error}"));
         }
@@ -178,7 +201,7 @@ impl Gallery {
                     percent(progress.providers.iter().map(|p| (p.processed, p.total)))
                 }) {
                     y += 8.;
-                    for (w, color) in [(width, 0x2e2e2eff), (width * pct / 100., 0x38bdf8ff)] {
+                    for (w, color) in [(width, colors.button), (width * pct / 100., 0x38bdf8ff)] {
                         if w > 0. {
                             self.surface.color = Vec4f::from_u32(color);
                             self.surface.draw_abs(
@@ -229,7 +252,7 @@ impl Gallery {
                 text(
                     cx,
                     &mut y,
-                    0xffc87cff,
+                    colors.primary,
                     if s.expanded { "Show less" } else { "Show more" },
                 );
                 y += 8.;

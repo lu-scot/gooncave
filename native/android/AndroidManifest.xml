@@ -5,6 +5,7 @@
     android:versionName="0.0.0">
     <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-feature android:glEsVersion="0x00020000" android:required="true" />
     <application
         android:networkSecurityConfig="@xml/network_security_config"
@@ -16,6 +17,15 @@
         android:hardwareAccelerated="true"
         android:supportsRtl="true"
         android:theme="@style/MakepadAppTheme">
+        <provider
+            android:name="dev.makepad.android.MakepadFileProvider"
+            android:authorities="app.gooncave.nativepreview.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="dev.makepad.android.MakepadFileProvider.cacheDirs"
+                android:value="outgoing" />
+        </provider>
         <activity
             android:name=".MakepadApp"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|touchscreen|uiMode|colorMode|locale|layoutDirection|fontScale|fontWeightAdjustment|mcc|mnc"

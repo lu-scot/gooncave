@@ -2,18 +2,62 @@ package app.gooncave.nativepreview;
 
 import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
+import android.content.ClipData;
 import android.content.Intent;
 import android.content.UriPermission;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.provider.DocumentsContract;
 import android.util.Log;
+import android.webkit.MimeTypeMap;
 import android.widget.Toast;
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
 import java.util.Objects;
 import dev.makepad.android.MakepadActivity;
 
 public final class MakepadApp extends MakepadActivity {
     public String credential(boolean seal, String value) throws java.security.GeneralSecurityException, java.io.IOException {
         return app.gooncave.android.CredentialVault.transform(seal, value);
+    }
+
+    private static native void networkChanged(boolean unmetered);
+    private ConnectivityManager.NetworkCallback networkCallback;
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        networkChanged(false);
+        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override
+            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
+                if (networkCallback == this) {
+                    networkChanged(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
+                }
+            }
+
+            @Override
+            public void onLost(Network network) {
+                if (networkCallback == this) networkChanged(false);
+            }
+        };
+        manager.registerDefaultNetworkCallback(networkCallback, new android.os.Handler(getMainLooper()));
+    }
+
+    @Override
+    protected void onStop() {
+        if (networkCallback != null) {
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
+            networkCallback = null;
+        }
+        networkChanged(false);
+        super.onStop();
     }
 
     private int mediaRequest = -1;
@@ -48,6 +92,51 @@ public final class MakepadApp extends MakepadActivity {
             launchPicker(Intent.createChooser(intent, null)
                     .putExtra(Intent.EXTRA_INITIAL_INTENTS, new Intent[]{tree}), code);
         }
+    }
+
+    public void shareOriginal(String path) throws IOException {
+        File source = new File(path);
+        File outgoing = new File(getCacheDir(), "outgoing");
+        File[] entries = outgoing.listFiles();
+        if (entries != null) {
+            long expiration = System.currentTimeMillis() - TimeUnit.DAYS.toMillis(1);
+            for (File entry : entries) {
+                if (entry.lastModified() >= expiration) continue;
+                File[] files = entry.listFiles();
+                if (files == null) continue;
+                for (File file : files) {
+                    if (!file.delete()) Log.w("GoonCave", "[developer] Could not clear an expired share file");
+                }
+                if (!entry.delete()) Log.w("GoonCave", "[developer] Could not clear an expired share folder");
+            }
+        }
+        String id = UUID.randomUUID().toString();
+        File folder = new File(outgoing, id);
+        Files.createDirectories(folder.toPath());
+        File copy = new File(folder, source.getName());
+        try {
+            Files.copy(source.toPath(), copy.toPath());
+        } catch (IOException failure) {
+            Files.deleteIfExists(copy.toPath());
+            Files.deleteIfExists(folder.toPath());
+            throw failure;
+        }
+        Uri uri = new Uri.Builder().scheme("content").authority(getPackageName() + ".share")
+            .appendPath("outgoing").appendPath(id).appendPath(copy.getName()).build();
+        String extension = copy.getName().substring(copy.getName().lastIndexOf('.') + 1);
+        String mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.toLowerCase(java.util.Locale.ROOT));
+        Intent send = new Intent(Intent.ACTION_SEND).setType(mime == null ? "application/octet-stream" : mime);
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.setClipData(ClipData.newRawUri("GoonCave", uri));
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        runOnUiThread(() -> {
+            try {
+                startActivity(Intent.createChooser(send, null));
+            } catch (ActivityNotFoundException failure) {
+                Log.w("GoonCave", "[developer] Android could not open the file share sheet");
+                Toast.makeText(this, "No app can share this file", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     public void shareExplorePost(String url) {

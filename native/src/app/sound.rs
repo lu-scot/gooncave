@@ -81,11 +81,19 @@ impl Sound {
 
     pub fn position(&self) -> Option<u64> {
         self.call(|env, p| {
-            Ok(env
-                .call_method(p, jni_str!("getCurrentPosition"), jni_sig!("()I"), &[])?
-                .i()?
-                .max(0) as u64)
+            if !env
+                .call_method(p, jni_str!("isPlaying"), jni_sig!("()Z"), &[])?
+                .z()?
+            {
+                return Ok(None);
+            }
+            Ok(Some(
+                env.call_method(p, jni_str!("getCurrentPosition"), jni_sig!("()I"), &[])?
+                    .i()?
+                    .max(0) as u64,
+            ))
         })
+        .flatten()
     }
     pub fn play(&self, playing: bool) {
         self.call(|env, p| {

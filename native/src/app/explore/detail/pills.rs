@@ -19,6 +19,7 @@ impl Detail {
         top: f64,
         width: f64,
     ) -> f64 {
+        let colors = g.palette();
         let mut y = top;
         let mut headings = Vec::new();
         let mut pills = Vec::new();
@@ -70,7 +71,7 @@ impl Detail {
             if row + 20. > cut {
                 break;
             }
-            g.info_label.color = Vec4f::from_u32(tags::palette(category).0);
+            g.info_label.color = Vec4f::from_u32(tags::palette(category, colors).2);
             g.info_label
                 .draw_abs(cx, dvec2(left, row), &category.to_uppercase());
         }
@@ -85,7 +86,7 @@ impl Detail {
             if bounds.pos.y + bounds.size.y > cut {
                 break;
             }
-            let (badge, ink) = tags::palette(&self.groups[group].0);
+            let (badge, ink, _) = tags::palette(&self.groups[group].0, colors);
             g.capsule.color = Vec4f::from_u32(badge);
             if toggle.is_some() && !self.tags_expanded {
                 g.capsule.color.w *= fold_opacity(cut - bounds.pos.y);
@@ -96,9 +97,9 @@ impl Detail {
             g.empty_label.color = Vec4f::from_u32(ink);
             g.empty_label.draw_abs(cx, bounds.pos + dvec2(8., 3.), text);
         }
-        g.empty_label.color = Vec4f::from_u32(0xffffffff);
-        g.info_label.color = Vec4f::from_u32(0xffffffff);
-        g.info_value.color = Vec4f::from_u32(0xa6a6a6ff);
+        g.empty_label.color = Vec4f::from_u32(colors.foreground);
+        g.info_label.color = Vec4f::from_u32(colors.foreground);
+        g.info_value.color = Vec4f::from_u32(colors.muted_foreground);
         if source_y + 20. <= cut {
             g.info_label
                 .draw_abs(cx, dvec2(left, source_y + 3.), "Sources:");

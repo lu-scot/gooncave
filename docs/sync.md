@@ -38,6 +38,13 @@ recorded in [ADR 0004](../adr/0004-flatpak-desktop-and-device-sync.md).
   does not take it for an empty folder.
 - Files GoonCave deletes skip Drive's trash: GoonCave has its own.
 
+In the native shell, Backup & sync uses the same connection checks, status
+and credentials as the HTTP API. The WebDAV form leaves the saved password
+in place when it is omitted for the original server. If another folder
+would hide remote-only files, the form asks before it connects. Google
+Drive opens the system sign-in sheet where available, or the browser, and
+keeps the existing folder while sign-in is pending.
+
 ## When the app syncs
 
 - On every start, the app reads the remote copy and merges new data into its
@@ -88,6 +95,12 @@ The reasons are in [ADR 0014](../adr/0014-sync-changes-as-small-files.md).
 - An older app reads and writes only the sync file. It gets the changes of newer
   apps after the next fold.
 
+The native shell runs the same sync and original-transfer workers directly.
+On normal window close it waits for pending library writes and then runs
+the core's bounded final upload. The Pictures and videos section reads
+the shared transfer status, shows the same storage options and asks for
+confirmation when changing Keep every file would move files.
+
 ## Backups by hand
 
 - Settings → Backup & sync downloads a backup file with every shared record,
@@ -99,6 +112,12 @@ The reasons are in [ADR 0014](../adr/0014-sync-changes-as-small-files.md).
   time instead; see Conflicts.
 - Records of files the device does not have yet wait and apply when the files
   arrive.
+
+The native Backup file section writes the same compressed format to a
+user-selected destination. Imports read a chosen gzip file up to 1 GiB,
+use the same merge rules as the HTTP route, and reload Library preferences.
+When records still need a file or account, the page reports that they will
+apply after the missing item arrives.
 
 ## How records match across devices
 

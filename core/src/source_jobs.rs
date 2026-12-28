@@ -28,7 +28,9 @@ pub use refresh::refresh_file;
 pub(crate) use {refresh::*, schedule::*};
 
 mod runs;
+pub use runs::run;
 mod worker;
+pub use worker::watch;
 pub(crate) use {runs::*, worker::*};
 
 const MAX_QUEUED_SEARCHES: usize = 4;

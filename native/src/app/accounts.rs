@@ -119,7 +119,7 @@ impl Gallery {
         self.accounts.error = None;
         self.accounts.busy = matches!(
             job,
-            Job::List | Job::Write(_) | Job::Removal(_) | Job::Options(..)
+            Job::List | Job::Write(_) | Job::Removal(_) | Job::Options(..) | Job::SignIn(_)
         );
         self.request(cx, Request::Accounts(self.accounts.revision, Box::new(job)));
         self.area.redraw(cx);
@@ -205,7 +205,10 @@ impl Gallery {
         s.busy = false;
         match result {
             Err(error) => s.error = Some(error),
-            Ok(Outcome::List(sites)) => s.sites = sites,
+            Ok(Outcome::List(sites)) => {
+                self.favorites.has_sites = !sites.is_empty();
+                s.sites = sites;
+            }
             Ok(Outcome::Detection(req, result)) => {
                 if let Some(form) = &mut s.form {
                     form.apply_detection(&req, result);
@@ -226,8 +229,15 @@ impl Gallery {
                 s.changed = true;
                 s.sites.retain(|other| other.id != site.id);
                 s.sites.push(site.clone());
+                self.favorites.has_sites = true;
                 s.sites.sort_by_cached_key(|site| site.name.to_lowercase());
-                self.account_page(cx, Some(Form::edit(&site, false)));
+                self.account_page(
+                    cx,
+                    Some(Form::edit(
+                        &site,
+                        gooncave_core::browser::available() && site.browser_sign_in.is_some(),
+                    )),
+                );
                 if check {
                     self.account_job(cx, Job::Check(id));
                 }
@@ -249,9 +259,11 @@ impl Gallery {
                     cx.set_key_focus(self.area);
                 }
             }
+            Ok(Outcome::Cancelled) => {}
             Ok(Outcome::Removed(id)) => {
                 s.changed = true;
                 s.sites.retain(|site| site.id != id);
+                self.favorites.has_sites = !s.sites.is_empty();
                 self.refresh = true;
                 self.account_page(cx, None);
             }
@@ -302,7 +314,11 @@ impl Gallery {
                 }
             }
             A::OptionHelp(setting) => s.editor.toggle_option_help(setting),
-            A::SignIn => s.error = Some("Browser sign-in is unavailable in this build.".into()),
+            A::SignIn => {
+                if let Some(id) = s.site().map(|site| site.id.clone()) {
+                    self.account_job(cx, Job::SignIn(id));
+                }
+            }
             A::Clear(field) => {
                 if let Some(action) = s.form.as_ref().and_then(|f| f.clear(field)) {
                     self.account_job(cx, Job::Write(action));
@@ -382,7 +398,10 @@ impl Gallery {
                 self.account_page(cx, Some(Form::add()));
             } else if let Some((_, i)) = layout.rows.iter().find(|(r, _)| hit(*r)) {
                 if let Some(site) = s.sites.get(*i) {
-                    let form = Form::edit(site, false);
+                    let form = Form::edit(
+                        site,
+                        gooncave_core::browser::available() && site.browser_sign_in.is_some(),
+                    );
                     let id = site.id.clone();
                     self.account_page(cx, Some(form));
                     self.account_job(cx, Job::Check(id));
@@ -432,6 +451,11 @@ impl Gallery {
 
 impl Gallery {
     pub(super) fn draw_accounts(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
+        self.surface.color = Vec4f::from_u32(colors.page);
+        self.surface.draw_abs(cx, frame);
+        self.info_label.color = Vec4f::from_u32(colors.foreground);
+        self.empty_label.color = Vec4f::from_u32(colors.foreground);
         if frame.size.x >= chrome::WIDE {
             self.draw_navigation(cx, frame, Some(4));
         }
@@ -510,10 +534,25 @@ impl Gallery {
                 + dvec2(0., s.prompt_limit * 0.5 - s.prompt_scroll),
             size,
         };
-        self.prompt_surface.draw_abs(cx, panel);
+        self.suggestion_surface.color = Vec4f::from_u32(colors.popover);
+        self.suggestion_surface.draw_abs(cx, panel);
         let mut pos = panel.pos + dvec2(16., 16.);
-        pos.y += editor::wrapped(cx, &mut self.prompt_title, pos, width, 0xffffffff, title) + 12.;
-        pos.y += editor::wrapped(cx, &mut self.counter, pos, width, 0xd4d4d8ff, message) + 12.;
+        pos.y += editor::wrapped(
+            cx,
+            &mut self.prompt_title,
+            pos,
+            width,
+            colors.foreground,
+            title,
+        ) + 12.;
+        pos.y += editor::wrapped(
+            cx,
+            &mut self.counter,
+            pos,
+            width,
+            colors.muted_foreground,
+            message,
+        ) + 12.;
         s.choices.clear();
         for (choice, label, h) in buttons {
             s.choices.push((
@@ -529,9 +568,9 @@ impl Gallery {
                 pos + dvec2(0., 12.),
                 width,
                 match choice {
-                    Choice::Remove(_) => 0xf87171ff,
-                    Choice::Start => 0xffc87cff,
-                    Choice::Cancel => 0xffffffff,
+                    Choice::Remove(_) => colors.destructive,
+                    Choice::Start => colors.primary,
+                    Choice::Cancel => colors.foreground,
                 },
                 label,
             );

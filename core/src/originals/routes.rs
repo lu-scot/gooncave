@@ -17,6 +17,11 @@ pub(crate) fn routes() -> Router<Database> {
 }
 
 pub(super) async fn get_settings(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(read_orig_settings(&db).await?))
+}
+
+/// Reads this device's original-storage settings, local size and transfer status.
+pub async fn read_orig_settings(db: &Database) -> Result<Value> {
     let connected = db.call(|c| sync::connected(c)).await?;
     let (settings, local_bytes) = db
         .call(|c| {
@@ -36,14 +41,14 @@ pub(super) async fn get_settings(State(db): State<Database>) -> Result<Json<Valu
         .unwrap_or_else(|p| p.into_inner())
         .clone();
     let status = if status.is_null() { json!({}) } else { status };
-    Ok(Json(json!({
+    Ok(json!({
         "upload": settings.upload,
         "keepAll": settings.keep_all,
         "defaultKeepAll": DEFAULT_KEEP_ALL,
         "folderConnected": connected,
         "localBytes": local_bytes,
         "status": status,
-    })))
+    }))
 }
 
 pub(super) async fn put_settings(
@@ -52,6 +57,12 @@ pub(super) async fn put_settings(
 ) -> Result<Json<Value>> {
     let invalid = || Error::Invalid("Send upload and keepAll as true or false.".into());
     let body: Value = serde_json::from_slice(&body).map_err(|_| invalid())?;
+    Ok(Json(save_orig_settings(&db, body).await?))
+}
+
+/// Updates the supplied settings, retains omitted values and wakes the original transfer worker.
+pub async fn save_orig_settings(db: &Database, body: Value) -> Result<Value> {
+    let invalid = || Error::Invalid("Send upload and keepAll as true or false.".into());
     let upload = match body.get("upload") {
         None => None,
         Some(value) => Some(value.as_bool().ok_or_else(invalid)?),
@@ -78,7 +89,7 @@ pub(super) async fn put_settings(
         .unwrap_or_else(|p| p.into_inner())
         .clear();
     db.originals.wake.notify_one();
-    get_settings(State(db)).await
+    read_orig_settings(db).await
 }
 
 /// What `keepAll` would download, at most what it would free on this device, and the favorites
@@ -87,11 +98,17 @@ pub(super) async fn preview(
     State(db): State<Database>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
-    let keeps = match query.get("keepAll").map(String::as_str) {
-        Some("true") => "1",
-        Some("false") => KEPT,
+    let keep_all = match query.get("keepAll").map(String::as_str) {
+        Some("true") => true,
+        Some("false") => false,
         _ => return Err(Error::Invalid("keepAll must be true or false.".into())),
     };
+    Ok(Json(preview_orig_settings(&db, keep_all).await?))
+}
+
+/// Counts files that would download, leave or stay if Keep every file changed to `keep_all`.
+pub async fn preview_orig_settings(db: &Database, keep_all: bool) -> Result<Value> {
+    let keeps = if keep_all { "1" } else { KEPT };
     // Favorites whose post the site no longer offers, and that the sync folder lacks, stay.
     let stays = format!(
         "(EXISTS (SELECT 1 FROM favorite_items fav WHERE fav.user_id = lf.user_id AND fav.file_path = f.path)
@@ -115,11 +132,11 @@ pub(super) async fn preview(
             ))
         })
         .await?;
-    Ok(Json(json!({
+    Ok(json!({
         "download": {"files": download.0, "bytes": download.1},
         "free": {"files": free.0, "bytes": free.1},
         "staying": {"files": staying.0, "bytes": staying.1},
-    })))
+    }))
 }
 
 /// Deletes from this device the originals that have a copy elsewhere: in the sync folder, or
@@ -213,6 +230,22 @@ pub(super) async fn get_keep(
     State(db): State<Database>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<Json<Value>> {
+    Ok(Json(file_keep(&db, id).await?.response()))
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct FileKeep {
+    pub kept: bool,
+    pub location_type: String,
+}
+
+impl FileKeep {
+    fn response(self) -> Value {
+        json!({"kept": self.kept, "locationType": self.location_type})
+    }
+}
+
+pub async fn file_keep(db: &Database, id: String) -> Result<FileKeep> {
     let (kept, location) = db
         .call(move |c| {
             Ok(c.query_row(
@@ -224,13 +257,12 @@ pub(super) async fn get_keep(
         })
         .await?
         .ok_or_else(|| Error::Invalid("File not found.".into()))?;
-    Ok(Json(json!({"kept": kept, "locationType": location})))
+    Ok(FileKeep {
+        kept,
+        location_type: location,
+    })
 }
 
-/// Keeps a file on this device whatever the setting, downloading it when it is missing, or lets
-/// the setting decide again. A file that this call downloaded leaves the device again when it
-/// is no longer kept, as long as another copy exists; one that was already here stays until the
-/// next clean-up.
 pub(super) async fn put_keep(
     State(db): State<Database>,
     axum::extract::Path(id): axum::extract::Path<String>,
@@ -240,6 +272,14 @@ pub(super) async fn put_keep(
         .ok()
         .and_then(|body| body["kept"].as_bool())
         .ok_or_else(|| Error::Invalid("Send kept as true or false.".into()))?;
+    Ok(Json(set_file_keep(&db, id, keep).await?.response()))
+}
+
+/// Keeps a file on this device whatever the setting, downloading it when it is missing, or lets
+/// the setting decide again. A file that this call downloaded leaves the device again when it
+/// is no longer kept, as long as another copy exists; one that was already here stays until the
+/// next clean-up.
+pub async fn set_file_keep(db: &Database, id: String, keep: bool) -> Result<FileKeep> {
     let lookup = id.clone();
     let opened_download = db
         .originals
@@ -282,20 +322,20 @@ pub(super) async fn put_keep(
         return Err(Error::Invalid("File not found.".into()));
     };
     if keep {
-        fetch(&db, &id).await?;
+        fetch(db, &id).await?;
     } else {
         // Keeping it downloaded it, which counts as opening it: without this it would stay a day.
         db.originals.release(&id);
         let keeps_all = db.call(|c| Ok(settings(c)?.keep_all)).await?;
         if downloaded && !keeps_all {
             // The file is no longer kept either way, and the worker frees it later.
-            if let Err(error) = free_unused(&db, &sha, false).await {
+            if let Err(error) = free_unused(db, &sha, false).await {
                 eprintln!("[developer] A file no longer kept stays for now: {error}");
             }
         }
         db.originals.wake.notify_one();
     }
-    get_keep(State(db), axum::extract::Path(id)).await
+    file_keep(db, id).await
 }
 
 /// Frees the original with this SHA-256 when another copy exists and nothing keeps it here.
@@ -364,23 +404,30 @@ pub(super) async fn release_opened(
     State(db): State<Database>,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Result<axum::http::StatusCode> {
+    release_original(&db, &id).await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+
+/// Releases an original downloaded by opening it. Existing originals retain their opening grace.
+/// Callers must finish all views of this ID before releasing it, including pending opens.
+pub async fn release_original(db: &Database, id: &str) -> Result<()> {
     let downloaded = db
         .originals
         .downloaded_by_opening
         .lock()
         .unwrap_or_else(|p| p.into_inner())
-        .remove(&id);
+        .remove(id);
     if !downloaded {
         // A file that was here before keeps the grace of its last opening.
-        return Ok(axum::http::StatusCode::NO_CONTENT);
+        return Ok(());
     }
-    db.originals.release(&id);
-    let sha = sha_of(&db, &id).await?;
+    db.originals.release(id);
+    let sha = sha_of(db, id).await?;
     let keeps_all = db.call(|c| Ok(settings(c)?.keep_all)).await?;
     if let Some(sha) = sha.filter(|_| !keeps_all) {
-        free_unused(&db, &sha, true).await?;
+        free_unused(db, &sha, true).await?;
     }
-    Ok(axum::http::StatusCode::NO_CONTENT)
+    Ok(())
 }
 
 pub(super) async fn trash(State(db): State<Database>) -> Result<Json<Value>> {

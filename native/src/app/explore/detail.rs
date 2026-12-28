@@ -1,5 +1,5 @@
 #[cfg(target_os = "android")]
-mod android;
+pub(in crate::app) mod android;
 mod comments;
 mod description;
 mod menu;
@@ -85,6 +85,7 @@ pub(in crate::app) struct Detail {
     menu_open: bool,
     menu_focus: Option<Action>,
     more_focused: bool,
+    shortcut: Quick,
     menu_layout: Option<menu::Layout>,
     copy: Option<Rect>,
     link: Option<Rect>,
@@ -180,6 +181,7 @@ impl Detail {
             menu_open: false,
             menu_focus: None,
             more_focused: false,
+            shortcut: Quick::Favorite,
             menu_layout: None,
             copy: None,
             link: None,
@@ -248,17 +250,57 @@ impl Detail {
         }
     }
 
-    fn favorite_bounds(&self, frame: Rect) -> Option<Rect> {
-        if self.fullscreen {
+    fn shortcut_bounds(&self, frame: Rect) -> Option<Rect> {
+        if self.fullscreen || self.shortcut == Quick::None {
             return None;
         }
         let more = self.more_bounds(frame);
         let size = 48.;
+        let width = if self.shortcut == Quick::Vote {
+            size * 2.
+        } else {
+            size
+        };
         Some(within(
-            more.pos + dvec2(-8. - size, (more.size.y - size) / 2.),
-            size,
+            more.pos + dvec2(-8. - width, (more.size.y - size) / 2.),
+            width,
             size,
         ))
+    }
+
+    fn shortcut_tap(&self, frame: Rect, start: Vec2d, end: Vec2d) -> Option<Action> {
+        let r = self.shortcut_bounds(frame)?;
+        if !r.contains(start) || !r.contains(end) {
+            return None;
+        }
+        match self.shortcut {
+            Quick::Favorite => Some(Action::Favorite),
+            Quick::Share => Some(Action::ShareLink),
+            Quick::Vote => {
+                let middle = r.pos.x + r.size.x / 2.;
+                ((start.x < middle) == (end.x < middle))
+                    .then_some(Action::Vote(if end.x < middle { 1 } else { -1 }))
+            }
+            _ => None,
+        }
+    }
+
+    fn tap_menu(&mut self, start: Vec2d, end: Vec2d) -> Option<Action> {
+        if let Some(menu) = self.menu_layout.as_ref().filter(|menu| menu.contains(end)) {
+            let action = menu.action_at(|r| r.contains(start) && r.contains(end));
+            if matches!(action, Some(Action::ShareLink | Action::Favorite)) {
+                self.menu_open = false;
+            }
+            return action;
+        }
+        self.menu_open = false;
+        None
+    }
+
+    fn open_menu(&mut self) {
+        self.menu_open = true;
+        self.menu_focus = None;
+        self.menu_layout = None;
     }
 
     fn toggle_fullscreen(&mut self) {
@@ -268,7 +310,12 @@ impl Detail {
         self.more_focused = false;
     }
 
-    fn keyboard(&mut self, e: &KeyEvent, fullscreen_actions: bool) -> Option<Action> {
+    fn keyboard(
+        &mut self,
+        e: &KeyEvent,
+        fullscreen_actions: bool,
+        shortcut: Option<crate::app::settings::shortcuts::ShortcutAction>,
+    ) -> Option<Action> {
         if e.modifiers.control || e.modifiers.logo || e.modifiers.alt {
             return None;
         }
@@ -282,7 +329,7 @@ impl Detail {
                 }
                 KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space => {
                     let action = (!e.is_repeat).then_some(self.menu_focus).flatten();
-                    if action == Some(Action::ShareLink) {
+                    if matches!(action, Some(Action::ShareLink | Action::Favorite)) {
                         self.menu_open = false;
                     }
                     return action;
@@ -299,23 +346,20 @@ impl Detail {
                 KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space
                     if self.more_focused && !e.is_repeat =>
                 {
-                    self.menu_open = true;
-                    self.menu_focus = None;
-                    self.menu_layout = None;
+                    self.open_menu();
                     return None;
                 }
                 _ => {}
             }
         }
-        match e.key_code {
-            KeyCode::ArrowLeft => Some(Action::Step(-1)),
-            KeyCode::ArrowRight => Some(Action::Step(1)),
-            KeyCode::ReturnKey | KeyCode::NumpadEnter if !e.is_repeat => Some(Action::Favorite),
-            KeyCode::NumpadAdd if !e.is_repeat => Some(Action::Vote(1)),
-            KeyCode::Equals if !e.is_repeat && e.modifiers.shift => Some(Action::Vote(1)),
-            KeyCode::NumpadSubtract if !e.is_repeat => Some(Action::Vote(-1)),
-            KeyCode::Minus if !e.is_repeat && !e.modifiers.shift => Some(Action::Vote(-1)),
-            KeyCode::KeyF if !e.is_repeat => {
+        use crate::app::settings::shortcuts::ShortcutAction;
+        match shortcut {
+            Some(ShortcutAction::Prev) => Some(Action::Step(-1)),
+            Some(ShortcutAction::Next) => Some(Action::Step(1)),
+            Some(ShortcutAction::Favorite) if !e.is_repeat => Some(Action::Favorite),
+            Some(ShortcutAction::VoteUp) if !e.is_repeat => Some(Action::Vote(1)),
+            Some(ShortcutAction::VoteDown) if !e.is_repeat => Some(Action::Vote(-1)),
+            Some(ShortcutAction::Fullscreen) if !e.is_repeat => {
                 self.toggle_fullscreen();
                 None
             }
@@ -398,7 +442,7 @@ impl Detail {
                             .visible_more_bounds(frame, fullscreen_actions)
                             .is_some_and(|r| r.contains(e.abs))
                         && !self
-                            .favorite_bounds(frame)
+                            .shortcut_bounds(frame)
                             .is_some_and(|r| r.contains(e.abs));
                     self.pull.begin(eligible);
                 } else {
@@ -478,25 +522,15 @@ impl Detail {
                     }
                     return None;
                 }
+                if e.cancelled || !e.is_over {
+                    return None;
+                }
                 let delta = e.abs - e.abs_start;
                 let hit = |r: Rect| r.contains(e.abs) && r.contains(e.abs_start);
                 if self.menu_open {
-                    if delta.length() >= AXIS_THRESHOLD {
-                        return None;
-                    }
-                    if let Some(menu) = self
-                        .menu_layout
-                        .as_ref()
-                        .filter(|menu| menu.contains(e.abs))
-                    {
-                        let action = menu.action_at(hit);
-                        if matches!(action, Some(Action::ShareLink)) {
-                            self.menu_open = false;
-                        }
-                        return action;
-                    }
-                    self.menu_open = false;
-                    return None;
+                    return (delta.length() < AXIS_THRESHOLD)
+                        .then(|| self.tap_menu(e.abs_start, e.abs))
+                        .flatten();
                 }
                 if delta.length() >= AXIS_THRESHOLD {
                     if self.zoom.scale == 1. {
@@ -511,10 +545,11 @@ impl Detail {
                     .visible_more_bounds(frame, fullscreen_actions)
                     .is_some_and(hit)
                 {
-                    self.menu_open = true;
-                    self.menu_focus = None;
-                    self.menu_layout = None;
+                    self.open_menu();
                     return None;
+                }
+                if self.shortcut_bounds(frame).is_some_and(hit) {
+                    return self.shortcut_tap(frame, e.abs_start, e.abs);
                 }
                 if !self.fullscreen {
                     if let Some(action) = self.pools.tap(e.abs_start, e.abs) {
@@ -523,9 +558,6 @@ impl Detail {
                     if let Some(index) = self.related.tap(e.abs_start, e.abs) {
                         return Some(Action::Related(index));
                     }
-                }
-                if self.favorite_bounds(frame).is_some_and(hit) {
-                    return Some(Action::Favorite);
                 }
                 if layout.back.is_some_and(hit) {
                     return Some(Action::Close);
@@ -585,13 +617,32 @@ impl Detail {
     }
 }
 
-fn adjacent_remote(posts: &[Post], mut index: usize, direction: isize) -> Option<usize> {
+fn adjacent_stacked(
+    posts: &[Post],
+    stacks: Option<&stacks::Stacks>,
+    anchor: usize,
+    direction: isize,
+    history: &history_selection::HistorySelection,
+) -> Option<usize> {
+    match stacks {
+        Some(stacks) => stacks.adjacent(posts, anchor, direction),
+        None => adjacent_remote(posts, anchor, direction, history),
+    }
+}
+
+pub(super) fn adjacent_remote(
+    posts: &[Post],
+    mut index: usize,
+    direction: isize,
+    history: &history_selection::HistorySelection,
+) -> Option<usize> {
     if direction == 0 {
         return None;
     }
     loop {
         index = index.checked_add_signed(direction)?;
-        if posts.get(index)?.site_id != super::local_history::LIBRARY_SITE {
+        let post = posts.get(index)?;
+        if post.site_id != super::local_history::LIBRARY_SITE && history.visible(post) {
             return Some(index);
         }
     }
@@ -682,7 +733,7 @@ impl Gallery {
         self.request_metadata(cx, None);
         self.preload_pool_neighbor(cx);
         let post = &self.explore.posts[index];
-        if post.needs_detail_pools() {
+        if self.welcome.appearance.shows(Section::Pools) && post.needs_detail_pools() {
             let req = Request::Pool(
                 self.explore.generation,
                 token,
@@ -690,7 +741,9 @@ impl Gallery {
             );
             self.request(cx, req);
         }
-        if self.explore.posts[index].needs_detail_relations() {
+        if self.welcome.appearance.shows(Section::Related)
+            && self.explore.posts[index].needs_detail_relations()
+        {
             self.explore.detail.as_mut().unwrap().related.pending = true;
             self.request(
                 cx,
@@ -757,13 +810,47 @@ impl Gallery {
         if !std::mem::take(&mut d.waiting_next) {
             return;
         }
-        self.step_explore(cx, 1, !self.explore.more_manually);
+        self.step_explore(
+            cx,
+            1,
+            !self.explore.more_manually && self.explore.stacks.is_none(),
+        );
     }
 
-    pub(in crate::app) fn explore_video_rect(&self, frame: Rect) -> Option<Rect> {
+    pub(in crate::app) fn explore_video_layout(&self, frame: Rect) -> Option<MediaLayout> {
         let detail = self.explore.detail.as_ref()?;
         detail.video()?;
-        Some(detail.media_layout(frame).media)
+        Some(detail.media_layout(frame))
+    }
+
+    pub(in crate::app) fn explore_video_toggle(&mut self) {
+        if let Some(detail) = &mut self.explore.detail {
+            detail.toggle_fullscreen();
+        }
+    }
+
+    pub(in crate::app) fn explore_video_tap(
+        &mut self,
+        cx: &mut Cx,
+        target: crate::app::video_overlay::Target,
+        start: Vec2d,
+        end: Vec2d,
+    ) {
+        use crate::app::video_overlay::Target;
+        let Some(detail) = &mut self.explore.detail else {
+            return;
+        };
+        let action = match target {
+            Target::Back => Some(Action::Close),
+            Target::Menu => detail.tap_menu(start, end),
+            Target::More => {
+                detail.open_menu();
+                None
+            }
+            Target::Shortcut => detail.shortcut_tap(self.area.rect(cx), start, end),
+            Target::Toggle | Target::Center => unreachable!(),
+        };
+        self.apply_explore_detail_action(cx, action);
     }
 
     fn explore_detail_step(&mut self, cx: &mut Cx, step: isize) {
@@ -779,7 +866,13 @@ impl Gallery {
             return;
         }
         let listed = self.explore.posts.len() - usize::from(d.extra_post);
-        if let Some(index) = adjacent_remote(&self.explore.posts[..listed], d.anchor, step) {
+        if let Some(index) = adjacent_stacked(
+            &self.explore.posts[..listed],
+            self.explore.stacks.as_ref(),
+            d.anchor,
+            step,
+            &self.explore.selection,
+        ) {
             self.explore.remove_extra_post();
             self.open_explore_detail(cx, index);
         } else if step > 0 && load_more {
@@ -795,6 +888,12 @@ impl Gallery {
     }
 
     pub(in crate::app) fn explore_detail_input(&mut self, cx: &mut Cx, event: &Event) {
+        use crate::app::settings::shortcuts::{Context, ShortcutAction};
+        let shortcut = if let Event::KeyDown(e) = event {
+            self.shortcut_action(e, Context::Detail)
+        } else {
+            None
+        };
         let Some(d) = &mut self.explore.detail else {
             return;
         };
@@ -807,7 +906,10 @@ impl Gallery {
             d.comments = Default::default();
             self.area.redraw(cx);
         }
-        let action = if dismiss_requested(event) {
+        let action = if matches!(event, Event::BackPressed { .. })
+            || shortcut == Some(ShortcutAction::Close)
+            || (d.menu_open && dismiss_requested(event))
+        {
             if d.menu_open {
                 d.menu_open = false;
                 None
@@ -818,7 +920,7 @@ impl Gallery {
                 Some(Action::Close)
             }
         } else if let Event::KeyDown(e) = event {
-            d.keyboard(e, self.settings.fullscreen_actions)
+            d.keyboard(e, self.settings.fullscreen_actions, shortcut)
         } else {
             d.pointer(
                 cx,
@@ -833,6 +935,27 @@ impl Gallery {
                         .as_deref()
                         .is_none_or(|ext| !video_ext(ext)),
             )
+        };
+        self.apply_explore_detail_action(cx, action);
+        if matches!(
+            event,
+            Event::MouseMove(_)
+                | Event::MouseDown(_)
+                | Event::MouseUp(_)
+                | Event::TouchUpdate(_)
+                | Event::FingerCancel(_)
+                | Event::Pause
+                | Event::Scroll(_)
+                | Event::KeyDown(_)
+                | Event::BackPressed { .. }
+        ) || action.is_some()
+        {
+            self.area.redraw(cx);
+        }
+    }
+    fn apply_explore_detail_action(&mut self, cx: &mut Cx, action: Option<Action>) {
+        let Some(d) = &mut self.explore.detail else {
+            return;
         };
         match action {
             Some(Action::Pool(action)) => self.pool_action(cx, action),
@@ -863,6 +986,12 @@ impl Gallery {
                 } else if action == Action::OpenPost {
                     cx.open_url(url, OpenUrlInPlace::No);
                 } else {
+                    #[cfg(target_os = "ios")]
+                    if action == Action::ShareLink {
+                        let url = url.clone();
+                        self.share_web_link(cx, url);
+                        return;
+                    }
                     #[cfg(target_os = "android")]
                     if action == Action::ShareLink {
                         match android::share_link(url) {
@@ -885,25 +1014,10 @@ impl Gallery {
             }
             None => {}
         }
-        if matches!(
-            event,
-            Event::MouseMove(_)
-                | Event::MouseDown(_)
-                | Event::MouseUp(_)
-                | Event::TouchUpdate(_)
-                | Event::FingerCancel(_)
-                | Event::Pause
-                | Event::Scroll(_)
-                | Event::KeyDown(_)
-                | Event::BackPressed { .. }
-        ) || action.is_some()
-        {
-            self.area.redraw(cx);
-        }
     }
 }
 
-fn valid_link(url: &str) -> bool {
+pub(in crate::app) fn valid_link(url: &str) -> bool {
     if url
         .chars()
         .any(|c| c.is_control() || c.is_whitespace() || c == '\\')
@@ -1033,9 +1147,9 @@ fn draw_fold_toggle(
 ) -> f64 {
     if let Some(bounds) = toggle {
         let text = if expanded { "Show less" } else { "Show more" };
-        g.empty_label.color = Vec4f::from_u32(0xffc87cff);
+        g.empty_label.color = Vec4f::from_u32(g.palette().primary);
         g.empty_label.draw_abs(cx, bounds.pos + dvec2(0., 8.), text);
-        g.empty_label.color = Vec4f::from_u32(0xffffffff);
+        g.empty_label.color = Vec4f::from_u32(g.palette().foreground);
         bounds.pos.y + bounds.size.y + 16.
     } else {
         cut + 16.
@@ -1065,9 +1179,21 @@ impl Gallery {
         let Some(detail) = self.explore.detail.as_ref() else {
             return;
         };
+        let colors = self.palette();
         let post = &self.explore.posts[detail.index];
-        let can_favorite = self.explore.can_favorite(post);
         let mut detail = self.explore.detail.take().unwrap();
+        detail.shortcut = match self.welcome.appearance.action(Page::Post) {
+            Quick::Vote
+                if !self
+                    .explore
+                    .sites
+                    .iter()
+                    .any(|site| site.id == post.site_id && site.supports_vote) =>
+            {
+                Quick::None
+            }
+            choice => choice,
+        };
         let layout = detail.media_layout(frame);
         let media = layout.media;
         detail.tag_targets.clear();
@@ -1077,8 +1203,13 @@ impl Gallery {
         detail.full_retry = None;
         let y_offset = detail.scroll.min(detail.overflow);
         let gutter = detail.gutter(frame);
-        self.surface.color = Vec4f::from_u32(0x000000ff);
-        self.surface.draw_abs(cx, frame);
+        layout.draw_background(
+            cx,
+            frame,
+            colors,
+            &mut self.surface,
+            &mut self.account_card_surface,
+        );
         if detail.video.is_none() {
             if let Some(texture) = detail
                 .image
@@ -1138,16 +1269,16 @@ impl Gallery {
         let width = media.size.x;
         if !detail.fullscreen {
             if let Some(error) = detail.full_error.as_ref().or(detail.error.as_ref()) {
-                self.info_value.color = Vec4f::from_u32(0xfca5a5ff);
+                self.info_value.color = Vec4f::from_u32(colors.destructive);
                 for line in chrome::notice_lines(error, width, |line| {
                     tags::measure(cx, &mut self.info_value, line)
                 }) {
                     self.info_value.draw_abs(cx, dvec2(left, y + 3.), line);
                     y += 20.;
                 }
-                self.info_value.color = Vec4f::from_u32(0xa6a6a6ff);
+                self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
                 let r = within(dvec2(left, y + 8.), 64., 32.);
-                self.capsule.color = Vec4f::from_u32(0x2e2e2eff);
+                self.capsule.color = Vec4f::from_u32(colors.muted);
                 self.capsule.draw_abs(cx, r);
                 self.info_label
                     .draw_abs(cx, r.pos + dvec2(13., 6.), "Retry");
@@ -1168,55 +1299,69 @@ impl Gallery {
                     .draw_abs(cx, dvec2(left, y + 3.), "Loading full-resolution image…");
                 y += 36.;
             }
-            y = detail.pools.draw(self, cx, left, y, width);
-            y = detail.related.draw(self, cx, left, y, width);
-            detail.load_related_thumbs(self, cx);
-            y = detail
-                .description
-                .draw(self, cx, left, y, width, detail.index);
-            self.info_title.draw_abs(cx, dvec2(left, y + 1.), "TAGS");
-            y += 34.4;
-            y = detail.draw_tags(self, cx, left, y, width);
-            let post = &self.explore.posts[detail.index];
-            if let Some(request) = detail.request_comments(post, y, frame, self.explore.generation)
-            {
-                self.request(cx, request);
+            let appearance = self.welcome.appearance;
+            if appearance.shows(Section::Pools) {
+                y = detail.pools.draw(self, cx, left, y, width);
             }
-            y = detail.comments.draw(self, cx, left, y, width);
-            let post = &self.explore.posts[detail.index];
-            self.surface.color = Vec4f::from_u32(0x232323ff);
-            self.surface.draw_abs(cx, within(dvec2(left, y), width, 1.));
-            y += 18.;
-            self.info_title.draw_abs(cx, dvec2(left, y), "FILE INFO");
-            y += 32.;
-            for (label, value) in &detail.rows {
-                self.info_label.draw_abs(cx, dvec2(left, y), label);
-                let x = left + tags::measure(cx, &mut self.info_label, label) + 4.;
-                if *label == "Post:" && valid_link(&post.source_url) {
-                    self.info_value.color = Vec4f::from_u32(0xffc87cff);
-                    self.info_value.draw_abs(cx, dvec2(x, y), value);
-                    let text_width = tags::measure(cx, &mut self.info_value, value);
-                    detail.link = Some(within(dvec2(x, y - 2.), text_width, 22.));
-                    let copy = within(dvec2(x + text_width + 5., y - 2.), 26., 22.);
-                    let icon = if detail.copied {
-                        &mut self.success_icon
+            if appearance.shows(Section::Related) {
+                y = detail.related.draw(self, cx, left, y, width);
+                detail.load_related_thumbs(self, cx);
+            }
+            if appearance.shows(Section::Description) {
+                y = detail
+                    .description
+                    .draw(self, cx, left, y, width, detail.index);
+            }
+            if appearance.shows(Section::Tags) {
+                self.info_title.draw_abs(cx, dvec2(left, y + 1.), "TAGS");
+                y += 34.4;
+                y = detail.draw_tags(self, cx, left, y, width);
+            }
+            if appearance.shows(Section::Comments) {
+                let post = &self.explore.posts[detail.index];
+                if let Some(request) =
+                    detail.request_comments(post, y, frame, self.explore.generation)
+                {
+                    self.request(cx, request);
+                }
+                y = detail.comments.draw(self, cx, left, y, width);
+            }
+            if appearance.shows(Section::Info) {
+                let post = &self.explore.posts[detail.index];
+                self.surface.color = Vec4f::from_u32(colors.outline);
+                self.surface.draw_abs(cx, within(dvec2(left, y), width, 1.));
+                y += 18.;
+                self.info_title.draw_abs(cx, dvec2(left, y), "FILE INFO");
+                y += 32.;
+                for (label, value) in &detail.rows {
+                    self.info_label.draw_abs(cx, dvec2(left, y), label);
+                    let x = left + tags::measure(cx, &mut self.info_label, label) + 4.;
+                    if *label == "Post:" && valid_link(&post.source_url) {
+                        self.info_value.color = Vec4f::from_u32(colors.primary);
+                        self.info_value.draw_abs(cx, dvec2(x, y), value);
+                        let text_width = tags::measure(cx, &mut self.info_value, value);
+                        detail.link = Some(within(dvec2(x, y - 2.), text_width, 22.));
+                        let copy = within(dvec2(x + text_width + 5., y - 2.), 26., 22.);
+                        let icon = if detail.copied {
+                            &mut self.success_icon
+                        } else {
+                            &mut self.copy_icon
+                        };
+                        chrome::glyph(cx, icon, copy.pos + dvec2(6., 4.), 14., colors.primary);
+                        detail.copy = Some(copy);
+                        self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
+                        y += 20.;
                     } else {
-                        &mut self.copy_icon
-                    };
-                    chrome::glyph(cx, icon, copy.pos + dvec2(6., 4.), 14., 0xffc87cff);
-                    detail.copy = Some(copy);
-                    self.info_value.color = Vec4f::from_u32(0xa6a6a6ff);
-                    y += 20.;
-                } else {
-                    let lines = chrome::notice_lines(value, left + width - x, |line| {
-                        tags::measure(cx, &mut self.info_value, line)
-                    });
-                    if lines.is_empty() {
-                        y += 20.;
-                    }
-                    for line in lines {
-                        self.info_value.draw_abs(cx, dvec2(x, y), line);
-                        y += 20.;
+                        let lines = chrome::notice_lines(value, left + width - x, |line| {
+                            tags::measure(cx, &mut self.info_value, line)
+                        });
+                        if lines.is_empty() {
+                            y += 20.;
+                        }
+                        for line in lines {
+                            self.info_value.draw_abs(cx, dvec2(x, y), line);
+                            y += 20.;
+                        }
                     }
                 }
             }
@@ -1256,7 +1401,14 @@ impl Gallery {
                     return grid.neighbor(*dir).is_some();
                 }
                 let listed = self.explore.posts.len() - usize::from(detail.extra_post);
-                adjacent_remote(&self.explore.posts[..listed], detail.anchor, *dir).is_some()
+                adjacent_stacked(
+                    &self.explore.posts[..listed],
+                    self.explore.stacks.as_ref(),
+                    detail.anchor,
+                    *dir,
+                    &self.explore.selection,
+                )
+                .is_some()
                     || (*dir > 0 && (self.explore.next.is_some() || self.explore.loading))
             })
         {
@@ -1268,51 +1420,21 @@ impl Gallery {
             self.title
                 .draw_abs(cx, dvec2(x, media.pos.y + media.size.y * 0.5 - 16.), glyph);
         }
-        self.capsule.color = Vec4f::from_u32(0x2e2e2e9e);
-        let controls = if detail.fullscreen {
-            &mut self.shrink_icon
-        } else {
-            &mut self.expand_icon
+        let overlay = detail.video.is_some().then(|| self.begin_video_overlay(cx));
+        self.draw_media_buttons(cx, layout);
+        self.draw_post_shortcut(cx, frame, &detail);
+        let actions = crate::app::video_overlay::Actions {
+            menu: detail.menu_open,
+            more: detail.visible_more_bounds(frame, self.settings.fullscreen_actions),
+            shortcut: detail.shortcut_bounds(frame),
         };
-        self.capsule.draw_abs(cx, layout.toggle);
-        chrome::glyph(
-            cx,
-            controls,
-            layout.toggle.pos + dvec2(13.2, 13.2),
-            17.6,
-            0xffffffff,
-        );
-        if let Some(back) = layout.back {
-            self.capsule.draw_abs(cx, back);
-            chrome::glyph(
-                cx,
-                &mut self.back_icon,
-                back.pos + dvec2(13.2, 13.2),
-                17.6,
-                0xffffffff,
-            );
-        }
-        let post = &self.explore.posts[detail.index];
-        if let Some(bounds) = detail.favorite_bounds(frame) {
-            let hovered = can_favorite && detail.hover.is_some_and(|mouse| bounds.contains(mouse));
-            let (icon, ink) = if post.favorited {
-                self.capsule.color = Vec4f::from_u32(0xffc87cff);
-                self.capsule.draw_abs(cx, bounds);
-                (&mut self.explore_filled_heart_icon, 0x634000ff)
-            } else {
-                self.capsule.color = Vec4f::from_u32(if hovered { 0x383838ff } else { 0x2e2e2eff });
-                self.capsule.draw_abs(cx, bounds);
-                (
-                    &mut self.account_heart_icon,
-                    if can_favorite { 0xffffffff } else { 0xffffff66 },
-                )
-            };
-            chrome::glyph(cx, icon, bounds.pos + dvec2(12., 12.), 24., ink);
-        }
         self.explore.detail = Some(detail);
         self.draw_explore_post_menu(cx, frame);
         if self.tag_menu_open() {
             self.draw_tag_menu(cx, frame);
+        }
+        if let Some(overlay) = overlay {
+            self.end_video_overlay(cx, overlay, frame, layout, actions);
         }
         self.draw_notice(cx, frame);
     }
@@ -1519,6 +1641,32 @@ mod tests {
     }
 
     #[test]
+    fn corner_vote_requires_press_and_release_on_the_same_side() {
+        let mut detail = Detail::new(0, 0, &fixture(), None, false);
+        for w in [390., 1024.] {
+            let frame = within(dvec2(0., 0.), w, 768.);
+            detail.shortcut = Quick::Vote;
+            let row = detail.shortcut_bounds(frame).unwrap();
+            let up = row.pos + dvec2(24., 24.);
+            let down = up + dvec2(48., 0.);
+            assert_eq!(detail.shortcut_tap(frame, up, up), Some(Action::Vote(1)));
+            assert_eq!(
+                detail.shortcut_tap(frame, down, down),
+                Some(Action::Vote(-1))
+            );
+            assert_eq!(detail.shortcut_tap(frame, up, down), None);
+            detail.shortcut = Quick::Share;
+            assert_eq!(
+                detail.shortcut_tap(frame, down, down),
+                Some(Action::ShareLink)
+            );
+            assert_eq!(detail.shortcut_tap(frame, up, up), None);
+            detail.shortcut = Quick::None;
+            assert_eq!(detail.shortcut_tap(frame, down, down), None);
+        }
+    }
+
+    #[test]
     fn favorite_uses_the_corner_row_and_stays_fixed_when_the_media_scrolls() {
         let post = fixture();
         let mut detail = Detail::new(0, 0, &post, None, false);
@@ -1528,15 +1676,15 @@ mod tests {
             (within(dvec2(0., 24.), 1024., 744.), dvec2(867., 689.)),
         ] {
             detail.scroll = 0.;
-            let bounds = detail.favorite_bounds(frame).unwrap();
+            let bounds = detail.shortcut_bounds(frame).unwrap();
             assert_eq!(bounds.pos, origin);
             assert_eq!(bounds.size, dvec2(48., 48.));
             detail.scroll = 200.;
-            assert_eq!(detail.favorite_bounds(frame), Some(bounds));
+            assert_eq!(detail.shortcut_bounds(frame), Some(bounds));
         }
         detail.fullscreen = true;
         assert!(detail
-            .favorite_bounds(within(dvec2(0., 0.), 390., 844.))
+            .shortcut_bounds(within(dvec2(0., 0.), 390., 844.))
             .is_none());
     }
 
@@ -1578,7 +1726,20 @@ mod tests {
                         },
                         time: 0.,
                     },
-                    true
+                    true,
+                    crate::app::settings::shortcuts::Bindings::default().event_action(
+                        &KeyEvent {
+                            key_code: code,
+                            is_repeat: repeat,
+                            modifiers: KeyModifiers {
+                                shift,
+                                control,
+                                ..Default::default()
+                            },
+                            time: 0.,
+                        },
+                        crate::app::settings::shortcuts::Context::Detail
+                    )
                 ),
                 action
             );
@@ -1610,12 +1771,13 @@ mod tests {
         let mut local = fixture();
         local.site_id = super::super::local_history::LIBRARY_SITE.to_owned();
         let posts = [local.clone(), remote.clone(), local.clone(), local, remote];
-        assert_eq!(adjacent_remote(&posts, 1, -1), None);
-        assert_eq!(adjacent_remote(&posts[..4], 1, 1), None);
-        assert_eq!(adjacent_remote(&posts, 1, 1), Some(4));
-        assert_eq!(adjacent_remote(&posts, 4, -1), Some(1));
-        assert_eq!(adjacent_remote(&posts, 4, 1), None);
-        assert_eq!(adjacent_remote(&posts, 1, 0), None);
+        let history = history_selection::HistorySelection::default();
+        assert_eq!(adjacent_remote(&posts, 1, -1, &history), None);
+        assert_eq!(adjacent_remote(&posts[..4], 1, 1, &history), None);
+        assert_eq!(adjacent_remote(&posts, 1, 1, &history), Some(4));
+        assert_eq!(adjacent_remote(&posts, 4, -1, &history), Some(1));
+        assert_eq!(adjacent_remote(&posts, 4, 1, &history), None);
+        assert_eq!(adjacent_remote(&posts, 1, 0, &history), None);
     }
 
     #[test]

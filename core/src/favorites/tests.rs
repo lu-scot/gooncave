@@ -589,6 +589,7 @@ async fn a_favorite_removed_while_it_waited_to_resume_is_not_added_back() {
         },
         "fixture",
         "7",
+        None,
     )
     .await
     .unwrap();
@@ -644,8 +645,11 @@ async fn a_favorite_whose_import_did_not_finish_stays_owed_and_is_asked_to_the_s
     let transport = Transport {
         allow_loopback: true,
     };
-    let site = boorus::site(&db, "fixture".into()).await.unwrap().unwrap();
-    let result = actions::favorite_post(&db, &transport, &site, "7", false)
+    let (site, revision) = boorus::site_with_favorite_revision(&db, "fixture".into())
+        .await
+        .unwrap()
+        .unwrap();
+    let result = actions::favorite_post(&db, &transport, &site, "7", &revision, false)
         .await
         .unwrap();
     assert!(matches!(result, ExploreFavorite::PendingImport { .. }));
@@ -858,7 +862,7 @@ async fn a_favorite_removed_while_its_file_downloads_stays_removed() {
                 };
                 sync_site(&worker, &t, &site, mode, &mut progress(&site)).await
             } else {
-                resume_one(&worker, &t, &site.id, "7").await
+                resume_one(&worker, &t, &site.id, "7", None).await
             }
         });
         asks.recv().await.unwrap();
@@ -911,7 +915,7 @@ async fn a_favorite_saved_by_two_requests_at_once_is_saved_once() {
         .unwrap();
     let resume = || {
         let (db, t, site) = (db.clone(), t.clone(), site.id.clone());
-        tokio::spawn(async move { resume_one(&db, &t, &site, "7").await })
+        tokio::spawn(async move { resume_one(&db, &t, &site, "7", None).await })
     };
     let (first, second) = (resume(), resume());
     for _ in 0..2 {
@@ -940,7 +944,7 @@ async fn an_owed_favorite_removed_before_its_turn_is_not_sent_to_the_site() {
         allow_loopback: true,
     };
     db.call(|c| decline(c, "fixture", "7", true)).await.unwrap();
-    resume_one(&db, &t, "fixture", "7").await.unwrap();
+    resume_one(&db, &t, "fixture", "7", None).await.unwrap();
     let removed = db
         .call(|c| declined(c, "fixture", &["7".to_owned()]))
         .await
@@ -1299,40 +1303,103 @@ async fn native_favorite_actions_preserve_pending_intent() {
     .await
     .unwrap();
 
+    let (_, revision) = boorus::site_with_favorite_revision(&db, "fixture".into())
+        .await
+        .unwrap()
+        .unwrap();
     assert!(matches!(
         favorite_explore_post(&db, "fixture", "7", "older", false).await,
         Err(Error::Invalid(message)) if message.contains("account changed")
     ));
     assert!(is_pending(&db, "fixture", "7").await.unwrap());
     assert!(matches!(
-        favorite_explore_post(&db, "fixture", "../7", "now", false).await,
+        favorite_explore_post(&db, "fixture", "../7", &revision, false).await,
         Err(Error::Invalid(message)) if message == "Choose a valid post ID."
     ));
-    assert!(favorite_explore_post(&db, "fixture", "8", "now", false)
+    assert!(favorite_explore_post(&db, "fixture", "8", &revision, false)
         .await
         .is_err());
     assert!(!is_pending(&db, "fixture", "8").await.unwrap());
-    assert!(favorite_explore_post(&db, "fixture", "7", "now", false)
+    assert!(favorite_explore_post(&db, "fixture", "7", &revision, false)
         .await
         .is_err());
     assert!(is_pending(&db, "fixture", "7").await.unwrap());
 
-    assert!(unfavorite_explore_post(&db, "fixture", "7", "now")
+    assert!(unfavorite_explore_post(&db, "fixture", "7", &revision)
         .await
         .is_err());
     assert!(!is_pending(&db, "fixture", "7").await.unwrap());
 }
 
 #[tokio::test]
-async fn native_favorite_recovery_reports_work_and_discards_removed_sites() {
+async fn changed_accounts_never_replay_unverified_or_previous_favorite_intents() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
-    assert!(!resume_explore_favorites(&db).await);
-    db.call(|c| set_pending(c, "removed-site", "7", true))
+    db.call(|c| {
+        c.execute(
+            "INSERT INTO user_booru_sites
+             (id,user_id,name,engine,base_url,username,api_key,is_preset,enabled,sort_order,created_at,updated_at)
+             VALUES ('fixture',?1,'Fixture','e621','http://127.0.0.1:1','first-user','fake-key',0,1,0,'now','now')",
+            [OWNER_ID],
+        )?;
+        c.execute(
+            "INSERT INTO pending_favorites (user_id,site_id,remote_id,requested_at)
+             VALUES (?1,'fixture','6','legacy')",
+            [OWNER_ID],
+        )?;
+        set_pending(c, "fixture", "7", true)
+    }).await.unwrap();
+    let current = || async {
+        boorus::site_with_favorite_revision(&db, "fixture".into())
+            .await
+            .unwrap()
+            .unwrap()
+            .1
+    };
+    let original = current().await;
+    let first = db
+        .call(|c| Ok(pending(c, "fixture", "7")?.unwrap()))
         .await
         .unwrap();
 
-    assert!(resume_explore_favorites(&db).await);
-    assert!(!is_pending(&db, "removed-site", "7").await.unwrap());
+    crate::account_update(
+        &db,
+        "fixture".into(),
+        json!({"name":"Renamed", "apiKey":"new-key"}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(current().await, original);
+    assert!(is_pending(&db, "fixture", "7").await.unwrap());
+
+    crate::account_update(&db, "fixture".into(), json!({"username":"second-user"}))
+        .await
+        .unwrap();
+    let changed = current().await;
+    assert_ne!(changed, original);
+    assert!(matches!(
+        favorite_explore_post(&db, "fixture", "7", &original, true).await,
+        Err(Error::Invalid(message)) if message.contains("account changed")
+    ));
     assert!(!resume_explore_favorites(&db).await);
+    assert!(favorite_imports_need_reconciliation(&db).await.unwrap());
+    assert_eq!(
+        db.call(|c| Ok(
+            c.query_row("SELECT count(*) FROM pending_favorites", [], |row| row
+                .get::<_, i64>(0))?
+        ))
+        .await
+        .unwrap(),
+        2
+    );
+
+    let latest = db
+        .call(move |c| begin_pending(c, "fixture", "7", &changed))
+        .await
+        .unwrap()
+        .0;
+    assert_ne!(latest.id, first.id);
+    assert!(finish_pending(&db, "fixture", "7", &first).await.is_err());
+    assert!(is_pending(&db, "fixture", "7").await.unwrap());
+    assert!(finish_pending(&db, "fixture", "7", &latest).await.unwrap());
 }

@@ -6,12 +6,15 @@ use crate::{
     db::Database,
     explore,
     gallery_matches::{self, Post, MAX_HASH_DISTANCE, MAX_RATIO_DIFFERENCE, SKIPPED_EXTENSIONS},
-    Error, Result,
+    Error, ExplorePost, Result,
 };
 use axum::{body::Bytes, extract::State, Json};
 use futures_util::{stream, StreamExt};
 use serde_json::{json, Value};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::{HashMap, VecDeque},
+    time::Duration,
+};
 
 const MAX_POSTS: usize = 100;
 const MAX_EARLIER_POSTS: usize = 5000;
@@ -47,6 +50,53 @@ pub(crate) async fn route(State(db): State<Database>, body: Bytes) -> Result<Jso
     )
     .await?;
     Ok(Json(json!({ "copies": copies })))
+}
+
+/// Holds only signed preview candidates from earlier pages of one native feed.
+#[derive(Default)]
+pub struct ExploreCopyHistory(VecDeque<Post>);
+
+impl ExploreCopyHistory {
+    pub async fn prepare(&mut self, db: &Database, posts: &mut [ExplorePost]) {
+        let transport = Transport::default();
+        for batch in posts.chunks_mut(MAX_POSTS) {
+            let input: Vec<_> = batch.iter().filter_map(Post::from_explore).collect();
+            if input.is_empty() {
+                continue;
+            }
+            let pairs = match copies(
+                db,
+                &transport,
+                input.clone(),
+                self.0.iter().cloned().collect(),
+                BUDGET,
+            )
+            .await
+            {
+                Ok(pairs) => pairs,
+                Err(_) => {
+                    eprintln!(
+                        "[developer] Explore could not look for visual copies of {} loaded posts.",
+                        batch.len()
+                    );
+                    break;
+                }
+            };
+            let mut matches: HashMap<String, Vec<String>> = HashMap::new();
+            for [key, other] in pairs {
+                matches.entry(key).or_default().push(other);
+            }
+            for post in batch {
+                if let Some(keys) = matches.remove(&format!("{}:{}", post.site_id, post.remote_id))
+                {
+                    post.same_look_as = keys;
+                }
+            }
+            self.0.extend(input);
+            self.0
+                .drain(..self.0.len().saturating_sub(MAX_EARLIER_POSTS));
+        }
+    }
 }
 
 struct Candidate {

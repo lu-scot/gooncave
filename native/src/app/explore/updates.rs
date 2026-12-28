@@ -94,16 +94,17 @@ impl Gallery {
             pos,
             size: dvec2(width, 36.),
         };
-        self.pill(cx, button, chrome::PRIMARY);
+        let colors = self.palette();
+        self.pill(cx, button, colors.primary);
         chrome::glyph(
             cx,
             &mut self.new_posts_icon,
             pos + dvec2(16., 10.),
             16.,
-            chrome::INK,
+            colors.primary_foreground,
         );
         let color = self.chip_text.color;
-        self.chip_text.color = Vec4f::from_u32(chrome::INK);
+        self.chip_text.color = Vec4f::from_u32(colors.primary_foreground);
         self.chip_text.draw_abs(cx, pos + dvec2(38., 9.), &label);
         self.chip_text.color = color;
         self.explore.updates.button = Some(button);

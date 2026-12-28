@@ -1,14 +1,11 @@
+pub(super) mod quality;
+pub(in crate::app) mod tagging;
 use super::*;
 use crate::app::accounts::list::{content, Face};
 use crate::app::chrome;
 use crate::viewer::AXIS_THRESHOLD;
 use gooncave_core::CACHE_LIMITS_GB as LIMITS;
 
-const GOLD: u32 = 0xffc87cff;
-const INK: u32 = 0x634000ff;
-const CHIP: u32 = 0x2e2e2eff;
-const MUTED: u32 = 0xa6a6a6ff;
-const WHITE: u32 = 0xffffffff;
 const ROW_PAD: f64 = 14.;
 const LABEL_HEIGHT: f64 = 20.;
 const DESCRIPTION_HEIGHT: f64 = 16.;
@@ -80,8 +77,11 @@ impl Select {
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Action {
     Cache,
+    Tagging(bool),
+    TaggingRetry,
     Back,
     Navigate(usize),
+    OpenReplacement(usize),
     Change(Change),
     Unavailable(&'static str),
     Select(Select),
@@ -89,7 +89,7 @@ pub(super) enum Action {
 
 #[derive(Clone, Copy)]
 enum Control {
-    Switch(bool),
+    Switch,
     LiveSelect(Select),
     Cache,
     Tagging,
@@ -104,20 +104,11 @@ struct Row {
 }
 
 impl Row {
-    const fn toggle(label: &'static str, description: &'static str, on: bool) -> Self {
-        Self {
-            label,
-            description,
-            control: Control::Switch(on),
-            action: Action::Unavailable(label),
-        }
-    }
-
     const fn live(label: &'static str, description: &'static str, change: Change) -> Self {
         Self {
             label,
             description,
-            control: Control::Switch(false),
+            control: Control::Switch,
             action: Action::Change(change),
         }
     }
@@ -139,7 +130,16 @@ impl Row {
             Action::Change(Change::FullscreenActions(_)) => {
                 Change::FullscreenActions(!gallery.settings.fullscreen_actions)
             }
+            Action::Change(Change::KeepBestQuality(_)) => {
+                Change::KeepBestQuality(!gallery.settings.keep_best_quality)
+            }
             Action::Change(Change::DebugInfo(_)) => Change::DebugInfo(!gallery.settings.debug_info),
+            Action::Change(Change::StackDuplicates(_)) => {
+                Change::StackDuplicates(!gallery.explore_stack_duplicates)
+            }
+            Action::Change(Change::Statistics(_)) => {
+                Change::Statistics(!gallery.settings.statistics?)
+            }
             Action::Change(Change::Stars(_)) => Change::Stars(!gallery.stars_enabled),
             Action::Change(Change::AutoVote(_)) => {
                 Change::AutoVote(!gallery.post_favorites.auto_vote)
@@ -153,8 +153,11 @@ impl Row {
             Change::Stars(false)
                 | Change::PullFullscreen(false)
                 | Change::FullscreenActions(false)
+                | Change::StackDuplicates(false)
+                | Change::KeepBestQuality(false)
                 | Change::DebugInfo(false)
                 | Change::AutoVote(false)
+                | Change::Statistics(false)
                 | Change::History(false)
                 | Change::Trash(false)
         );
@@ -163,7 +166,7 @@ impl Row {
 
     fn trailing_width(self) -> f64 {
         match self.control {
-            Control::Switch(_) => 52.,
+            Control::Switch => 52.,
             Control::LiveSelect(kind) => kind.width(),
             Control::Tagging => 112.,
             Control::Cache => 0.,
@@ -210,10 +213,10 @@ const GROUPS: &[(&str, &[Row])] = &[
                 "Also upvote what you favorite in Explore.",
                 Change::AutoVote(false),
             ),
-            Row::toggle(
+            Row::live(
                 "Stack duplicate posts in Explore",
                 "Group copies of the same image from different providers.",
-                false,
+                Change::StackDuplicates(false),
             ),
             Row::live(
                 "History",
@@ -229,10 +232,10 @@ const GROUPS: &[(&str, &[Row])] = &[
     ),
     (
         "PRIVACY",
-        &[Row::toggle(
+        &[Row::live(
             "Usage statistics",
             "Share daily usage statistics from this device.",
-            false,
+            Change::Statistics(false),
         )],
     ),
     (
@@ -240,9 +243,9 @@ const GROUPS: &[(&str, &[Row])] = &[
         &[
             Row {
                 label: "Automatic tagging (WD14)",
-                description: "Tags pictures on this device. Needs a 388.7 MB download.",
+                description: "Tags pictures on this device.",
                 control: Control::Tagging,
-                action: Action::Unavailable("Automatic tagging"),
+                action: Action::TaggingRetry,
             },
             Row::live("Trash", "", Change::Trash(false)),
             Row {
@@ -251,10 +254,10 @@ const GROUPS: &[(&str, &[Row])] = &[
                 control: Control::Cache,
                 action: Action::Cache,
             },
-            Row::toggle(
+            Row::live(
                 "Keep the best quality",
                 "Replaces files in library with a better quality version, if found on a site.",
-                false,
+                Change::KeepBestQuality(false),
             ),
             Row::live(
                 "Debug info",
@@ -268,6 +271,7 @@ const GROUPS: &[(&str, &[Row])] = &[
 struct Picker {
     kind: Select,
     highlighted: usize,
+    drag: Option<(f64, usize)>,
     first: usize,
     bounds: Rect,
     options: Vec<(Rect, usize)>,
@@ -279,10 +283,26 @@ impl Picker {
         Self {
             kind,
             highlighted,
+            drag: None,
             first: 0,
             bounds: Rect::default(),
             options: Vec::new(),
         }
+    }
+
+    fn drag_to(&mut self, y: f64) {
+        let Some((origin, first)) = self.drag else {
+            return;
+        };
+        let visible = self.options.len();
+        if visible == 0 {
+            return;
+        }
+        let rows = ((origin - y) / OPTION_HEIGHT).round() as isize;
+        self.first = first
+            .saturating_add_signed(rows)
+            .min(self.kind.options().len() - visible);
+        self.highlighted = self.highlighted.clamp(self.first, self.first + visible - 1);
     }
 
     fn move_focus(&mut self, step: i32) {
@@ -301,9 +321,14 @@ pub(super) struct Extra {
     picker: Option<Picker>,
     cache_drag: Option<Rect>,
     cache_draft: Option<usize>,
+    tagging: tagging::State,
 }
 
 fn usage_label(bytes: u64) -> String {
+    format!("{} used.", format_bytes(bytes))
+}
+
+pub(super) fn format_bytes(bytes: u64) -> String {
     let mut unit = "B";
     let mut divisor = 1u64;
     for next in ["kB", "MB", "GB", "TB"] {
@@ -316,7 +341,7 @@ fn usage_label(bytes: u64) -> String {
     let factor = if divisor >= 1_000_000 { 10 } else { 1 };
     let rounded = (u128::from(bytes) * factor + u128::from(divisor / 2)) / u128::from(divisor);
     let value = rounded as f64 / factor as f64;
-    format!("{value} {unit} used.")
+    format!("{value} {unit}")
 }
 
 fn cache_track(bounds: Rect) -> Rect {
@@ -417,7 +442,19 @@ impl Gallery {
                     picker.move_focus(e.scroll.y.signum() as i32);
                     e.handled_y.set(true);
                 }
+                Event::Pause | Event::FingerCancel(_) => picker.drag = None,
                 _ => match event.hits(cx, self.area) {
+                    Hit::FingerDown(e)
+                        if e.device.is_primary_hit() && picker.bounds.contains(e.abs) =>
+                    {
+                        picker.drag = Some((e.abs.y, picker.first));
+                    }
+                    Hit::FingerMove(e) if picker.drag.is_some() => picker.drag_to(e.abs.y),
+                    Hit::FingerUp(e)
+                        if e.cancelled || (e.abs - e.abs_start).length() >= AXIS_THRESHOLD =>
+                    {
+                        picker.drag = None;
+                    }
                     Hit::FingerUp(e)
                         if e.device.is_primary_hit()
                             && e.is_over
@@ -517,6 +554,12 @@ impl Gallery {
                 }
                 Hit::FingerUp(e) => {
                     s.last_y = None;
+                    if e.cancelled {
+                        s.cache_drag = None;
+                        s.cache_draft = None;
+                        self.area.redraw(cx);
+                        return;
+                    }
                     if let Some(track) = s.cache_drag {
                         s.cache_draft = Some(cache_position(track, e.abs.x));
                         if let Some(action) = s.commit_cache(self.settings.cache_limit) {
@@ -540,6 +583,7 @@ impl Gallery {
     }
 
     pub(in crate::app) fn draw_settings_extra(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
         let mut state = std::mem::take(&mut self.settings.extra_ui);
         state.actions.clear();
         let wide = frame.size.x >= chrome::WIDE;
@@ -574,9 +618,19 @@ impl Gallery {
             Some(Err(_)) => format!("{CACHE_DESCRIPTION} The space used could not be read."),
             None => CACHE_DESCRIPTION.to_owned(),
         };
+        let progress = self.settings.quality.as_ref().map(|result| {
+            quality::Layout::new(cx, &mut self.empty_label, body.size.x - 72., result, colors)
+        });
+        let tagging = tagging::Layout::new(
+            cx,
+            &mut self.empty_label,
+            body.size.x - 72.,
+            &state.tagging,
+            self.settings.debug_info,
+        );
         let mut anchor = None;
         for &(name, rows) in GROUPS {
-            self.empty_label.color = Vec4f::from_u32(MUTED);
+            self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
             self.empty_label
                 .draw_abs(cx, dvec2(body.pos.x + 16., y + 1.5), name);
             y += GROUP_HEADING;
@@ -605,17 +659,22 @@ impl Gallery {
                         ROW_PAD * 2.
                             + labels.len() as f64 * LABEL_HEIGHT
                             + descriptions.len() as f64 * DESCRIPTION_HEIGHT
-                            + if matches!(row.control, Control::Tagging) {
-                                24.
-                            } else {
-                                0.
-                            }
                     }
                 };
                 let bounds = rect(dvec2(body.pos.x, y), body.size.x, row_height);
-                geometry.push((row, bounds, icon, labels, descriptions));
+                let panel = progress
+                    .as_ref()
+                    .filter(|_| matches!(row.action, Action::Change(Change::KeepBestQuality(_))));
+                geometry.push((row, bounds, icon, labels, descriptions, panel));
                 icon += 1;
-                y += row_height + 2.;
+                y += row_height
+                    + panel.map_or(0., |p| p.height)
+                    + if matches!(row.control, Control::Tagging) {
+                        tagging.height
+                    } else {
+                        0.
+                    }
+                    + 2.;
             }
             self.draw_account_segment(
                 cx,
@@ -623,7 +682,7 @@ impl Gallery {
                 Face::Single,
             );
             let len = geometry.len();
-            for (index, (row, bounds, icon, labels, descriptions)) in
+            for (index, (row, bounds, icon, labels, descriptions, panel)) in
                 geometry.into_iter().enumerate()
             {
                 let central_height = (labels.len() as f64 * LABEL_HEIGHT
@@ -639,7 +698,9 @@ impl Gallery {
                     32.,
                 );
                 let (checked, action) = row.checked(self).unwrap_or((false, row.action));
-                let action = if self.trash.enabled.is_none()
+                let action = if matches!(row.control, Control::Tagging) {
+                    state.tagging.action().unwrap_or(Action::TaggingRetry)
+                } else if self.trash.enabled.is_none()
                     && matches!(action, Action::Change(Change::Trash(_)))
                 {
                     Action::Unavailable("Trash")
@@ -647,14 +708,24 @@ impl Gallery {
                     action
                 };
                 let focus = state.focus == Some(state.actions.len());
-                state.actions.push((bounds, action));
+                if !matches!(row.control, Control::Tagging) || state.tagging.action().is_some() {
+                    state.actions.push((bounds, action));
+                }
                 if matches!(action, Action::Select(kind) if state.picker.as_ref().is_some_and(|p| p.kind == kind))
                 {
                     anchor = Some(control);
                 }
-                if bounds.pos.y + bounds.size.y < frame.pos.y
-                    || bounds.pos.y > frame.pos.y + frame.size.y
-                {
+                if let Some(layout) = panel {
+                    layout.draw(self, cx, bounds, &mut state.actions, state.focus);
+                }
+                let end = bounds.size.y
+                    + panel.map_or(0., |p| p.height)
+                    + if matches!(row.control, Control::Tagging) {
+                        tagging.height
+                    } else {
+                        0.
+                    };
+                if bounds.pos.y + end < frame.pos.y || bounds.pos.y > frame.pos.y + frame.size.y {
                     continue;
                 }
                 self.draw_extra_row(
@@ -667,7 +738,11 @@ impl Gallery {
                     descriptions,
                     icon,
                     checked,
+                    state.tagging.button(),
                 );
+                if matches!(row.control, Control::Tagging) {
+                    tagging.draw(self, cx, bounds);
+                }
                 if action == Action::Cache {
                     let position = state
                         .cache_draft
@@ -681,11 +756,9 @@ impl Gallery {
                     self.focus_pill.draw_abs(cx, control);
                 }
                 if index + 1 < len {
-                    self.surface.color = Vec4f::from_u32(0x000000ff);
-                    self.surface.draw_abs(
-                        cx,
-                        rect(bounds.pos + dvec2(0., bounds.size.y), bounds.size.x, 2.),
-                    );
+                    self.surface.color = Vec4f::from_u32(colors.page);
+                    self.surface
+                        .draw_abs(cx, rect(bounds.pos + dvec2(0., end), bounds.size.x, 2.));
                 }
             }
             y += BETWEEN_GROUPS - 2.;
@@ -698,9 +771,9 @@ impl Gallery {
         };
         if let Some(status) = status {
             let color = if self.settings.pending > 0 {
-                MUTED
+                colors.muted_foreground
             } else {
-                0xdc2828ff
+                colors.destructive
             };
             self.bar_text.color = Vec4f::from_u32(color);
             for (line, text) in wrap(cx, &mut self.bar_text, status, body.size.x)
@@ -732,7 +805,7 @@ impl Gallery {
                     9.,
                     thumb,
                 ),
-                CHIP,
+                colors.button,
             );
         }
         self.draw_navigation(cx, frame, Some(4));
@@ -756,7 +829,7 @@ impl Gallery {
             self.draw_confirm_message(
                 cx, frame, "Turn off History?",
                 "Every post and opened file History saved is deleted, here and on the devices this one syncs with.",
-                "Turn off and delete", None,
+                crate::app::chrome::prompt::ConfirmButton::Destructive("Turn off and delete"), None,
             );
         }
         self.settings.extra_ui = state;
@@ -774,7 +847,9 @@ impl Gallery {
         descriptions: Vec<&str>,
         icon: usize,
         checked: bool,
+        tagging_label: &str,
     ) {
+        let colors = self.palette();
         let glyph = match icon {
             0 => &mut self.extra_move_icon,
             1 => &mut self.more_icon,
@@ -806,9 +881,9 @@ impl Gallery {
                     },
                 ),
             20.,
-            MUTED,
+            colors.muted_foreground,
         );
-        self.bar_text.color = Vec4f::from_u32(WHITE);
+        self.bar_text.color = Vec4f::from_u32(colors.foreground);
         for (i, title) in labels.iter().enumerate() {
             self.bar_text.draw_abs(
                 cx,
@@ -819,7 +894,7 @@ impl Gallery {
         if cache {
             return;
         }
-        self.empty_label.color = Vec4f::from_u32(MUTED);
+        self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
         let desc_y = ROW_PAD + labels.len() as f64 * LABEL_HEIGHT;
         for (i, line) in descriptions.iter().enumerate() {
             self.empty_label.draw_abs(
@@ -829,14 +904,13 @@ impl Gallery {
             );
         }
         match row.control {
-            Control::Switch(value) => {
+            Control::Switch => {
                 let ready = self.settings.pending == 0;
-                let live = matches!(row.action, Action::Change(_));
                 self.draw_extra_switch(
                     cx,
                     control,
-                    if live { checked } else { value },
-                    !ready && live
+                    checked,
+                    !ready
                         || matches!(row.action, Action::Change(Change::Trash(_)))
                             && self.trash.enabled.is_none(),
                 );
@@ -845,39 +919,48 @@ impl Gallery {
                 self.draw_extra_select(cx, control, &kind.label(kind.current(self)), true)
             }
             Control::Tagging => {
-                self.draw_extra_select(cx, control, "Enable tagging", false);
-                self.empty_label.draw_abs(
-                    cx,
-                    bounds.pos + dvec2(20., bounds.size.y - 30.),
-                    "Automatic tagging is off. Existing tags are kept.",
-                );
+                self.draw_extra_select(cx, control, tagging_label, true);
             }
             Control::Cache => {}
         }
     }
 
     fn draw_extra_switch(&mut self, cx: &mut Cx2d, bounds: Rect, on: bool, busy: bool) {
+        let colors = self.palette();
         let alpha = if busy { 0x99 } else { 0xff };
         let color = |rgba| rgba & 0xffffff00 | alpha;
-        self.pill(cx, bounds, color(if on { GOLD } else { 0x808080ff }));
+        self.pill(
+            cx,
+            bounds,
+            color(if on { colors.primary } else { colors.input }),
+        );
         if !on {
-            self.pill(cx, rect(bounds.pos + dvec2(2., 2.), 48., 28.), color(CHIP));
+            self.pill(
+                cx,
+                rect(bounds.pos + dvec2(2., 2.), 48., 28.),
+                color(colors.button),
+            );
         }
         let size = if on { 24. } else { 16. };
         let pos = bounds.pos + if on { dvec2(24., 4.) } else { dvec2(8., 8.) };
         self.pill(
             cx,
             rect(pos, size, size),
-            color(if on { INK } else { 0x808080ff }),
+            color(if on {
+                colors.primary_foreground
+            } else {
+                colors.input
+            }),
         );
     }
 
     fn draw_extra_select(&mut self, cx: &mut Cx2d, bounds: Rect, label: &str, arrow: bool) {
-        self.pill(cx, bounds, CHIP);
+        let colors = self.palette();
+        self.pill(cx, bounds, colors.button);
         let text_width = measure(cx, &mut self.empty_label, label);
         let width = text_width + if arrow { 20. } else { 0. };
         let x = bounds.pos.x + (bounds.size.x - width) * 0.5;
-        self.empty_label.color = Vec4f::from_u32(WHITE);
+        self.empty_label.color = Vec4f::from_u32(colors.foreground);
         self.empty_label
             .draw_abs(cx, dvec2(x, bounds.pos.y + 8.), label);
         if arrow {
@@ -886,7 +969,7 @@ impl Gallery {
                 &mut self.explore_vote_down_icon,
                 dvec2(x + text_width + 8., bounds.pos.y + 10.),
                 12.,
-                WHITE,
+                colors.foreground,
             );
         }
     }
@@ -898,6 +981,7 @@ impl Gallery {
         description: &str,
         position: usize,
     ) {
+        let colors = self.palette();
         let label = match LIMITS[position] {
             0 => "Unlimited".to_string(),
             gb => format!("{gb} GB"),
@@ -908,7 +992,7 @@ impl Gallery {
             bounds.pos + dvec2(bounds.size.x - label_width - 20., ROW_PAD),
             &label,
         );
-        self.empty_label.color = Vec4f::from_u32(MUTED);
+        self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
         for (i, line) in wrap(cx, &mut self.empty_label, description, bounds.size.x - 40.)
             .iter()
             .enumerate()
@@ -922,14 +1006,19 @@ impl Gallery {
         let track = cache_track(bounds);
         let at = track.pos + dvec2(0., 12.);
         let width = track.size.x * position as f64 / (LIMITS.len() - 1) as f64;
-        self.pill(cx, rect(at, track.size.x, 8.), 0x474747ff);
+        self.pill(cx, rect(at, track.size.x, 8.), colors.input);
         if width > 0. {
-            self.pill(cx, rect(at, width, 8.), GOLD);
+            self.pill(cx, rect(at, width, 8.), colors.primary);
         }
-        self.pill(cx, rect(at + dvec2(width - 2., -6.), 4., 20.), GOLD);
+        self.pill(
+            cx,
+            rect(at + dvec2(width - 2., -6.), 4., 20.),
+            colors.primary,
+        );
     }
 
     fn draw_extra_picker(&mut self, cx: &mut Cx2d, frame: Rect, picker: &mut Picker, anchor: Rect) {
+        let colors = self.palette();
         let options = picker.kind.options();
         let visible = ((frame.size.y - 32.) / OPTION_HEIGHT).floor().max(1.) as usize;
         let count = visible.min(options.len());
@@ -951,7 +1040,8 @@ impl Gallery {
         let bounds = rect(dvec2(anchor.pos.x, y), anchor.size.x, height);
         picker.bounds = bounds;
         picker.options.clear();
-        self.prompt_surface.draw_abs(cx, bounds);
+        self.suggestion_surface.color = Vec4f::from_u32(colors.popover);
+        self.suggestion_surface.draw_abs(cx, bounds);
         for (i, value) in options
             .iter()
             .copied()
@@ -965,9 +1055,20 @@ impl Gallery {
                 OPTION_HEIGHT,
             );
             picker.options.push((item, i));
-            self.pill(cx, item, if i == picker.highlighted { GOLD } else { CHIP });
-            self.empty_label.color =
-                Vec4f::from_u32(if i == picker.highlighted { INK } else { WHITE });
+            self.pill(
+                cx,
+                item,
+                if i == picker.highlighted {
+                    colors.primary
+                } else {
+                    colors.button
+                },
+            );
+            self.empty_label.color = Vec4f::from_u32(if i == picker.highlighted {
+                colors.primary_foreground
+            } else {
+                colors.foreground
+            });
             self.empty_label
                 .draw_abs(cx, item.pos + dvec2(10., 7.), &picker.kind.label(value));
         }
@@ -1006,6 +1107,21 @@ mod tests {
         assert_eq!(state.commit_cache(3), None);
         state.cache_draft = Some(cache_index(3));
         assert_eq!(state.commit_cache(3), None);
+    }
+
+    #[test]
+    fn landscape_drag_reaches_last_column_and_returns_to_automatic() {
+        let mut picker = Picker::new(Select::Columns, 0);
+        picker.options = (0..10).map(|i| (Rect::default(), i)).collect();
+        picker.drag = Some((250., picker.first));
+        picker.drag_to(100.);
+        assert_eq!(picker.kind.options()[picker.first + 9], 12);
+        assert!(picker.highlighted >= picker.first);
+        picker.drag_to(250.);
+        assert_eq!(picker.first, 0);
+        picker.drag = None;
+        picker.drag_to(100.);
+        assert_eq!(picker.first, 0);
     }
 
     #[test]

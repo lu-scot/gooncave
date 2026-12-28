@@ -38,7 +38,7 @@ const HASH_LENGTH: usize = 16;
 const MAX_IMAGE_BYTES: u64 = 25 * 1024 * 1024;
 pub(crate) const SKIPPED_EXTENSIONS: [&str; 5] = ["gif", "mp4", "webm", "m4v", "mov"];
 
-#[derive(serde::Deserialize)]
+#[derive(Clone, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Post {
     pub(crate) key: String,
@@ -56,6 +56,18 @@ struct Request {
 }
 
 impl Post {
+    pub(crate) fn from_explore(post: &crate::ExplorePost) -> Option<Self> {
+        let candidate = Self {
+            key: format!("{}:{}", post.site_id, post.remote_id),
+            match_preview_url: post.match_preview_url.clone()?,
+            width: post.width.map(|value| value as i64),
+            height: post.height.map(|value| value as i64),
+            file_ext: post.file_ext.clone(),
+            uploader: post.uploader.clone(),
+        };
+        candidate.valid().then_some(candidate)
+    }
+
     pub(crate) fn valid(&self) -> bool {
         (1..=200).contains(&self.key.chars().count())
             && (1..=5000).contains(&self.match_preview_url.chars().count())
@@ -441,6 +453,18 @@ async fn see_through(path: &Path) -> bool {
         eprintln!("[developer] Cannot read whether a library picture is see-through: {error}");
         false
     })
+}
+
+/// Returns the ready-to-favorite copies in a page without opening the HTTP API.
+pub async fn explore_gallery_favorite_matches(
+    db: &Database,
+    posts: &[crate::ExplorePost],
+) -> Result<Vec<String>> {
+    if posts.len() > MAX_POSTS {
+        return Err(Error::Invalid("Invalid gallery match request".into()));
+    }
+    let candidates = posts.iter().filter_map(Post::from_explore).collect();
+    matching_keys(db, &Transport::default(), candidates).await
 }
 
 /// Keys of the posts whose picture is a favorite already in the library. Empty unless the

@@ -59,6 +59,7 @@ impl Gallery {
         group: usize,
         actions: &mut Vec<(Rect, Action)>,
     ) {
+        let colors = self.palette();
         let heading = format!("{title} · {count}");
         self.info_value
             .draw_abs(cx, bounds.pos + dvec2(20., 25.), &heading);
@@ -77,9 +78,9 @@ impl Gallery {
             pencil.pos + dvec2(6., 6.),
             16.,
             if self.following.editing[group] {
-                chrome::PRIMARY
+                colors.primary
             } else {
-                0xa6a6a6ff
+                colors.muted_foreground
             },
         );
         if let Some(hit) = super::covers::clipped(pencil, viewport) {
@@ -95,13 +96,14 @@ impl Gallery {
         group: usize,
         actions: &mut Vec<(Rect, Action)>,
     ) {
+        let colors = self.palette();
         let text = if self.following.expanded[group] {
             "Show less"
         } else {
             "Show more"
         };
         let old_color = self.empty_label.color;
-        self.empty_label.color = Vec4f::from_u32(chrome::PRIMARY);
+        self.empty_label.color = Vec4f::from_u32(colors.primary);
         let text_width = width(cx, &mut self.empty_label, text);
         self.empty_label
             .draw_abs(cx, bounds.pos + dvec2(0., (bounds.size.y - 16.) / 2.), text);
@@ -116,6 +118,9 @@ impl Gallery {
     }
 
     pub(in crate::app) fn draw_following(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
+        self.surface.color = Vec4f::from_u32(colors.page);
+        self.surface.draw_abs(cx, frame);
         if frame.size.x >= chrome::WIDE {
             self.draw_navigation(cx, frame, Some(4));
         }
@@ -163,12 +168,20 @@ impl Gallery {
             80.
         };
         let input = rect(x, y, w - bw - 36., 32.);
-        self.pill(cx, input, 0x2e2e2eff);
+        self.pill(cx, input, colors.muted);
         if y >= body.pos.y && y + 32. <= body.pos.y + body.size.y {
             fields[0] = Some(input);
         }
         let add = rect(x + w - bw - 28., y, bw, 32.);
-        self.pill(cx, add, if enabled { chrome::PRIMARY } else { 0x80643eff });
+        self.pill(
+            cx,
+            add,
+            if enabled {
+                colors.primary
+            } else {
+                colors.primary & 0xffffff80
+            },
+        );
         self.following_label(
             cx,
             add,
@@ -183,14 +196,18 @@ impl Gallery {
             } else {
                 "Subscribe"
             },
-            if enabled { chrome::INK } else { 0x322000ff },
+            if enabled {
+                colors.primary_foreground
+            } else {
+                colors.primary_foreground & 0xffffff80
+            },
         );
         if enabled {
             actions.push((add, Action::Add));
         }
         let help = rect(x + w - 16., y + 8., 16., 16.);
-        self.pill(cx, help, chrome::PRIMARY);
-        self.following_label(cx, help, "?", chrome::INK);
+        self.pill(cx, help, colors.primary);
+        self.following_label(cx, help, "?", colors.primary_foreground);
         actions.push((rect(x + w - 24., y, 24., 32.), Action::Help));
         y += 44.;
         if self.following.help && blacklist {
@@ -220,8 +237,8 @@ impl Gallery {
                     (width(cx, &mut self.info_value, &label) + 24.).min(w),
                     36.,
                 );
-                self.pill(cx, chip, 0x2e2e2eff);
-                self.following_label(cx, chip, &label, 0xffffffff);
+                self.pill(cx, chip, colors.muted);
+                self.following_label(cx, chip, &label, colors.foreground);
                 actions.push((chip, action));
                 y += 44.;
             }
@@ -361,7 +378,7 @@ impl Gallery {
                         } else {
                             "Show as text"
                         },
-                        chrome::PRIMARY,
+                        colors.primary,
                     );
                     if let Some(hit) = super::covers::clipped(toggle, body) {
                         actions.push((hit, Action::Text));
@@ -369,13 +386,13 @@ impl Gallery {
                 }
                 if editing {
                     let area = rect(x + 20., y + 58., w - 40., 144.);
-                    self.surface.color = Vec4f::from_u32(0x2e2e2eff);
+                    self.surface.color = Vec4f::from_u32(colors.muted);
                     self.surface.draw_abs(cx, area);
                     if area.pos.y >= body.pos.y {
                         fields[2] = Some(area);
                     }
                     let save = rect(x + 20., y + 214., 132., 32.);
-                    self.pill(cx, save, chrome::PRIMARY);
+                    self.pill(cx, save, colors.primary);
                     self.following_label(
                         cx,
                         save,
@@ -384,7 +401,7 @@ impl Gallery {
                         } else {
                             "Save searches"
                         },
-                        chrome::INK,
+                        colors.primary_foreground,
                     );
                     actions.push((save, Action::Save));
                 }
@@ -393,21 +410,21 @@ impl Gallery {
                         continue;
                     };
                     let (name, open, remove) = &items[n];
-                    self.pill(cx, pill, 0x2e2e2eff);
+                    self.pill(cx, pill, colors.muted);
                     let mut left = pill.pos.x + 14.;
                     for logo in logos.into_iter().take(count) {
                         self.draw_account_logo_with_ink(
                             cx,
                             logo,
                             rect(left, pill.pos.y + 10., 16., 16.),
-                            0xa6a6a6ff,
+                            colors.muted_foreground,
                         );
                         left += 20.;
                     }
                     let right = if removing { 4. + remove_width } else { 14. };
                     let space = pill.pos.x + pill.size.x - left - right;
                     let old_color = self.info_value.color;
-                    self.info_value.color = Vec4f::from_u32(0xffffffff);
+                    self.info_value.color = Vec4f::from_u32(colors.foreground);
                     let (label, _) =
                         chrome::fit_label(name, space, |s| width(cx, &mut self.info_value, s));
                     self.info_value
@@ -428,7 +445,7 @@ impl Gallery {
                             &mut self.close_icon,
                             clear.pos + dvec2((remove_width - 16.) / 2., 10.),
                             16.,
-                            0xa6a6a6ff,
+                            colors.muted_foreground,
                         );
                         if let Some(hit) =
                             super::covers::clipped(clear, body).filter(|_| !self.following.busy)
@@ -470,13 +487,18 @@ impl Gallery {
                         1 => &mut self.segment,
                         _ => &mut self.last_segment,
                     };
-                    fill.color = Vec4f::from_u32(if active { chrome::PRIMARY } else { 0x2e2e2eff });
+                    fill.color =
+                        Vec4f::from_u32(if active { colors.primary } else { colors.muted });
                     fill.draw_abs(cx, r);
                     self.following_label(
                         cx,
                         r,
                         name,
-                        if active { chrome::INK } else { 0xffffffff },
+                        if active {
+                            colors.primary_foreground
+                        } else {
+                            colors.foreground
+                        },
                     );
                     if let Some(hit) = super::covers::clipped(r, body) {
                         actions.push((hit, Action::Write(Job::Target(target))));
@@ -516,13 +538,13 @@ impl Gallery {
         } else {
             let lens = chrome::lens(frame);
             if !blacklist {
-                self.pill(cx, lens, chrome::PRIMARY);
+                self.pill(cx, lens, colors.primary);
                 chrome::glyph(
                     cx,
                     &mut self.search_icon,
                     lens.pos + dvec2(18., 18.),
                     26.,
-                    chrome::INK,
+                    colors.primary_foreground,
                 );
                 actions.push((lens, Action::Filter));
             }
@@ -535,15 +557,15 @@ impl Gallery {
                     _ => unreachable!(),
                 };
                 let bounds = rect(x, lens.pos.y + 10., (w - 76.).min(430.), 44.);
-                self.pill(cx, bounds, 0x2e2e2eff);
+                self.pill(cx, bounds, colors.muted);
                 self.following_label(
                     cx,
                     rect(x + 12., bounds.pos.y, bounds.size.x - 80., 44.),
                     &text,
-                    0xffffffff,
+                    colors.foreground,
                 );
                 let undo = rect(x + bounds.size.x - 64., bounds.pos.y, 60., 44.);
-                self.following_label(cx, undo, "Undo", chrome::PRIMARY);
+                self.following_label(cx, undo, "Undo", colors.primary);
                 actions.push((undo, Action::Undo));
             }
         }

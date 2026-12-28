@@ -76,7 +76,7 @@ impl Detail {
             + media.size.y
             + 16.
             + self.tags_height
-            + 34.4
+            + if self.info.is_empty() { 0. } else { 34.4 }
             + self.info.len() as f64 * 20.
             + 16.;
         self.scroll

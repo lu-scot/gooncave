@@ -6,6 +6,7 @@ pub(in crate::app) const LIBRARY_SITE: &str = "library";
 #[derive(Default)]
 pub(in crate::app) struct State {
     pending: Option<(usize, usize, String)>,
+    from_quality: bool,
     pub(in crate::app) library: Option<Vec<File>>,
     deleting: HashMap<String, String>,
     deleted: HashSet<String>,
@@ -99,6 +100,7 @@ impl Gallery {
         self.completion.dismiss(cx, true);
         let token = self.explore.detail_sequence.wrapping_add(1);
         self.explore.detail_sequence = token;
+        self.explore.local_history.from_quality = self.settings.open && self.settings.extra;
         self.explore.local_history.pending = Some((generation, token, id.clone()));
         self.request(cx, Request::OpenHistoryFile(generation, token, id));
         self.area.redraw(cx);
@@ -113,10 +115,12 @@ impl Gallery {
     ) {
         if generation != self.explore.generation
             || token != self.explore.detail_sequence
-            || !self.explore.open
-            || !self.explore.history()
             || self.accounts.open
-            || self.settings.open
+            || if self.explore.local_history.from_quality {
+                !self.settings.open || !self.settings.extra
+            } else {
+                !self.explore.open || !self.explore.history() || self.settings.open
+            }
         {
             return;
         }
@@ -143,11 +147,14 @@ impl Gallery {
                 self.explore.open = false;
                 self.open(cx, 0);
                 if self.detail.is_some() {
+                    if self.explore.local_history.from_quality {
+                        self.settings.open = false;
+                    }
                     self.explore.local_history.library = Some(library);
                     cx.set_key_focus(self.area);
                 } else {
                     self.files = library;
-                    self.explore.open = true;
+                    self.explore.open = !self.explore.local_history.from_quality;
                 }
             }
             Ok(_) => self.notices.push_back(imports::Notice::Error(
@@ -161,6 +168,14 @@ impl Gallery {
     pub(in crate::app) fn restore_local_history(&mut self, cx: &mut Cx, return_to_history: bool) {
         if let Some(library) = self.explore.local_history.restore(&self.files) {
             self.files = library;
+            if std::mem::take(&mut self.explore.local_history.from_quality) {
+                if return_to_history {
+                    self.chrome.settings = true;
+                    self.settings.open_extra = true;
+                }
+                self.area.redraw(cx);
+                return;
+            }
             self.explore.open = true;
             if return_to_history {
                 reset_history_filters(&mut self.explore);

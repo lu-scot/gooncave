@@ -2,10 +2,6 @@ use super::*;
 use crate::accounts::{form, AccessState, Catalog, Engine, Site};
 pub(in crate::app) use form::engine_label as account_engine_label;
 
-const INK: u32 = 0xffffffff;
-const MUTED: u32 = 0xa6a6a6ff;
-const PRIMARY: u32 = 0xffc87cff;
-const BUTTON: u32 = 0x2e2e2eff;
 const TWO_COLUMN_MIN: f64 = 46. * 16.;
 const CARD_GAP: f64 = 2.;
 
@@ -359,10 +355,11 @@ impl Gallery {
         title: &str,
         back: &str,
     ) -> Rect {
+        let colors = self.palette();
         let body = content(frame);
         let top = frame.pos.y + if frame.size.x >= 768. { 16. } else { 8. };
         let left = body.pos.x;
-        self.info_value.color = Vec4f::from_u32(PRIMARY);
+        self.info_value.color = Vec4f::from_u32(colors.primary);
         let width = (36. + measure(cx, &mut self.info_value, back)).min(body.size.x);
         let back_hit = rect(dvec2(left, top - 5.), width, 32.);
         chrome::glyph(
@@ -370,14 +367,17 @@ impl Gallery {
             &mut self.back_icon,
             dvec2(left + 1., top + 6.),
             13.,
-            PRIMARY,
+            colors.primary,
         );
         self.info_value
             .draw_abs(cx, dvec2(left + 25., top + 3.), back);
-        self.info_value.color = Vec4f::from_u32(MUTED);
+        self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
         let title = ellipsize(cx, &mut self.info_title, &title.to_uppercase(), body.size.x);
+        let previous = self.info_title.color;
+        self.info_title.color = Vec4f::from_u32(colors.foreground);
         self.info_title
             .draw_abs(cx, dvec2(left, body.pos.y - 39.), &title);
+        self.info_title.color = previous;
         back_hit
     }
 
@@ -395,7 +395,13 @@ impl Gallery {
     }
 
     pub(in crate::app) fn draw_account_logo(&mut self, cx: &mut Cx2d, url: &str, bounds: Rect) {
-        self.draw_account_logo_with_ink(cx, Self::account_logo_index(url), bounds, INK);
+        let colors = self.palette();
+        self.draw_account_logo_with_ink(
+            cx,
+            Self::account_logo_index(url),
+            bounds,
+            colors.foreground,
+        );
     }
 
     pub(in crate::app) fn draw_account_logo_with_ink(
@@ -492,12 +498,25 @@ impl Gallery {
         focused: bool,
     ) {
         let radii = face.half_radii();
-        self.account_card_surface.color =
-            vec4(radii.x, radii.y, f32::from(hovered), f32::from(focused));
+        let colors = self.palette();
+        let outline = Vec4f::from_u32(colors.ring);
+        self.account_card_surface.color = Vec4f::from_u32(if hovered {
+            colors.muted
+        } else {
+            colors.section
+        });
+        let vars = &mut self.account_card_surface.draw_vars;
+        vars.set_dyn_instance(cx, id!(radii), &[radii.x, radii.y]);
+        vars.set_dyn_instance(
+            cx,
+            id!(outline),
+            &[outline.x, outline.y, outline.z, f32::from(focused)],
+        );
         self.account_card_surface.draw_abs(cx, row);
     }
 
     fn account_card(&mut self, cx: &mut Cx2d, row: Rect, face: Face, url: &str) {
+        let colors = self.palette();
         self.draw_account_segment(cx, row, face);
         let middle = row.pos.y + row.size.y * 0.5;
         self.draw_account_logo(
@@ -510,7 +529,7 @@ impl Gallery {
             &mut self.account_next_icon,
             dvec2(row.pos.x + row.size.x - 32., middle - 8.),
             16.,
-            MUTED,
+            colors.muted_foreground,
         );
     }
 
@@ -519,6 +538,7 @@ impl Gallery {
         cx: &mut Cx2d,
         bounds: Rect,
     ) -> (Vec<(Rect, usize)>, f64) {
+        let colors = self.palette();
         let Some(catalog) = &self.accounts.catalog else {
             return (Vec::new(), bounds.pos.y);
         };
@@ -569,18 +589,19 @@ impl Gallery {
             self.info_label.draw_abs(cx, pos, &name);
             let host = ellipsize(cx, &mut self.info_value, authority(url), width);
             self.info_value.draw_abs(cx, pos + dvec2(0., 20.), &host);
-            self.empty_label.color = Vec4f::from_u32(MUTED);
+            self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
             for (i, line) in lines.into_iter().enumerate() {
                 self.empty_label
                     .draw_abs(cx, pos + dvec2(0., 44. + i as f64 * 16.), line);
             }
-            self.empty_label.color = Vec4f::from_u32(INK);
+            self.empty_label.color = Vec4f::from_u32(colors.foreground);
             targets.push((r, *index));
         }
         (targets, end)
     }
 
     pub(in crate::app) fn draw_accounts_list(&mut self, cx: &mut Cx2d, bounds: Rect) -> ListLayout {
+        let colors = self.palette();
         let mut layout = ListLayout {
             rows: Vec::new(),
             add: None,
@@ -597,9 +618,9 @@ impl Gallery {
             *y += 12.;
         };
         if let Some(error) = self.accounts.error.as_ref() {
-            self.info_value.color = Vec4f::from_u32(0xfca5a5ff);
+            self.info_value.color = Vec4f::from_u32(colors.destructive);
             paragraph(cx, &mut self.info_value, &mut y, error);
-            self.info_value.color = Vec4f::from_u32(MUTED);
+            self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
         }
         if self.accounts.busy && self.accounts.sites.is_empty() {
             paragraph(cx, &mut self.info_value, &mut y, "Loading booru sites…");
@@ -686,25 +707,25 @@ impl Gallery {
                     );
                 }
                 let y = pos.y + 28. + badge.height;
-                self.empty_label.color = Vec4f::from_u32(MUTED);
+                self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
                 for (i, line) in problem.into_iter().enumerate() {
                     self.empty_label
                         .draw_abs(cx, dvec2(pos.x, y + i as f64 * 16.), line);
                 }
-                self.empty_label.color = Vec4f::from_u32(INK);
+                self.empty_label.color = Vec4f::from_u32(colors.foreground);
                 layout.rows.push((r, index));
             }
             y = end + 12.;
         }
         let add = rect(dvec2(left, y), 112., 36.);
-        self.capsule.color = Vec4f::from_u32(BUTTON);
+        self.capsule.color = Vec4f::from_u32(colors.button);
         self.capsule.draw_abs(cx, add);
         chrome::glyph(
             cx,
             &mut self.account_plus_icon,
             add.pos + dvec2(16., 10.),
             16.,
-            INK,
+            colors.foreground,
         );
         self.info_label
             .draw_abs(cx, add.pos + dvec2(40., 7.), "Add site");
@@ -714,15 +735,31 @@ impl Gallery {
     }
 
     fn draw_account_badge(&mut self, cx: &mut Cx2d, badge: &Badge, r: Rect) {
-        let (background, ink, icon) = match badge.access.as_str() {
-            "ok" => (0x13311bff, 0x68d391ff, &mut self.check_icon),
-            "missing" => (0x372b16ff, 0xffd18aff, &mut self.account_warning_icon),
-            "refused" => (0x391e1eff, 0xf87171ff, &mut self.close_icon),
-            _ => (0x202020ff, MUTED, &mut self.account_minus_icon),
+        let colors = self.palette();
+        let (tone, icon) = match badge.access.as_str() {
+            "ok" => (colors.success, &mut self.check_icon),
+            "missing" => (colors.warning, &mut self.account_warning_icon),
+            "refused" => (colors.destructive, &mut self.close_icon),
+            _ => (colors.muted_foreground, &mut self.account_minus_icon),
         };
-        self.capsule.color = Vec4f::from_u32(background);
+        let (border, background) = if matches!(badge.access.as_str(), "ok" | "missing" | "refused")
+        {
+            (tone & 0xffffff00 | 115, tone & 0xffffff00 | 31)
+        } else {
+            (colors.outline, colors.section)
+        };
+        self.capsule.color = Vec4f::from_u32(border);
         self.capsule.draw_abs(cx, r);
-        chrome::glyph(cx, icon, r.pos + dvec2(8., 5.), 14., ink);
+        let inner = Rect {
+            pos: r.pos + dvec2(1., 1.),
+            size: r.size - dvec2(2., 2.),
+        };
+        self.capsule.color = Vec4f::from_u32(colors.section);
+        self.capsule.draw_abs(cx, inner);
+        self.capsule.color = Vec4f::from_u32(background);
+        self.capsule.draw_abs(cx, inner);
+        chrome::glyph(cx, icon, r.pos + dvec2(8., 5.), 14., tone);
+        self.empty_label.color = Vec4f::from_u32(colors.foreground);
         let label = ellipsize(
             cx,
             &mut self.empty_label,

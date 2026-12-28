@@ -1,0 +1,46 @@
+name: Native iPhone preview
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the IPA
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      GOONCAVE_VERSION: pr-${{ github.event.pull_request.number }}
+      GOONCAVE_COMMIT: ${{ github.event.pull_request.head.sha || github.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install toolchain
+        run: |
+          xcodebuild -version
+          rustup target add aarch64-apple-ios
+
+      - name: Cache Rust
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Build the native preview IPA
+        env:
+          ACTIVITY_URL: ${{ vars.GOONCAVE_ACTIVITY_URL }}
+        run: |
+          if [[ -n "$ACTIVITY_URL" ]]; then
+            [[ "$ACTIVITY_URL" =~ ^https://[a-z0-9.-]+/activity$ ]] || exit 1
+            export GOONCAVE_ACTIVITY_URL="$ACTIVITY_URL"
+          fi
+          bash native/ios/build-unsigned-ipa.sh GoonCave-native-preview.ipa 0.0.0
+
+      - name: Upload the native preview IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gooncave-native-iphone
+          path: GoonCave-native-preview.ipa
+          if-no-files-found: error

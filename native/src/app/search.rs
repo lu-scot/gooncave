@@ -391,6 +391,7 @@ impl Gallery {
         input: Rect,
         in_prompt: bool,
     ) {
+        let colors = self.palette();
         let state = &mut self.completion;
         if !state.visible() && !state.failed {
             state.bounds = None;
@@ -401,13 +402,22 @@ impl Gallery {
         if inner <= 0. {
             return;
         }
+        self.suggestion_surface.color = Vec4f::from_u32(colors.outline);
         self.suggestion_surface.draw_abs(cx, rect);
+        self.suggestion_surface.color = Vec4f::from_u32(colors.popover);
+        self.suggestion_surface.draw_abs(
+            cx,
+            Rect {
+                pos: rect.pos + dvec2(1., 1.),
+                size: rect.size - dvec2(2., 2.),
+            },
+        );
         let origin = rect.pos + dvec2(INSET, INSET);
         let mut width = rect.size.x - 2. * INSET;
         if state.content_height() > inner {
             width -= SCROLLBAR;
             let scale = inner / state.content_height();
-            self.capsule.color = Vec4f::from_u32(0x383838ff);
+            self.capsule.color = Vec4f::from_u32(colors.button_hover);
             self.capsule.draw_abs(
                 cx,
                 Rect {
@@ -425,8 +435,9 @@ impl Gallery {
             },
             Layout::default(),
         );
-        self.empty_text.color = Vec4f::from_u32(0xffffffff);
-        self.empty_label.color = Vec4f::from_u32(0xa6a6a6ff);
+        let previous = (self.empty_text.color, self.empty_label.color);
+        self.empty_text.color = Vec4f::from_u32(colors.foreground);
+        self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
         if state.failed {
             self.empty_label.draw_abs(
                 cx,
@@ -445,7 +456,7 @@ impl Gallery {
             }
             let pos = origin + dvec2(0., y);
             if Some(i) == state.selected {
-                self.confirm_button.color = Vec4f::from_u32(0x383838ff);
+                self.confirm_button.color = Vec4f::from_u32(colors.button_hover);
                 self.confirm_button.draw_abs(
                     cx,
                     Rect {
@@ -474,8 +485,7 @@ impl Gallery {
             });
             self.empty_text.draw_abs(cx, pos + dvec2(8., 6.), &label);
         }
-        self.empty_label.color = Vec4f::from_u32(0xffffffff);
-        self.empty_text.color = Vec4f::from_u32(0xa6a6a6ff);
+        (self.empty_text.color, self.empty_label.color) = previous;
         cx.end_turtle();
     }
 }

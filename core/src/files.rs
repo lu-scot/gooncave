@@ -252,6 +252,44 @@ pub async fn local_path(database: &Database, id: String) -> Result<Option<PathBu
         .await
 }
 
+/// Resolves an original for export, recovering it from sync or a favorite when necessary.
+pub async fn original_for_export(database: &Database, id: String) -> Result<Option<PathBuf>> {
+    prepare_original(database, &id, false).await?;
+    local_path(database, id).await
+}
+
+/// Marks a viewer opening and resolves its original, recovering a remote-only file if needed.
+pub async fn open_original(database: &Database, id: String) -> Result<Option<PathBuf>> {
+    prepare_original(database, &id, true).await?;
+    local_path(database, id).await
+}
+
+pub(crate) async fn prepare_original(database: &Database, id: &str, opening: bool) -> Result<()> {
+    let lookup = id.to_owned();
+    let remote = database
+        .read(move |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT location_type = 'REMOTE' FROM files WHERE id = ?1",
+                    [lookup],
+                    |row| row.get::<_, bool>(0),
+                )
+                .optional()?
+                .unwrap_or(false))
+        })
+        .await?;
+    if opening {
+        database.originals.opened(id);
+    }
+    if remote {
+        crate::originals::fetch(database, id).await?;
+        if opening {
+            database.originals.downloaded_by_opening(id);
+        }
+    }
+    Ok(())
+}
+
 pub async fn list_files(database: &Database, query: HashMap<String, String>) -> Result<Value> {
     list_files_with_blacklist(database, query, Vec::new()).await
 }

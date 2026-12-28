@@ -5,12 +5,6 @@ use crate::accounts::{
     Catalog, Engine, Preset, Site,
 };
 
-const INK: u32 = 0xffffffff;
-const MUTED: u32 = 0xa6a6a6ff;
-const PRIMARY: u32 = 0xffc87cff;
-const CARD: u32 = 0x1a1a1aff;
-const FIELD: u32 = 0x2e2e2eff;
-const DANGER: u32 = 0xff6d6dff;
 const REFRESH_HELP: &str = "Reads every post this site tagged again, one at a time, and keeps the better answer. Nothing is deleted.";
 const FA_WARNING: &str = "Unofficial FurAffinity integration. GoonCave uses your session to read and update favorites. FurAffinity does not support this app and may block automated traffic. GoonCave limits requests to one per second and retries temporary failures. Use at your own risk and sign in again if the session expires.";
 
@@ -292,7 +286,7 @@ enum Screen {
 }
 
 impl Screen {
-    fn new(form: &Form, catalog: Option<&Catalog>) -> Self {
+    fn new(form: &Form, catalog: Option<&Catalog>, colors: crate::appearance::Palette) -> Self {
         let engine = form
             .engine()
             .and_then(|kind| catalog?.engines.iter().find(|e| e.engine == kind));
@@ -307,8 +301,10 @@ impl Screen {
                     _ => None,
                 };
                 let status = match &form.detection {
-                    DetectionState::Pending => Some(("Looking for the site…".into(), MUTED)),
-                    DetectionState::Error(message) => Some((message.clone(), DANGER)),
+                    DetectionState::Pending => {
+                        Some(("Looking for the site…".into(), colors.muted_foreground))
+                    }
+                    DetectionState::Error(message) => Some((message.clone(), colors.destructive)),
                     _ => None,
                 };
                 Self::Add {
@@ -338,10 +334,11 @@ impl Screen {
 
 impl Gallery {
     pub(in crate::app) fn draw_account_editor(&mut self, cx: &mut Cx2d, viewport: Rect) {
+        let colors = self.palette();
         let Some(form) = self.accounts.form.as_ref() else {
             return;
         };
-        let screen = Screen::new(form, self.accounts.catalog.as_ref());
+        let screen = Screen::new(form, self.accounts.catalog.as_ref(), colors);
         let busy = self.accounts.busy;
         let error = self.accounts.error.clone();
         let scroll = self.accounts.scroll;
@@ -400,11 +397,11 @@ impl Gallery {
                         &mut self.counter,
                         row.pos,
                         w,
-                        MUTED,
+                        colors.muted_foreground,
                         "GoonCave did not recognize this site. Which engine does it run?",
                     ) + 4.;
                     let engine = rect(x, row.pos.y, w, 32.);
-                    self.account_surface(cx, engine, FIELD);
+                    self.account_surface(cx, engine, colors.button);
                     editor.engine = within(viewport, engine).then_some(engine);
                     row.pos.y += 44.;
                 }
@@ -413,7 +410,8 @@ impl Gallery {
                     row.pos.y = self.account_offers(cx, row, &lines) + 16.;
                 }
                 if let Some(error) = &error {
-                    row.pos.y += wrapped(cx, &mut self.counter, row.pos, w, DANGER, error) + 16.;
+                    row.pos.y +=
+                        wrapped(cx, &mut self.counter, row.pos, w, colors.destructive, error) + 16.;
                 }
                 let (suggestions, end) = self.draw_account_suggestions(cx, row);
                 if !busy {
@@ -439,11 +437,12 @@ impl Gallery {
                     &mut self.counter,
                     row.pos,
                     w,
-                    MUTED,
+                    colors.muted_foreground,
                     "Your credentials go on the site's page, which opens next.",
                 ) + 16.;
                 if let Some(error) = &error {
-                    row.pos.y += wrapped(cx, &mut self.counter, row.pos, w, DANGER, error) + 16.;
+                    row.pos.y +=
+                        wrapped(cx, &mut self.counter, row.pos, w, colors.destructive, error) + 16.;
                 }
                 let label = if busy {
                     "Adding…".into()
@@ -460,7 +459,8 @@ impl Gallery {
                 sign_in,
             } => {
                 if let Some(error) = &error {
-                    row.pos.y += wrapped(cx, &mut self.counter, row.pos, w, DANGER, error) + 16.;
+                    row.pos.y +=
+                        wrapped(cx, &mut self.counter, row.pos, w, colors.destructive, error) + 16.;
                 }
                 self.account_edit_body(cx, &mut editor, row, &site, &credentials, sign_in, busy)
             }
@@ -476,7 +476,8 @@ impl Gallery {
     }
 
     fn account_field(&mut self, cx: &mut Cx2d, editor: &mut Editor, bounds: Rect, field: Field) {
-        self.account_surface(cx, bounds, FIELD);
+        let colors = self.palette();
+        self.account_surface(cx, bounds, colors.button);
         editor.set_field(field, bounds);
     }
 
@@ -489,14 +490,23 @@ impl Gallery {
         action: Action,
         enabled: bool,
     ) {
+        let colors = self.palette();
         let ink = if !enabled {
-            MUTED
+            colors.muted_foreground
         } else if action == Action::Remove {
-            DANGER
+            colors.destructive
         } else {
-            INK
+            colors.foreground
         };
-        self.account_surface(cx, bounds, if enabled { FIELD } else { CARD });
+        self.account_surface(
+            cx,
+            bounds,
+            if enabled {
+                colors.button
+            } else {
+                colors.section
+            },
+        );
         let add = action == Action::Add;
         let icon_space = if add { 22. } else { 0. };
         let help_space = if action == Action::RefreshTags {
@@ -535,22 +545,30 @@ impl Gallery {
         name: &str,
         detail: &str,
     ) -> f64 {
+        let colors = self.palette();
         let x = row.pos.x;
         let y = row.pos.y;
         self.draw_account_logo(cx, address, rect(x, y + 4., 40., 40.));
-        line(cx, &mut self.empty_text, dvec2(x + 52., y + 2.), INK, name);
+        line(
+            cx,
+            &mut self.empty_text,
+            dvec2(x + 52., y + 2.),
+            colors.foreground,
+            name,
+        );
         let height = wrapped(
             cx,
             &mut self.counter,
             dvec2(x + 52., y + 27.),
             row.size.x - 52.,
-            MUTED,
+            colors.muted_foreground,
             detail,
         );
         y + (27. + height).max(48.) + 16.
     }
 
     fn account_offers(&mut self, cx: &mut Cx2d, row: Rect, offers: &[(OfferIcon, String)]) -> f64 {
+        let colors = self.palette();
         let mut y = row.pos.y;
         let x = row.pos.x;
         for (index, (icon, text)) in offers.iter().enumerate() {
@@ -568,13 +586,19 @@ impl Gallery {
                 OfferIcon::Key => &mut self.account_key_icon,
                 OfferIcon::SignIn => &mut self.account_heart_icon,
             };
-            chrome::glyph(cx, icon, dvec2(x + 16., y + (h - 16.) / 2.), 16., MUTED);
+            chrome::glyph(
+                cx,
+                icon,
+                dvec2(x + 16., y + (h - 16.) / 2.),
+                16.,
+                colors.muted_foreground,
+            );
             for (i, label) in lines.into_iter().enumerate() {
                 line(
                     cx,
                     &mut self.counter,
                     dvec2(x + 45., y + 13. + i as f64 * 20.),
-                    INK,
+                    colors.foreground,
                     label,
                 );
             }
@@ -593,6 +617,7 @@ impl Gallery {
         sign_in: bool,
         busy: bool,
     ) -> f64 {
+        let colors = self.palette();
         let x = start.pos.x;
         let w = start.size.x;
         let mut y = start.pos.y;
@@ -603,13 +628,17 @@ impl Gallery {
         );
         self.draw_account_logo(cx, &site.base_url, rect(x, y, 40., 40.));
         let test = rect(x + w - 42., y + 4., 42., 32.);
-        self.account_surface(cx, test, FIELD);
+        self.account_surface(cx, test, colors.button);
         chrome::glyph(
             cx,
             &mut self.refresh_icon,
             test.pos + dvec2(13., 8.),
             16.,
-            if busy { MUTED } else { INK },
+            if busy {
+                colors.muted_foreground
+            } else {
+                colors.foreground
+            },
         );
         if !busy {
             editor.targets.push((test, Action::Test));
@@ -619,7 +648,7 @@ impl Gallery {
             &mut self.counter,
             dvec2(x + 52., y + 10.),
             w - 106.,
-            MUTED,
+            colors.muted_foreground,
             &sub,
         );
         y += (title_height + 12.).max(40.) + 12.;
@@ -657,13 +686,13 @@ impl Gallery {
                 icon,
                 dvec2(x + 16., y + (h - 16.) / 2.),
                 16.,
-                if ok { 0x6abf88ff } else { PRIMARY },
+                if ok { colors.success } else { colors.primary },
             );
             line(
                 cx,
                 &mut self.info_label,
                 dvec2(x + 44., y + 12.),
-                INK,
+                colors.foreground,
                 title,
             );
             for (i, label) in desc.into_iter().enumerate() {
@@ -671,7 +700,7 @@ impl Gallery {
                     cx,
                     &mut self.counter,
                     dvec2(x + 44., y + 34. + 20. * i as f64),
-                    MUTED,
+                    colors.muted_foreground,
                     label,
                 );
             }
@@ -679,7 +708,13 @@ impl Gallery {
         }
         if !credentials.is_empty() || sign_in {
             y += 22.;
-            line(cx, &mut self.info_label, dvec2(x, y), INK, "Credentials");
+            line(
+                cx,
+                &mut self.info_label,
+                dvec2(x, y),
+                colors.foreground,
+                "Credentials",
+            );
             y += 26.;
             if site.engine == "furaffinity" && !sign_in {
                 y += wrapped(
@@ -687,7 +722,7 @@ impl Gallery {
                     &mut self.counter,
                     dvec2(x, y),
                     w.min(448.),
-                    PRIMARY,
+                    colors.primary,
                     FA_WARNING,
                 ) + 10.;
             }
@@ -746,7 +781,13 @@ impl Gallery {
             y += 32.;
         }
         y += 24.;
-        line(cx, &mut self.info_label, dvec2(x, y), INK, "Options");
+        line(
+            cx,
+            &mut self.info_label,
+            dvec2(x, y),
+            colors.foreground,
+            "Options",
+        );
         y += 26.;
         y = self.account_options(cx, editor, rect(x, y, w, 32.), site, busy) + 24.;
         let label = "Re-fetch tags";
@@ -763,12 +804,12 @@ impl Gallery {
             !busy && !running,
         );
         let dot = rect(x + refresh_width - 23., y + 8.5, 15., 15.);
-        self.account_surface(cx, dot, PRIMARY);
+        self.account_surface(cx, dot, colors.primary);
         line(
             cx,
             &mut self.empty_label,
             dot.pos + dvec2(4., 0.),
-            0x634000ff,
+            colors.primary_foreground,
             "?",
         );
         editor
@@ -793,17 +834,37 @@ impl Gallery {
         y += 32.;
         if editor.help == Some(HelpTopic::RefreshTags) {
             y += 8.;
-            y += wrapped(cx, &mut self.counter, dvec2(x, y), w, MUTED, REFRESH_HELP);
+            y += wrapped(
+                cx,
+                &mut self.counter,
+                dvec2(x, y),
+                w,
+                colors.muted_foreground,
+                REFRESH_HELP,
+            );
         }
         if let Some((message, running)) = progress {
             y += 8.;
             let stop_width = 64.;
             let text_width = measure(cx, &mut self.counter, &message);
             let stop_x = if running && text_width + 12. + stop_width <= w {
-                line(cx, &mut self.counter, dvec2(x, y + 6.), MUTED, &message);
+                line(
+                    cx,
+                    &mut self.counter,
+                    dvec2(x, y + 6.),
+                    colors.muted_foreground,
+                    &message,
+                );
                 x + text_width + 12.
             } else {
-                y += wrapped(cx, &mut self.counter, dvec2(x, y), w, MUTED, &message);
+                y += wrapped(
+                    cx,
+                    &mut self.counter,
+                    dvec2(x, y),
+                    w,
+                    colors.muted_foreground,
+                    &message,
+                );
                 if running {
                     y += 8.;
                 }
@@ -832,6 +893,7 @@ impl Gallery {
         site: &Site,
         busy: bool,
     ) -> f64 {
+        let colors = self.palette();
         let options = [
             (
                 "Show in Explore and sync",
@@ -879,13 +941,17 @@ impl Gallery {
             let row = rect(x, y, rows.size.x, height + extra);
             self.draw_account_segment(cx, row, Face::stacked(index, options.len()));
             let track = rect(x + 17., y + 13. + (control_height - 32.) / 2., 52., 32.);
-            let track_ink = if busy { 0x6a5539ff } else { PRIMARY };
-            self.account_surface(cx, track, if checked { track_ink } else { 0x555555ff });
+            let track_ink = if busy {
+                colors.muted_foreground
+            } else {
+                colors.primary
+            };
+            self.account_surface(cx, track, if checked { track_ink } else { colors.input });
             if !checked {
                 self.account_surface(
                     cx,
                     rect(track.pos.x + 2., track.pos.y + 2., 48., 28.),
-                    FIELD,
+                    colors.button,
                 );
             }
             let knob = if checked {
@@ -897,11 +963,11 @@ impl Gallery {
                 cx,
                 knob,
                 if checked {
-                    0x634000ff
+                    colors.primary_foreground
                 } else if busy {
-                    0x555555ff
+                    colors.input
                 } else {
-                    MUTED
+                    colors.muted_foreground
                 },
             );
             let text_y = y + 13. + (control_height - text_height) / 2.;
@@ -910,7 +976,7 @@ impl Gallery {
                     cx,
                     &mut self.counter,
                     dvec2(text_x, text_y + 20. * i as f64),
-                    INK,
+                    colors.foreground,
                     text,
                 );
             }
@@ -924,12 +990,12 @@ impl Gallery {
                 let dot_x = text_x + measure(cx, &mut self.counter, last) + 5.5;
                 let dot_y = text_y + (lines.len().saturating_sub(1)) as f64 * 20. + 3.;
                 let dot = rect(dot_x, dot_y, 15., 15.);
-                self.account_surface(cx, dot, PRIMARY);
+                self.account_surface(cx, dot, colors.primary);
                 line(
                     cx,
                     &mut self.empty_label,
                     dot.pos + dvec2(4., 0.),
-                    0x634000ff,
+                    colors.primary_foreground,
                     "?",
                 );
                 editor.targets.push((
@@ -942,7 +1008,7 @@ impl Gallery {
                     cx,
                     &mut self.counter,
                     dvec2(text_x, y + height - 7. + 20. * i as f64),
-                    MUTED,
+                    colors.muted_foreground,
                     message,
                 );
             }
@@ -959,6 +1025,7 @@ impl Gallery {
         field: &Credential,
         busy: bool,
     ) -> f64 {
+        let colors = self.palette();
         let w = row.size.x;
         let x = row.pos.x;
         let mut y = row.pos.y;
@@ -967,7 +1034,13 @@ impl Gallery {
         } else {
             field.label.into()
         };
-        line(cx, &mut self.counter, dvec2(x, y), MUTED, &text);
+        line(
+            cx,
+            &mut self.counter,
+            dvec2(x, y),
+            colors.muted_foreground,
+            &text,
+        );
         let mut right = measure(cx, &mut self.counter, &text) + 8.;
         if field.saved {
             if right + 32. > w {
@@ -979,7 +1052,11 @@ impl Gallery {
                 cx,
                 &mut self.empty_label,
                 reset.pos + dvec2(0., 4.),
-                if busy { MUTED } else { DANGER },
+                if busy {
+                    colors.muted_foreground
+                } else {
+                    colors.destructive
+                },
                 "clear",
             );
             if !busy {
@@ -996,13 +1073,13 @@ impl Gallery {
             self.account_surface(
                 cx,
                 rect(help.pos.x + 3., help.pos.y + 3., 14., 14.),
-                PRIMARY,
+                colors.primary,
             );
             line(
                 cx,
                 &mut self.empty_label,
                 help.pos + dvec2(7., 1.),
-                0x634000ff,
+                colors.primary_foreground,
                 "?",
             );
             editor.targets.push((help, Action::Help(field.field)));
@@ -1017,13 +1094,21 @@ impl Gallery {
                     &mut self.empty_label,
                     dvec2(x, y + 4.),
                     w,
-                    MUTED,
+                    colors.muted_foreground,
                     field.hint,
                 );
         }
         if editor.help == Some(HelpTopic::Credential(field.field)) {
             if let Some(text) = field.help {
-                y += 4. + wrapped(cx, &mut self.counter, dvec2(x, y + 4.), w, MUTED, text);
+                y += 4.
+                    + wrapped(
+                        cx,
+                        &mut self.counter,
+                        dvec2(x, y + 4.),
+                        w,
+                        colors.muted_foreground,
+                        text,
+                    );
             }
         }
         y + 8.

@@ -7,11 +7,6 @@ const TILE_WIDTH: f64 = 88.;
 const TILE_HEIGHT: f64 = 112.;
 const GAP: f64 = 8.;
 const STEP: f64 = TILE_WIDTH + GAP;
-const PENDING: u32 = 0x2e2e2eff;
-const PRIMARY: u32 = 0xffc87cff;
-const PRIMARY_INK: u32 = 0x634000ff;
-const MUTED: u32 = 0xa6a6a6ff;
-const TILE_FILL: u32 = 0x1f1f1fff;
 
 #[derive(Default)]
 pub(super) struct Related {
@@ -89,7 +84,7 @@ impl Related {
         let sheet = g.sheet.color;
         if self.posts.is_empty() {
             for i in 0..2 {
-                g.sheet.color = Vec4f::from_u32(PENDING);
+                g.sheet.color = Vec4f::from_u32(g.palette().muted);
                 g.sheet.draw_abs(cx, self.tile(viewport, i));
             }
         } else {
@@ -114,11 +109,12 @@ impl Related {
         let entry = &self.posts[index];
         if entry.is_current {
             let color = g.confirm_button.color;
-            g.confirm_button.color = Vec4f::from_u32(PRIMARY);
+            g.confirm_button.color = Vec4f::from_u32(g.palette().primary);
             g.confirm_button.draw_abs(cx, bounds);
             g.confirm_button.color = color;
         } else {
-            g.prompt_surface.draw_abs(cx, bounds);
+            let colors = g.palette();
+            chrome::prompt::draw_panel(cx, &mut g.suggestion_surface, bounds, colors);
         }
         let inside = within(
             bounds.pos + dvec2(1., 1.),
@@ -127,9 +123,9 @@ impl Related {
         );
         let image = within(inside.pos, inside.size.x, TILE_WIDTH);
         if entry.is_current {
-            g.sheet.color = Vec4f::from_u32(TILE_FILL);
+            g.sheet.color = Vec4f::from_u32(g.palette().card);
             g.sheet.draw_abs(cx, image);
-            g.surface.color = Vec4f::from_u32(TILE_FILL);
+            g.surface.color = Vec4f::from_u32(g.palette().card);
             g.surface.draw_abs(
                 cx,
                 within(image.pos + dvec2(0., TILE_WIDTH - 14.), image.size.x, 14.),
@@ -156,7 +152,7 @@ impl Related {
         } else if self.images.contains_key(&index)
             || (entry.post.preview_url.is_none() && entry.post.sample_url.is_none())
         {
-            draw_label(g, cx, image, "no preview", MUTED);
+            draw_label(g, cx, image, "no preview", g.palette().muted_foreground);
         }
         let label = if entry.is_parent {
             "parent".into()
@@ -173,7 +169,11 @@ impl Related {
             cx,
             caption,
             &label,
-            if entry.is_current { PRIMARY_INK } else { MUTED },
+            if entry.is_current {
+                g.palette().primary_foreground
+            } else {
+                g.palette().muted_foreground
+            },
         );
     }
 }

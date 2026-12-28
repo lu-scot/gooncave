@@ -48,6 +48,11 @@ class RetryTests(unittest.TestCase):
         self.jobs[1]['conclusion'] = 'skipped'
         self.check_retry(False)
 
+    def test_native_preview_runner_failure_is_retried(self):
+        self.jobs[0]['name'] = 'Native iPhone preview / Build the IPA'
+        self.jobs[1]['conclusion'] = 'success'
+        self.check_retry(True)
+
     def test_never_retry_code_failures_manual_cancellations_or_started_jobs(self):
         for change in (dict(conclusion='failure'), dict(steps=[dict(name='Checkout')]),
                        dict(runner_id=123), dict(labels=['macos-26-intel']), dict(name='Other')):

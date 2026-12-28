@@ -209,7 +209,8 @@ impl State {
             Hit::FingerUp(e) if e.device.is_primary_hit() => {
                 self.drag = None;
                 self.thumb_offset = None;
-                if !e.is_over
+                if e.cancelled
+                    || !e.is_over
                     || (e.abs - e.abs_start).length() >= AXIS_THRESHOLD
                     || track
                         .as_ref()

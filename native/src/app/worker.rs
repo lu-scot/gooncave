@@ -7,7 +7,7 @@ use crate::{
     completion::{suggest, Suggestion},
     query::{Order, Preferences, Query},
 };
-use gooncave_core::{db::Database, library::scan_with_progress};
+use gooncave_core::{db::Database, eprintln, library::scan_with_progress};
 use makepad_widgets::{image_cache::ImageBuffer, makepad_platform::thread::SignalToUI};
 use std::{
     collections::{HashMap, HashSet},
@@ -23,6 +23,20 @@ use tokio::{sync::Semaphore, task::JoinHandle};
 pub(super) const EXPLORE_THUMB_LIMIT: usize = 4;
 
 pub enum Request {
+    IssueReport(u64, super::settings::report::Job),
+    Shortcuts(u64, super::settings::shortcuts::Job),
+    FileSources(u64, super::settings::file_sources::Job),
+    Backup(super::settings::backup::Job),
+    ReloadBackupPreferences,
+    StopLibrarySync,
+    DeviceSync(u64, super::settings::device_sync::Job),
+    OriginalSettings(super::settings::storage::Job),
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ShareOriginal(String),
+    #[cfg(target_os = "ios")]
+    ShareSourceLink(String),
+    SaveSource(String, std::path::PathBuf),
+    Sources(String, Option<Vec<super::sources::Favorite>>, bool, bool),
     PostVote(super::explore::vote::Write),
     PostFavorite(super::explore::favorite::Write),
     SiteRefresh(super::accounts::refresh::Command),
@@ -33,19 +47,22 @@ pub enum Request {
     CancelFollowingCovers,
     Accounts(usize, Box<super::accounts::Job>),
     CancelAccountProbe,
+    Appearance(crate::appearance::Appearance),
     Save(super::settings::Change),
     ChangeTrash(super::trash::Change),
     TrashPage(usize, usize),
     Batch(super::bulk::Batch),
     Import(Vec<PathBuf>),
     OpenFolder,
-    LibraryOpened(String),
+    LibraryOpened(String, Option<usize>),
+    SetKeep(String, String, bool),
     ExploreRead(Vec<explore::Post>),
     RemoveHistory(usize, Vec<String>),
     OpenHistoryFile(usize, usize, String),
     ExploreSites(usize),
     SubscriptionCount(usize, Vec<String>, i64, bool),
     ExploreSearch(usize, Box<explore::Stream>),
+    ExploreGalleryFavorites(usize, usize, Vec<explore::Post>),
     ExploreThumb(usize, usize, String, bool),
     Pool(usize, usize, collection::Read),
     BeginPool(usize),
@@ -68,16 +85,37 @@ pub enum Request {
     Tags(usize, String),
     Suggest(usize, String, bool),
     SaveOrder(Order),
+    QualityProgress,
+    Tagging(super::settings::tagging::Job),
     CacheUsage,
+    MatchingImages(usize, gooncave_core::MatchingAction),
     Recent(Option<String>),
     SaveUnread(bool),
     Page(usize, Query, usize),
-    Original(usize, String),
+    ResolveOriginal(usize, String),
+    Original(usize, std::path::PathBuf),
     Advance(usize),
-    Release,
+    ReleaseOriginal(String),
     Thumb(usize, usize, String),
 }
 pub enum Reply {
+    IssueReport(u64, Result<super::settings::report::Report, String>),
+    Shortcuts(u64, Result<super::settings::shortcuts::Bindings, String>),
+    FileSources(u64, Result<super::settings::file_sources::Outcome, String>),
+    LibrarySyncStopped,
+    DeviceSync(
+        u64,
+        Result<super::settings::device_sync::Outcome, String>,
+        bool,
+    ),
+    Backup(Result<super::settings::backup::Outcome, String>),
+    OriginalSettings(Result<super::settings::storage::Outcome, String>),
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    ShareFinished(Result<(), String>),
+    SourceSaved(Result<(), String>),
+    Sources(String, bool, Box<super::sources::Report>),
+    FileKeep(usize, Result<gooncave_core::FileKeep, String>),
+    Kept(String, Result<gooncave_core::FileKeep, String>),
     EditedBlacklist(
         usize,
         Box<Result<super::following::blacklist::Saved, String>>,
@@ -90,13 +128,22 @@ pub enum Reply {
     Following(usize, Box<Result<super::following::Outcome, String>>),
     FollowingCover(usize, String, Result<ImageBuffer, String>),
     Accounts(usize, Box<Result<super::accounts::Outcome, String>>),
+    Appearance(Result<crate::appearance::Appearance, String>),
     Saved(Result<super::settings::Change, String>),
     TrashSetting(Result<bool, String>),
     TrashChanged(Result<String, String>),
     TrashPurged,
-    Edited(super::imports::Notice),
+    Edited(
+        (
+            super::imports::Notice,
+            std::collections::HashMap<String, super::viewer_actions::StarFields>,
+        ),
+    ),
     Imported(Result<(bool, Vec<super::imports::Notice>), String>),
+    Tagging(Result<super::settings::tagging::Status, String>),
+    QualityProgress(Result<Box<super::settings::Quality>, String>),
     CacheUsage(Result<u64, String>),
+    MatchingImages(usize, Result<gooncave_core::MatchingResult, String>),
     Recent(Vec<String>),
     Notice(String),
     HistoryRemoved(usize, Vec<String>, Option<String>),
@@ -107,6 +154,7 @@ pub enum Reply {
         Result<(Vec<explore::Site>, gooncave_core::ExploreReadPreferences), String>,
     ),
     ExplorePage(usize, Box<explore::Stream>, Result<explore::Load, String>),
+    ExploreGalleryFavorites(usize, usize, Result<Vec<String>, String>),
     ExploreThumb(usize, usize, Result<ImageBuffer, String>),
     Pool(usize, usize, collection::Response),
     ExploreRelations(
@@ -136,6 +184,7 @@ pub enum Reply {
     Suggestions(usize, Result<Vec<Suggestion>, String>),
     Page(usize, Result<Page, String>),
     Video(usize, PathBuf),
+    OriginalPath(usize, Result<std::path::PathBuf, String>),
     Original(usize, Result<ImageBuffer, String>),
     Motion(usize, Result<Option<Frame>, String>),
     Thumb(usize, usize, Result<ImageBuffer, String>),
@@ -212,6 +261,7 @@ struct ExploreJobs {
     generation: Option<usize>,
     sites: Option<JoinHandle<()>>,
     search: Option<JoinHandle<()>>,
+    gallery_matches: Option<JoinHandle<()>>,
     detail: Option<JoinHandle<()>>,
     metadata: tokio::task::JoinSet<()>,
     pool: tokio::task::JoinSet<()>,
@@ -233,6 +283,9 @@ impl ExploreJobs {
     fn reset(&mut self, generation: Option<usize>) {
         self.close_detail();
         self.pool.abort_all();
+        if let Some(task) = self.gallery_matches.take() {
+            task.abort();
+        }
         if let Some(task) = self.search.take() {
             task.abort();
         }
@@ -267,28 +320,69 @@ async fn subscription_reply(
     }
 }
 
+#[derive(Default)]
+struct OriginalTasks(HashMap<String, JoinHandle<()>>);
+
+impl OriginalTasks {
+    fn spawn(
+        &mut self,
+        rt: &tokio::runtime::Runtime,
+        id: String,
+        work: impl std::future::Future<Output = ()> + Send + 'static,
+    ) {
+        self.0.retain(|_, task| !task.is_finished());
+        let previous = self.0.remove(&id);
+        let next = rt.spawn(async move {
+            if let Some(task) = previous {
+                if let Err(error) = task.await {
+                    eprintln!(
+                        "[developer] A previous original operation ended unexpectedly: {error}"
+                    );
+                }
+            }
+            work.await;
+        });
+        self.0.insert(id, next);
+    }
+}
+
 fn run(
     root: PathBuf,
     requests: Receiver<Request>,
     responses: &Sender<Reply>,
 ) -> Result<(), String> {
     #[cfg(target_os = "ios")]
-    gooncave_core::decoder::register(Box::new(crate::media::Native));
+    {
+        gooncave_core::decoder::register(Box::new(crate::media::Native));
+        crate::ios_browser::start();
+    }
     #[cfg(target_os = "android")]
     {
         super::android_runtime::initialize_tls()?;
         gooncave_core::credentials::register(super::android_runtime::credential);
         gooncave_core::decoder::register(Box::new(super::picture::Pictures));
     }
+    #[cfg(target_os = "linux")]
+    crate::browser::register(root.join("data").join("browser"));
     let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
     let _guard = rt.enter();
     let db =
         Database::open(&root.join("data"), &root.join("library")).map_err(|e| e.to_string())?;
     let mut animation: Option<Animation> = None;
+    let mut original_tasks = OriginalTasks::default();
     if responses
         .send(Reply::TrashSetting(
             rt.block_on(gooncave_core::trash_enabled(&db))
                 .map_err(|e| e.to_string()),
+        ))
+        .is_err()
+    {
+        return Ok(());
+    }
+    let data = root.join("data");
+    if responses
+        .send(Reply::Appearance(
+            crate::appearance::Appearance::load(&data).map_err(|e| e.to_string()),
         ))
         .is_err()
     {
@@ -332,6 +426,19 @@ fn run(
     let library = db.clone();
     let updates = responses.clone();
     rt.spawn(async move {
+        match gooncave_core::favorite_imports_need_reconciliation(&library).await {
+            Ok(true) => {
+                if updates.send(Reply::Notice(
+                    "Some earlier favorite downloads need the original account. Sign in to it and choose Sync favorites in Accounts.".into(),
+                )).is_ok() {
+                    SignalToUI::set_ui_signal();
+                }
+            }
+            Ok(false) => {}
+            Err(error) => {
+                eprintln!("[developer] Could not check for earlier favorite downloads: {error}");
+            }
+        }
         if gooncave_core::resume_explore_favorites(&library).await
             && updates.send(Reply::Indexed).is_ok()
         {
@@ -345,6 +452,9 @@ fn run(
         }
     }));
     rt.spawn(gooncave_core::run_favorites_sync(db.clone()));
+    rt.spawn(gooncave_core::run_matching_images(db.clone()));
+    rt.spawn(gooncave_core::watch_best_quality(db.clone()));
+    rt.spawn(gooncave_core::watch_tagging(db.clone()));
     rt.spawn(gooncave_core::run_explore_subscriptions(db.clone()));
     let library = db.clone();
     let updates = responses.clone();
@@ -357,6 +467,12 @@ fn run(
             SignalToUI::set_ui_signal();
         }
     });
+    rt.spawn(gooncave_core::watch_file_sources(db.clone()));
+    let (sync_shutdown, sync_close) = tokio::sync::oneshot::channel();
+    let mut sync_task = Some((
+        sync_shutdown,
+        rt.spawn(gooncave_core::watch_library_sync(db.clone(), sync_close)),
+    ));
     let mut explore_jobs = ExploreJobs::default();
     let detail_slot = Arc::new(Semaphore::new(1));
     let preview_slots = Arc::new(Semaphore::new(EXPLORE_THUMB_LIMIT));
@@ -562,7 +678,10 @@ fn run(
                         ),
                         Request::Batch(batch) => Reply::Edited(match ready {
                             Ok(()) => batch.run(&library).await,
-                            Err(message) => super::imports::Notice::Retry(message, batch),
+                            Err(message) => (
+                                super::imports::Notice::Retry(message, batch),
+                                Default::default(),
+                            ),
                         }),
                         Request::Import(paths) => Reply::Imported(match ready {
                             Ok(()) => super::imports::add(&library, paths).await,
@@ -576,13 +695,176 @@ fn run(
                 });
                 continue;
             }
-            Request::LibraryOpened(id) => {
-                match rt.block_on(gooncave_core::mark_library_opened(&db, &id)) {
-                    Ok(()) => continue,
-                    Err(error) => {
-                        Reply::Notice(format!("Could not record this file in History: {error}"))
+            #[cfg(any(target_os = "android", target_os = "ios"))]
+            Request::ShareOriginal(id) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                original_tasks.spawn(&rt, id.clone(), async move {
+                    let result = super::sources::share_original(&library, id).await;
+                    if updates.send(Reply::ShareFinished(result)).is_ok() {
+                        SignalToUI::set_ui_signal();
                     }
+                });
+                continue;
+            }
+            #[cfg(target_os = "ios")]
+            Request::ShareSourceLink(url) => {
+                let updates = responses.clone();
+                rt.spawn(async move {
+                    let result = gooncave_core::native_share::send_web_link(&url)
+                        .await
+                        .map(|_| ())
+                        .map_err(|error| error.to_string());
+                    if updates.send(Reply::ShareFinished(result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::SaveSource(id, path) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                original_tasks.spawn(&rt, id.clone(), async move {
+                    let result = super::sources::save(&library, id, path).await;
+                    if updates.send(Reply::SourceSaved(result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::Sources(id, links, ahead, scan) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                rt.spawn(async move {
+                    let report =
+                        super::sources::load(&library, id.clone(), links, ahead, scan).await;
+                    if updates
+                        .send(Reply::Sources(id, scan, Box::new(report)))
+                        .is_ok()
+                    {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::StopLibrarySync => {
+                if let Some((shutdown, task)) = sync_task.take() {
+                    let updates = responses.clone();
+                    rt.spawn(async move {
+                        let _ = shutdown.send(());
+                        if let Err(error) = task.await {
+                            eprintln!("[developer] Library sync stopped unexpectedly: {error}");
+                        }
+                        if updates.send(Reply::LibrarySyncStopped).is_ok() {
+                            SignalToUI::set_ui_signal();
+                        }
+                    });
+                    continue;
                 }
+                Reply::LibrarySyncStopped
+            }
+            Request::ReloadBackupPreferences => match rt.block_on(Preferences::load(&db)) {
+                Ok(prefs) => {
+                    blacklist = prefs.blacklist.clone();
+                    Reply::Preferences(prefs)
+                }
+                Err(error) => Reply::Notice(format!(
+                    "Backup imported, but settings could not reload. {error}"
+                )),
+            },
+            Request::Shortcuts(token, job) => Reply::Shortcuts(token, rt.block_on(job.run(&db))),
+            Request::IssueReport(token, job) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                rt.spawn(async move {
+                    let result = job.run(&library).await;
+                    if updates.send(Reply::IssueReport(token, result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::FileSources(token, job) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                rt.spawn(async move {
+                    let result = job.run(&library).await;
+                    if updates.send(Reply::FileSources(token, result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::DeviceSync(token, job) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                let changed = !matches!(job, super::settings::device_sync::Job::Read);
+                rt.spawn(async move {
+                    let result = job.run(&library).await;
+                    if updates
+                        .send(Reply::DeviceSync(token, result, changed))
+                        .is_ok()
+                    {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::OriginalSettings(job) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                rt.spawn(async move {
+                    let result = job.run(&library).await;
+                    if updates.send(Reply::OriginalSettings(result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::Backup(job) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                rt.spawn(async move {
+                    let result = job.run(&library).await;
+                    if updates.send(Reply::Backup(result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::LibraryOpened(id, read_keep) => {
+                if let Err(error) = rt.block_on(gooncave_core::mark_library_opened(&db, &id)) {
+                    if responses
+                        .send(Reply::Notice(format!(
+                            "Could not record this file in History: {error}"
+                        )))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    SignalToUI::set_ui_signal();
+                }
+                let Some(generation) = read_keep else {
+                    continue;
+                };
+                Reply::FileKeep(
+                    generation,
+                    rt.block_on(gooncave_core::file_keep(&db, id))
+                        .map_err(|e| e.to_string()),
+                )
+            }
+            Request::SetKeep(id, sha, keep) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                original_tasks.spawn(&rt, id.clone(), async move {
+                    let result = gooncave_core::set_file_keep(&library, id, keep)
+                        .await
+                        .map_err(|e| e.to_string());
+                    if updates.send(Reply::Kept(sha, result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
             }
             Request::ExploreRead(posts) => {
                 match rt.block_on(gooncave_core::mark_explore_posts_read(&db, &posts)) {
@@ -665,6 +947,28 @@ fn run(
                         SignalToUI::set_ui_signal();
                     }
                 }));
+                continue;
+            }
+            Request::ExploreGalleryFavorites(generation, revision, posts) => {
+                if explore_jobs.generation == Some(generation) {
+                    if let Some(task) = explore_jobs.gallery_matches.take() {
+                        task.abort();
+                    }
+                    let library = db.clone();
+                    let updates = responses.clone();
+                    explore_jobs.gallery_matches = Some(rt.spawn(async move {
+                        let result =
+                            gooncave_core::explore_gallery_favorite_matches(&library, &posts)
+                                .await
+                                .map_err(|error| error.to_string());
+                        if updates
+                            .send(Reply::ExploreGalleryFavorites(generation, revision, result))
+                            .is_ok()
+                        {
+                            SignalToUI::set_ui_signal();
+                        }
+                    }));
+                }
                 continue;
             }
             Request::ExploreThumb(generation, index, url, local) => {
@@ -955,7 +1259,29 @@ fn run(
             Request::Suggest(revision, term, vocabulary) => {
                 Reply::Suggestions(revision, rt.block_on(suggest(&db, term, vocabulary)))
             }
+            Request::Appearance(value) => {
+                Reply::Appearance(value.save(&data).map(|()| value).map_err(|e| e.to_string()))
+            }
             Request::Save(change) => Reply::Saved(rt.block_on(change.save(&db))),
+            Request::Tagging(job) => Reply::Tagging(rt.block_on(job.run(&db))),
+            Request::QualityProgress => Reply::QualityProgress(
+                rt.block_on(gooncave_core::best_quality_progress(&db))
+                    .map_err(|e| e.to_string())
+                    .and_then(|value| serde_json::from_value(value).map_err(|e| e.to_string())),
+            ),
+            Request::MatchingImages(token, action) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                rt.spawn(async move {
+                    let result = gooncave_core::matching_images_action(&library, action)
+                        .await
+                        .map_err(|error| error.to_string());
+                    if updates.send(Reply::MatchingImages(token, result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
             Request::CacheUsage => Reply::CacheUsage(
                 rt.block_on(db.call(|conn| gooncave_core::cache_usage_bytes(conn)))
                     .map_err(|e| e.to_string()),
@@ -988,8 +1314,14 @@ fn run(
                     Err(e) => Reply::Error(format!("Cannot save Library order: {e}")),
                 }
             }
-            Request::Release => {
+            Request::ReleaseOriginal(id) => {
                 animation = None;
+                let library = db.clone();
+                original_tasks.spawn(&rt, id.clone(), async move {
+                    if let Err(error) = gooncave_core::release_original(&library, &id).await {
+                        eprintln!("[developer] Could not release an opened original: {error}");
+                    }
+                });
                 continue;
             }
             Request::Advance(generation) => {
@@ -1002,24 +1334,27 @@ fn run(
                 }
                 Reply::Motion(generation, frame)
             }
-            Request::Original(generation, id) => {
-                animation = None;
-                let result = rt
-                    .block_on(gooncave_core::files::local_path(&db, id))
-                    .map_err(|e| e.to_string())
-                    .and_then(|path| {
-                        path.ok_or_else(|| "File unavailable on this device".to_owned())
-                    });
-                let path = match result {
-                    Ok(path) => path,
-                    Err(e) => {
-                        if responses.send(Reply::Original(generation, Err(e))).is_err() {
-                            break;
-                        }
+            Request::ResolveOriginal(generation, id) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                original_tasks.spawn(&rt, id.clone(), async move {
+                    let result = gooncave_core::files::open_original(&library, id)
+                        .await
+                        .map_err(|error| error.to_string())
+                        .and_then(|path| {
+                            path.ok_or_else(|| "The original is unavailable.".to_owned())
+                        });
+                    if updates
+                        .send(Reply::OriginalPath(generation, result))
+                        .is_ok()
+                    {
                         SignalToUI::set_ui_signal();
-                        continue;
                     }
-                };
+                });
+                continue;
+            }
+            Request::Original(generation, path) => {
+                animation = None;
                 if matches!(
                     gooncave_core::media::detect_kind(&path),
                     Some(gooncave_core::media::MediaKind::Video)
@@ -1063,6 +1398,12 @@ fn run(
             break;
         }
         SignalToUI::set_ui_signal();
+    }
+    if let Some((shutdown, task)) = sync_task {
+        let _ = shutdown.send(());
+        if let Err(error) = rt.block_on(task) {
+            eprintln!("[developer] Library sync stopped unexpectedly: {error}");
+        }
     }
     Ok(())
 }
@@ -1125,6 +1466,40 @@ mod tests {
         );
     }
     use std::collections::HashMap;
+
+    #[test]
+    fn original_operations_serialize_by_file_without_blocking_other_files() {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut jobs = super::OriginalTasks::default();
+        let (unblock, waiting) = tokio::sync::oneshot::channel::<()>();
+        let (signal, mut events) = tokio::sync::mpsc::unbounded_channel();
+        let done = signal.clone();
+        jobs.spawn(&rt, "first".into(), async move {
+            waiting.await.unwrap();
+            done.send("opened").unwrap();
+        });
+        let done = signal.clone();
+        jobs.spawn(&rt, "first".into(), async move {
+            done.send("released").unwrap();
+        });
+        jobs.spawn(&rt, "second".into(), async move {
+            signal.send("other").unwrap();
+        });
+        rt.block_on(async {
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                assert_eq!(events.recv().await, Some("other"));
+                assert!(events.try_recv().is_err());
+                unblock.send(()).unwrap();
+                assert_eq!(events.recv().await, Some("opened"));
+                assert_eq!(events.recv().await, Some("released"));
+            })
+            .await
+            .unwrap();
+        });
+    }
     #[test]
     fn old_search_results_and_thumbnails_never_replace_the_new_list() {
         let (send, _requests) = channel();

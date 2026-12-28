@@ -2,11 +2,6 @@ use super::*;
 use gooncave_core::ExploreComment;
 use makepad_widgets::makepad_platform::OpenUrlInPlace;
 
-const INK: u32 = 0xffffffff;
-const MUTED: u32 = 0xa6a6a6ff;
-const LINK: u32 = 0xffc87cff;
-const BORDER: u32 = 0x232323ff;
-const FILL: u32 = 0x2e2e2eff;
 const LINE: f64 = 20.;
 const FOLD: f64 = 96. * 16.;
 
@@ -112,21 +107,21 @@ impl Comments {
                     tags::measure(cx, &mut g.info_value, text)
                 });
                 let height = (lines.len() as f64 * LINE).max(32.);
-                g.info_value.color = Vec4f::from_u32(0xdc2828ff);
+                g.info_value.color = Vec4f::from_u32(g.palette().destructive);
                 for (i, line) in lines.into_iter().enumerate() {
                     g.info_value
                         .draw_abs(cx, dvec2(left, y + LINE * i as f64), line);
                 }
-                g.info_value.color = Vec4f::from_u32(MUTED);
+                g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
                 let bounds = within(
                     dvec2(left + width - retry, y + (height - 32.) / 2.),
                     retry,
                     32.,
                 );
-                g.capsule.color = Vec4f::from_u32(FILL);
+                g.capsule.color = Vec4f::from_u32(g.palette().muted);
                 g.capsule.draw_abs(cx, bounds);
                 let text_width = tags::measure(cx, &mut g.empty_label, "Retry");
-                g.empty_label.color = Vec4f::from_u32(INK);
+                g.empty_label.color = Vec4f::from_u32(g.palette().foreground);
                 g.empty_label.draw_abs(
                     cx,
                     bounds.pos + dvec2((retry - text_width) / 2., 8.),
@@ -158,8 +153,8 @@ impl Comments {
                 &comment.author,
                 Style {
                     strong: true,
-                    ink: INK,
-                    ..Style::default()
+                    ink: g.palette().foreground,
+                    ..Style::body(g)
                 },
                 None,
             );
@@ -169,10 +164,10 @@ impl Comments {
                 .as_deref()
                 .map(info::local_date_time)
                 .unwrap_or_else(|| "—".into());
-            flow.text(g, cx, &date, Style::default(), None);
+            flow.text(g, cx, &date, Style::body(g), None);
             if let Some(score) = comment.score {
                 flow.x += 12.;
-                flow.text(g, cx, &format!("Score {score}"), Style::default(), None);
+                flow.text(g, cx, &format!("Score {score}"), Style::body(g), None);
             }
             flow.new_line();
             flow.y += 2.;
@@ -193,7 +188,7 @@ pub(super) fn text_measure(g: &mut Gallery, cx: &mut Cx2d, width: f64) -> f64 {
 }
 
 pub(super) fn heading(g: &mut Gallery, cx: &mut Cx2d, x: f64, y: f64, w: f64, title: &str) -> f64 {
-    g.surface.color = Vec4f::from_u32(BORDER);
+    g.surface.color = Vec4f::from_u32(g.palette().outline);
     g.surface.draw_abs(cx, within(dvec2(x, y), w, 1.));
     g.info_title.draw_abs(cx, dvec2(x, y + 18.), title);
     y + 49.
@@ -209,10 +204,10 @@ struct Style {
     spoiler: bool,
 }
 
-impl Default for Style {
-    fn default() -> Self {
+impl Style {
+    fn body(g: &Gallery) -> Self {
         Self {
-            ink: MUTED,
+            ink: g.palette().muted_foreground,
             strong: false,
             italic: false,
             underline: false,
@@ -297,7 +292,7 @@ impl Flow {
                 g,
                 cx,
                 run.trim_end_matches('\n'),
-                Style::default(),
+                Style::body(g),
                 (index, start),
                 shown,
                 0,
@@ -393,7 +388,7 @@ impl Flow {
         fade: bool,
         targets: &mut Vec<(Rect, Target)>,
     ) {
-        g.surface.color = Vec4f::from_u32(BORDER);
+        g.surface.color = Vec4f::from_u32(g.palette().outline);
         for mut bounds in self.quote_bars {
             bounds.size.y = bounds.size.y.min(cut - bounds.pos.y);
             if bounds.size.y > 0. {
@@ -412,7 +407,7 @@ impl Flow {
             }
             let mut pos = bounds.pos;
             if style.spoiler {
-                g.capsule.color = Vec4f::from_u32(FILL);
+                g.capsule.color = Vec4f::from_u32(g.palette().muted);
                 g.capsule
                     .draw_abs(cx, within(pos + dvec2(0., 1.), bounds.size.x, LINE - 2.));
                 pos.x += 4.;
@@ -437,8 +432,8 @@ impl Flow {
                 targets.push((bounds, target));
             }
         }
-        g.info_label.color = Vec4f::from_u32(INK);
-        g.info_value.color = Vec4f::from_u32(MUTED);
+        g.info_label.color = Vec4f::from_u32(g.palette().foreground);
+        g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
     }
 }
 
@@ -533,7 +528,7 @@ fn inline(
             Mark::Underline => child.underline = true,
             Mark::Strike => child.strike = true,
             Mark::Link(url) => {
-                child.ink = LINK;
+                child.ink = g.palette().primary;
                 target = Some(Target::Open(url.into()));
             }
             Mark::Spoiler => {

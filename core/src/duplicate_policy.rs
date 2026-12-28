@@ -77,6 +77,9 @@ pub(crate) fn routes() -> Router<Database> {
         )
 }
 
+mod native;
+pub use native::*;
+
 #[derive(Clone)]
 struct Policy {
     style: String,
@@ -99,11 +102,12 @@ fn saved_settings(c: &Connection) -> Result<Value> {
 
 /// The saved settings, with preferred providers limited to the sites configured now.
 async fn settings(db: &Database) -> Result<Value> {
-    let available: HashSet<String> = boorus::sites(db)
-        .await?
-        .iter()
-        .map(remote::provider)
-        .collect();
+    let sites = boorus::sites(db).await?;
+    settings_for_sites(db, &sites).await
+}
+
+async fn settings_for_sites(db: &Database, sites: &[boorus::Site]) -> Result<Value> {
+    let available: HashSet<String> = sites.iter().map(remote::provider).collect();
     let mut saved = db.call(|c| saved_settings(c)).await?;
     let invalid = || Error::Storage("Invalid duplicate preferred providers setting".into());
     let mut seen = HashSet::new();
@@ -129,8 +133,12 @@ async fn settings(db: &Database) -> Result<Value> {
 
 /// Whether the enabled policy keeps every favorite, which is when Explore marks posts already
 /// in the gallery.
-pub(crate) async fn keeps_every_favorite(db: &Database) -> Result<bool> {
-    let saved = db.call(|c| saved_settings(c)).await?;
+pub async fn keeps_every_favorite(db: &Database) -> Result<bool> {
+    db.call(|conn| reads_keep_every_favorite(conn)).await
+}
+
+pub(crate) fn reads_keep_every_favorite(conn: &rusqlite::Connection) -> Result<bool> {
+    let saved = saved_settings(conn)?;
     Ok(saved["enabled"] == true && saved["style"] == "favorite_all")
 }
 
@@ -145,12 +153,16 @@ async fn put_settings(State(db): State<Database>, body: axum::body::Bytes) -> Re
             "Settings can only be disabled directly; preview and confirm other changes".into(),
         ));
     }
-    let mut current = settings(&db).await?;
+    Ok(Json(disable_policy(&db).await?))
+}
+
+async fn disable_policy(db: &Database) -> Result<Value> {
+    let mut current = settings(db).await?;
     current["enabled"] = json!(false);
     let saved = current.clone();
     db.call(move |c| write_setting(c, SETTINGS_KEY, &saved))
         .await?;
-    Ok(Json(current))
+    Ok(current)
 }
 
 async fn get_thumbnails(State(db): State<Database>) -> Result<Json<Value>> {
@@ -170,6 +182,11 @@ async fn put_thumbnails(
         .ok_or_else(|| {
             Error::Invalid("Send {\"enabled\": true} or {\"enabled\": false}.".into())
         })?;
+    set_thumbnails(&db, enabled).await?;
+    Ok(Json(json!({ "enabled": enabled })))
+}
+
+async fn set_thumbnails(db: &Database, enabled: bool) -> Result<()> {
     db.call(move |c| {
         write_setting(
             c,
@@ -178,8 +195,7 @@ async fn put_thumbnails(
         )?;
         request(c, "thumbnails-setting")
     })
-    .await?;
-    Ok(Json(json!({ "enabled": enabled })))
+    .await
 }
 
 /// Asks the worker for a run of the enabled policy; requests waiting for the worker merge.
@@ -370,12 +386,16 @@ async fn preview(State(db): State<Database>, body: axum::body::Bytes) -> Result<
             })
             .collect::<Result<_>>()?,
     };
+    Ok(Json(preview_policy(&db, style, preferred).await?))
+}
+
+async fn preview_policy(db: &Database, style: &str, preferred: Vec<String>) -> Result<Value> {
     if style == "preferred_only" && preferred.is_empty() {
         return Err(Error::Invalid(
             "Select at least one preferred provider".into(),
         ));
     }
-    let available: HashSet<String> = boorus::sites(&db)
+    let available: HashSet<String> = boorus::sites(db)
         .await?
         .iter()
         .map(remote::provider)
@@ -387,17 +407,15 @@ async fn preview(State(db): State<Database>, body: axum::body::Bytes) -> Result<
             "Preferred providers must be configured sites".into(),
         ));
     }
-    Ok(Json(
-        create_preview(
-            &db,
-            Policy {
-                style: style.into(),
-                preferred,
-            },
-            "settings-preview",
-        )
-        .await?,
-    ))
+    create_preview(
+        db,
+        Policy {
+            style: style.into(),
+            preferred,
+        },
+        "settings-preview",
+    )
+    .await
 }
 
 enum Refusal {
@@ -438,30 +456,47 @@ async fn confirm(State(db): State<Database>, body: axum::body::Bytes) -> Result<
         .filter(|s| uuid::Uuid::parse_str(s).is_ok())
         .ok_or_else(|| Error::Invalid("Invalid payload".into()))?
         .to_owned();
+    match confirm_policy(&db, id, true).await? {
+        Ok(()) => Ok(Json(json!({"status": "queued"})).into_response()),
+        Err(message) => Ok(conflict(message)),
+    }
+}
+
+async fn confirm_policy(
+    db: &Database,
+    id: String,
+    approved_losses: bool,
+) -> Result<std::result::Result<(), &'static str>> {
     db.call(move |c| {
         let transaction = c.transaction()?;
-        let policy = match confirmable(&transaction, &id)? {
-            Ok((_, policy)) => policy,
-            Err(message) => return Ok(conflict(message)),
+        let (run, policy) = match confirmable(&transaction, &id)? {
+            Ok(found) => found,
+            Err(message) => return Ok(Err(message)),
         };
+        let counts = &run["counts"];
+        if !approved_losses && (counts["removed"].as_u64() != Some(0) || counts["deleted"].as_u64() != Some(0)) {
+            return Ok(Err("Confirm the planned changes before applying"));
+        }
         write_setting(&transaction, SETTINGS_KEY, &json!({"enabled": true, "style": policy.style, "preferredProviders": policy.preferred}))?;
         request_run(&transaction, CONFIRMATION_REASON, Some(&id))?;
         transaction.commit()?;
-        Ok(Json(json!({"status": "queued"})).into_response())
+        Ok(Ok(()))
     })
     .await
 }
 
 async fn status(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(policy_status(&db).await?))
+}
+
+async fn policy_status(db: &Database) -> Result<Value> {
     db.call(|c| {
         let queued: bool = c.query_row(
             "SELECT EXISTS(SELECT 1 FROM duplicate_policy_requests WHERE user_id = ?1)",
             [OWNER_ID],
             |r| r.get(0),
         )?;
-        Ok(Json(
-            json!({"latestRun": run_json(c, "kind = ?2", "apply")?, "queued": queued}),
-        ))
+        Ok(json!({"latestRun": run_json(c, "kind = ?2", "apply")?, "queued": queued}))
     })
     .await
 }

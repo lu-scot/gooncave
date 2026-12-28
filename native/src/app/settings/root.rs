@@ -2,8 +2,6 @@ use crate::app::accounts::list::Face;
 use crate::app::{chrome, Gallery, AXIS_THRESHOLD};
 use makepad_widgets::*;
 
-const PRIMARY: u32 = 0xffc87cff;
-const MUTED: u32 = 0xa6a6a6ff;
 const ROW_PAD: f64 = 13.;
 const ROW_GAP: f64 = 2.;
 const LABEL_HEIGHT: f64 = 20.;
@@ -12,13 +10,18 @@ const HEADER_HEIGHT: f64 = 60.;
 const FOOTER_SPACE: f64 = 86.;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) enum Action {
+pub(in crate::app) enum Action {
+    Appearance,
     Accounts,
     Subscriptions,
     Blacklist,
+    FileSources,
+    MatchingImages,
+    Backup,
     Trash,
     Extra,
-    Unavailable(&'static str),
+    Report,
+    Shortcuts,
     Navigate(usize),
 }
 
@@ -32,12 +35,12 @@ const ITEMS: [Item; 11] = [
     Item {
         label: "Appearance",
         description: "Pick light or dark, an accent colour and a style.",
-        action: Action::Unavailable("Appearance"),
+        action: Action::Appearance,
     },
     Item {
         label: "Shortcuts",
         description: "Change the keys that drive the detail view and dialogs.",
-        action: Action::Unavailable("Shortcuts"),
+        action: Action::Shortcuts,
     },
     Item {
         label: "Accounts",
@@ -52,12 +55,12 @@ const ITEMS: [Item; 11] = [
     Item {
         label: "File sources",
         description: "Find the sources of your files.",
-        action: Action::Unavailable("File sources"),
+        action: Action::FileSources,
     },
     Item {
         label: "Matching images",
         description: "Choose what happens when the same image is found more than once.",
-        action: Action::Unavailable("Matching images"),
+        action: Action::MatchingImages,
     },
     Item {
         label: "Blacklist",
@@ -67,7 +70,7 @@ const ITEMS: [Item; 11] = [
     Item {
         label: "Backup & sync",
         description: "Share your library with your other devices or save a backup.",
-        action: Action::Unavailable("Backup & sync"),
+        action: Action::Backup,
     },
     Item {
         label: "Trash",
@@ -82,7 +85,7 @@ const ITEMS: [Item; 11] = [
     Item {
         label: "Report issue",
         description: "See the latest log and send it on GitHub.",
-        action: Action::Unavailable("Report issue"),
+        action: Action::Report,
     },
 ];
 
@@ -251,6 +254,7 @@ impl Gallery {
     }
 
     pub(in crate::app) fn draw_settings_root(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let colors = self.palette();
         let wide = frame.size.x >= chrome::WIDE;
         let mut root = std::mem::take(&mut self.settings.root);
         let (left, right, top) = insets(frame.size.x);
@@ -361,19 +365,19 @@ impl Gallery {
                 icon,
                 row.pos + dvec2(17., height * 0.5 - 10.),
                 20.,
-                MUTED,
+                colors.muted_foreground,
             );
             chrome::glyph(
                 cx,
                 &mut self.account_next_icon,
                 row.pos + dvec2(width - 33., height * 0.5 - 8.),
                 16.,
-                MUTED,
+                colors.muted_foreground,
             );
-            self.bar_text.color = Vec4f::from_u32(0xffffffff);
+            self.bar_text.color = Vec4f::from_u32(colors.foreground);
             self.bar_text
                 .draw_abs(cx, row.pos + dvec2(49., ROW_PAD), item.label);
-            self.empty_label.color = Vec4f::from_u32(MUTED);
+            self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
             for (i, line) in lines.iter().enumerate() {
                 self.empty_label.draw_abs(
                     cx,
@@ -407,7 +411,7 @@ impl Gallery {
                         ),
                     dvec2(9., thumb),
                 ),
-                0x2e2e2eff,
+                colors.muted,
             );
         }
         if heading_visible {
@@ -418,11 +422,18 @@ impl Gallery {
                     &mut self.settings_icon,
                     top + dvec2(0., 5.),
                     34.,
-                    PRIMARY,
+                    colors.primary,
                 );
             } else {
-                chrome::glyph(cx, &mut self.panel_icon, top + dvec2(1., 9.), 26., PRIMARY);
+                chrome::glyph(
+                    cx,
+                    &mut self.panel_icon,
+                    top + dvec2(1., 9.),
+                    26.,
+                    colors.primary,
+                );
             }
+            self.heading.color = Vec4f::from_u32(colors.primary);
             self.heading.draw_abs(
                 cx,
                 top + dvec2(if wide { 44. } else { 40. }, -2.),
@@ -435,7 +446,8 @@ impl Gallery {
     }
 
     fn settings_footer(&mut self, cx: &mut Cx2d, root: &mut Root, left: f64, top: f64, width: f64) {
-        self.empty_label.color = Vec4f::from_u32(MUTED);
+        let colors = self.palette();
+        self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
         let donate = measure(cx, &mut self.empty_label, "Donate");
         let privacy = measure(cx, &mut self.empty_label, "Privacy policy");
         let x = left + (width - (donate + privacy + 29.)) * 0.5;
@@ -445,7 +457,7 @@ impl Gallery {
             &mut self.account_heart_icon,
             dvec2(x, text_y + 2.),
             12.,
-            MUTED,
+            colors.muted_foreground,
         );
         self.empty_label
             .draw_abs(cx, dvec2(x + 16., text_y), "Donate");
@@ -502,19 +514,21 @@ mod tests {
 
     #[test]
     fn settings_menu_reaches_available_subpages_in_reference_order() {
-        let supported: Vec<_> = ITEMS
-            .iter()
-            .map(|item| item.action)
-            .filter(|action| !matches!(action, Action::Unavailable(_)))
-            .collect();
+        let supported: Vec<_> = ITEMS.iter().map(|item| item.action).collect();
         assert_eq!(
             supported,
             [
+                Action::Appearance,
+                Action::Shortcuts,
                 Action::Accounts,
                 Action::Subscriptions,
+                Action::FileSources,
+                Action::MatchingImages,
                 Action::Blacklist,
+                Action::Backup,
                 Action::Trash,
-                Action::Extra
+                Action::Extra,
+                Action::Report
             ]
         );
         assert_eq!(insets(390.), (16., 16., 12.));

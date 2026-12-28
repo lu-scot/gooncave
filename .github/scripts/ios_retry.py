@@ -3,7 +3,8 @@ import json
 import os
 import subprocess
 
-IPHONE = {'iPhone app / Build the IPA', 'iPhone app / Test the iPhone shell'}
+IPHONE = {'iPhone app / Build the IPA', 'iPhone app / Test the iPhone shell',
+          'Native iPhone preview / Build the IPA'}
 NO_RUNNER = 'The job was not acquired by Runner of type hosted even after multiple attempts'
 
 
