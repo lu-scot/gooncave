@@ -101,11 +101,11 @@ async fn the_end_of_the_window_s_lines_fails_what_still_waits() {
 #[test]
 fn portal_signals_become_one_percentage_and_an_outcome() {
     use update::{step, Step};
-    use zbus::zvariant::{OwnedValue, Str};
+    use zbus::{OwnedVariant, Str};
     let info = |fields: &[(&str, u32)]| {
         fields
             .iter()
-            .map(|(name, value)| ((*name).to_owned(), OwnedValue::from(*value)))
+            .map(|(name, value)| ((*name).to_owned(), OwnedVariant::from(*value)))
             .collect::<HashMap<_, _>>()
     };
     let second_half = info(&[("n_ops", 2), ("op", 1), ("progress", 50), ("status", 0)]);
@@ -116,7 +116,7 @@ fn portal_signals_become_one_percentage_and_an_outcome() {
     let mut failed = info(&[("status", 3)]);
     failed.insert(
         "error_message".into(),
-        OwnedValue::from(Str::from("denied")),
+        OwnedVariant::from(Str::from("denied")),
     );
     assert_eq!(step(&failed), Step::Failed("denied".into()));
 }
