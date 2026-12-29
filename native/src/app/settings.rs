@@ -193,6 +193,40 @@ impl Gallery {
     }
 }
 
+impl Gallery {
+    pub(super) fn open_setup_destination(&mut self, cx: &mut Cx, tip: super::setup_hint::Tip) {
+        use super::setup_hint::Tip;
+        if tip == Tip::Blacklist {
+            self.open_blacklist(cx);
+            return;
+        }
+        self.accounts.open = false;
+        if self.explore.open {
+            self.close_explore(cx);
+        }
+        self.chrome.close_overlay(false);
+        self.completion.dismiss(cx, true);
+        self.settings.open = true;
+        self.settings.extra = false;
+        match tip {
+            Tip::Sources => self.open_file_sources(cx),
+            Tip::Backup => self.open_backup(cx),
+            Tip::Matching => self.open_matching(cx),
+            Tip::Extra => self.open_extra_settings(cx),
+            Tip::Blacklist => unreachable!(),
+        }
+    }
+
+    fn open_extra_settings(&mut self, cx: &mut Cx) {
+        self.dismiss_setup_hint(cx, super::setup_hint::Tip::Extra);
+        self.tagging_stop(cx);
+        self.settings.extra = true;
+        self.refresh_cache_usage(cx);
+        self.settings.extra_ui = extra::Extra::default();
+        self.area.redraw(cx);
+    }
+}
+
 impl App {
     fn navigate_from_settings(&self, cx: &mut Cx, g: &mut Gallery, i: usize) {
         g.tagging_stop(cx);
@@ -226,6 +260,9 @@ impl App {
             }
             g.settings.open = true;
             g.settings.extra = std::mem::take(&mut g.settings.open_extra);
+            if g.settings.extra {
+                g.dismiss_setup_hint(cx, super::setup_hint::Tip::Extra);
+            }
             g.refresh_cache_usage(cx);
             if !g.settings.extra {
                 g.settings.extra_ui = extra::Extra::default();
@@ -348,12 +385,8 @@ impl App {
                             return false;
                         }
                         root::Action::Extra => {
-                            g.tagging_stop(cx);
-                            g.settings.extra = true;
-                            g.refresh_cache_usage(cx);
-                            g.settings.extra_ui = extra::Extra::default();
+                            g.open_extra_settings(cx);
                             g.tagging_event(cx, event);
-                            g.area.redraw(cx);
                             return true;
                         }
                         root::Action::Navigate(i) => {
@@ -437,6 +470,8 @@ impl App {
                     }
                     extra::Action::Tagging(enabled) => g.tagging_set(cx, enabled),
                     extra::Action::TaggingRetry => g.tagging_retry(cx),
+                    #[cfg(target_os = "android")]
+                    extra::Action::Lock(setting) => cx.action(setting),
                     extra::Action::Unavailable(name) => {
                         g.notices.push_back(super::imports::Notice::Error(format!(
                             "{name} is unavailable in the native preview. Open the installed app to use it."

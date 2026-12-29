@@ -95,7 +95,7 @@ impl Detail {
             marks.draw(cx, &mut g.user_round_icon, &mut g.ban_icon, bounds, ink);
             self.tag_targets.push((bounds, group, index));
             g.empty_label.color = Vec4f::from_u32(ink);
-            g.empty_label.draw_abs(cx, bounds.pos + dvec2(8., 3.), text);
+            g.empty_label.draw_abs(cx, bounds.pos + dvec2(8., 1.), text);
         }
         g.empty_label.color = Vec4f::from_u32(colors.foreground);
         g.info_label.color = Vec4f::from_u32(colors.foreground);

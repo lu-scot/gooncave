@@ -276,6 +276,7 @@ async fn native_history_pages_through_reads_and_signs_remote_media() {
     assert_eq!(entry.post.site_id, LIBRARY_SITE);
     assert_eq!(entry.post.library_file_id.as_deref(), Some("fox-file"));
     assert_eq!(entry.library_location.as_deref(), Some("LOCAL"));
+    assert_eq!(entry.post.library_location.as_deref(), Some("LOCAL"));
     assert_eq!(entry.read_at, "2026-01-03T00:00:00.000Z");
 
     query.cursor = None;

@@ -5,6 +5,15 @@ use makepad_widgets::image_cache::ImageBuffer;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 
+fn pool_content(mut frame: Rect) -> Rect {
+    if frame.size.x >= chrome::WIDE {
+        let width = chrome::menu_width(frame.size.x);
+        frame.pos.x += width;
+        frame.size.x -= width;
+    }
+    frame
+}
+
 pub(in crate::app) enum Scope {
     Detail,
     Grid,
@@ -37,6 +46,26 @@ impl Response {
     }
 }
 
+pub(in crate::app) async fn read_post(
+    db: &core::db::Database,
+    site: &str,
+    id: &str,
+    offline: bool,
+) -> Result<Box<Post>, String> {
+    let result = if offline {
+        core::explore_saved_post(db, site, id)
+            .await
+            .and_then(|post| {
+                post.ok_or_else(|| {
+                    core::Error::Invalid("This post is not available offline.".into())
+                })
+            })
+    } else {
+        core::explore_post(db, site, id).await
+    };
+    result.map(Box::new).map_err(|error| error.to_string())
+}
+
 impl Read {
     pub(in crate::app) fn scope(&self) -> Scope {
         match self {
@@ -50,26 +79,28 @@ impl Read {
         self,
         db: &core::db::Database,
         slots: Arc<Semaphore>,
+        offline: bool,
     ) -> Response {
         match self {
-            Self::Navigators(post) => Response::Navigators(
-                core::explore_post_pools(db, &post)
-                    .await
-                    .map_err(|e| e.to_string()),
-            ),
-            Self::Post(site, id, position) => Response::Post(
-                position,
-                core::explore_post(db, &site, &id)
-                    .await
-                    .map(Box::new)
-                    .map_err(|e| e.to_string()),
-            ),
-            Self::Page(site, id, page) => Response::Page(
-                page,
-                core::explore_pool_page(db, &site, &id, page)
-                    .await
-                    .map_err(|e| e.to_string()),
-            ),
+            Self::Navigators(post) => {
+                let result = if offline {
+                    core::explore_post_pools_saved(db, &post).await
+                } else {
+                    core::explore_post_pools(db, &post).await
+                };
+                Response::Navigators(result.map_err(|e| e.to_string()))
+            }
+            Self::Post(site, id, position) => {
+                Response::Post(position, read_post(db, &site, &id, offline).await)
+            }
+            Self::Page(site, id, page) => {
+                let result = if offline {
+                    core::explore_pool_saved_page(db, &site, &id, page).await
+                } else {
+                    core::explore_pool_page(db, &site, &id, page).await
+                };
+                Response::Page(page, result.map_err(|e| e.to_string()))
+            }
             Self::Thumb(index, url) => Response::Thumb(
                 index,
                 worker::load_explore_picture(false, db, &url, slots).await,
@@ -103,6 +134,22 @@ pub(super) struct Grid {
     changing: bool,
 }
 impl Grid {
+    pub(super) fn detail_position(&self) -> Option<usize> {
+        self.position
+    }
+
+    pub(super) fn new(token: usize, site: String, id: String, name: String) -> Self {
+        Self {
+            token,
+            view: pool::State::new(site, id),
+            name,
+            position: None,
+            loaded: HashMap::new(),
+            subscribed: None,
+            changing: false,
+        }
+    }
+
     pub(super) fn neighbor(&self, step: isize) -> Option<usize> {
         self.position?
             .checked_add_signed(step)
@@ -177,6 +224,18 @@ impl Grid {
 }
 
 impl Gallery {
+    pub(super) fn reconnect_pool(&mut self, cx: &Cx) {
+        let Some(grid) = &mut self.explore.collection else {
+            return;
+        };
+        grid.view.reconnect_thumbnails();
+        let token = grid.token;
+        let read = grid.view.retry_empty_page().map(|page| grid.page(page));
+        if let Some(read) = read {
+            self.pool_request(cx, token, read);
+        }
+    }
+
     pub(in crate::app) fn close_explore_detail(&mut self, cx: &Cx) {
         self.explore.remove_extra_post();
         self.explore.detail = None;
@@ -205,16 +264,16 @@ impl Gallery {
         self.request(cx, Request::BeginPool(generation));
         self.show_pool(cx, generation, site, id, name);
     }
-    fn show_pool(&mut self, cx: &mut Cx, token: usize, site: String, id: String, name: String) {
-        let mut grid = Grid {
-            token,
-            view: pool::State::new(site, id),
-            name,
-            position: None,
-            loaded: Default::default(),
-            subscribed: None,
-            changing: false,
-        };
+    pub(super) fn show_pool(
+        &mut self,
+        cx: &mut Cx,
+        token: usize,
+        site: String,
+        id: String,
+        name: String,
+    ) {
+        self.explore.enter_pool();
+        let mut grid = Grid::new(token, site, id, name);
         self.close_explore_detail(cx);
         self.request(cx, Request::ClosePool);
         if let Some(page) = grid.view.begin_page() {
@@ -326,20 +385,38 @@ impl Gallery {
         let Some(grid) = &mut self.explore.collection else {
             return;
         };
+        if let Some(action) = grid.view.input(cx, event, self.area) {
+            self.apply_pool_grid_action(cx, action);
+        }
+        self.area.redraw(cx);
+    }
+
+    fn apply_pool_grid_action(&mut self, cx: &mut Cx, action: pool::Action) {
+        let Some(grid) = &mut self.explore.collection else {
+            return;
+        };
         let token = grid.token;
-        match grid.view.input(cx, event, self.area) {
-            Some(pool::Action::Sidebar(index)) => {
+        match action {
+            pool::Action::Sidebar(index) => {
                 let frame = self.area.rect(cx);
                 self.chrome_tap(cx, frame, chrome::menu_row(frame, index).center());
             }
-            Some(pool::Action::Back) => {
+            pool::Action::Back => {
+                if self.explore.library_pool {
+                    self.close_explore(cx);
+                    return;
+                }
+                if self.explore.library_origin {
+                    self.open_explore(cx, None);
+                    return;
+                }
                 self.explore.collection = None;
                 self.request(cx, Request::ClosePool);
                 if self.following.return_from_pool {
                     self.open_following(cx);
                 }
             }
-            Some(pool::Action::Open(index)) => {
+            pool::Action::Open(index) => {
                 let Some(entry) = grid.view.posts.get(index) else {
                     return;
                 };
@@ -349,13 +426,15 @@ impl Gallery {
                     .iter()
                     .position(|id| id == &entry.post.remote_id);
                 let post = entry.post.clone();
+                self.explore.enter_pool_page();
                 self.open_nearby(cx, post, None);
             }
-            Some(pool::Action::LoadMore(page)) => {
+            pool::Action::LoadMore(page) => {
                 let read = grid.page(page);
                 self.pool_request(cx, token, read);
             }
-            Some(pool::Action::ToggleSubscription) => {
+            pool::Action::ShowDownloaded => self.close_explore(cx),
+            pool::Action::ToggleSubscription => {
                 let Some(value) = grid.subscribed.filter(|_| !grid.changing) else {
                     return;
                 };
@@ -363,26 +442,72 @@ impl Gallery {
                 let read = grid.subscription(Some(!value));
                 self.pool_request(cx, token, read);
             }
-            None => {}
         }
         self.area.redraw(cx);
+    }
+
+    fn explore_pool_controls(
+        &self,
+        cx: &Cx,
+    ) -> Vec<(u64, makepad_platform::a11y_tree::Node, pool::Action)> {
+        if self.explore.detail.is_some() || self.chrome.drawer || self.chrome.filters {
+            return Vec::new();
+        }
+        let Some(grid) = &self.explore.collection else {
+            return Vec::new();
+        };
+        grid.view.semantic_controls(
+            pool_content(self.area.rect(cx)),
+            self.explore.pool_back_label(),
+            grid.subscribed,
+        )
+    }
+
+    pub(in crate::app) fn explore_pool_semantics(
+        &self,
+        cx: &Cx,
+        out: &mut Vec<(u64, Option<u64>, makepad_platform::a11y_tree::Node)>,
+    ) {
+        out.extend(
+            self.explore_pool_controls(cx)
+                .into_iter()
+                .map(|(id, node, _)| (id, None, node)),
+        );
+    }
+
+    pub(in crate::app) fn explore_pool_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &makepad_platform::a11y_tree::ActionRequest,
+    ) -> makepad_platform::a11y_tree::ActionResult {
+        use makepad_platform::a11y_tree::{ActionResult, Actions};
+        if request.action != Actions::PRESS {
+            return ActionResult::Unhandled;
+        }
+        let Some(key) = cx.a11y.action_part_key(request.node) else {
+            return ActionResult::Unhandled;
+        };
+        let Some((_, _, action)) = self
+            .explore_pool_controls(cx)
+            .into_iter()
+            .find(|(id, _, _)| *id == key)
+        else {
+            return ActionResult::Unhandled;
+        };
+        self.apply_pool_grid_action(cx, action);
+        ActionResult::Handled
     }
 
     pub(super) fn draw_pool(&mut self, cx: &mut Cx2d, frame: Rect) {
         let Some(mut grid) = self.explore.collection.take() else {
             return;
         };
-        let mut content = frame;
-        if frame.size.x >= chrome::WIDE {
-            let width = chrome::menu_width(frame.size.x);
-            content.pos.x += width;
-            content.size.x -= width;
-        }
+        let content = pool_content(frame);
         let jobs = grid.view.draw(
             self,
             cx,
             content,
-            "Back to explore",
+            self.explore.pool_back_label(),
             grid.subscribed,
             grid.changing,
         );

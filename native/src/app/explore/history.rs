@@ -7,8 +7,8 @@ const SAMPLE: usize = 48;
 #[derive(Default)]
 pub(super) struct Passed {
     visible: HashMap<usize, (usize, f64)>,
-    marked: HashSet<usize>,
-    pending: Vec<Post>,
+    pub(super) marked: HashSet<usize>,
+    pub(super) pending: Vec<Post>,
     timer: Option<Timer>,
     previous: Option<(f64, f64)>,
 }

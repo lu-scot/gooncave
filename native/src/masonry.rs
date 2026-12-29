@@ -41,14 +41,22 @@ impl Grid {
     }
 
     pub fn append(&mut self, dimensions: Option<(u32, u32)>) {
+        self.append_at(self.len, dimensions);
+    }
+
+    pub(crate) fn append_at(&mut self, index: usize, dimensions: Option<(u32, u32)>) {
         let ratio = match dimensions {
             Some((w, h)) if w > 0 && h > 0 => (w as f64 / h as f64).max(TALLEST_RATIO),
             _ => 1.,
         };
-        self.append_height(self.width / ratio);
+        self.append_index_height(index, self.width / ratio);
     }
 
     pub fn append_height(&mut self, height: f64) {
+        self.append_index_height(self.len, height);
+    }
+
+    fn append_index_height(&mut self, index: usize, height: f64) {
         let (column, y) = self
             .columns
             .iter()
@@ -57,13 +65,13 @@ impl Grid {
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .expect("grid always has columns");
         self.columns[column].push(Tile {
-            index: self.len,
+            index,
             x: column as f64 * (self.width + self.gap),
             y,
             width: self.width,
             height,
         });
-        self.len += 1;
+        self.len = index + 1;
     }
 
     pub fn height(&self) -> f64 {
@@ -84,11 +92,22 @@ impl Grid {
     }
 
     pub fn visible(&self, top: f64, bottom: f64) -> impl Iterator<Item = &Tile> {
+        self.nearby(top, bottom, 0)
+    }
+
+    pub(crate) fn nearby(
+        &self,
+        top: f64,
+        bottom: f64,
+        overscan: usize,
+    ) -> impl Iterator<Item = &Tile> {
         self.columns.iter().flat_map(move |c| {
+            if top >= bottom {
+                return c[0..0].iter();
+            }
             let start = c.partition_point(|t| t.y + t.height <= top);
-            c[start..]
-                .iter()
-                .take_while(move |t| top < bottom && t.y < bottom)
+            let end = c.partition_point(|t| t.y < bottom);
+            c[start.saturating_sub(overscan)..end.saturating_add(overscan).min(c.len())].iter()
         })
     }
 }
@@ -96,6 +115,34 @@ impl Grid {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn nearby_keeps_the_requested_number_of_neighbors_in_each_lane() {
+        let mut grid = Grid::new(402., 2., 2).unwrap();
+        for _ in 0..10 {
+            grid.append(None);
+        }
+        let indices = |overscan| {
+            let mut ids = grid
+                .nearby(405., 505., overscan)
+                .map(|tile| tile.index)
+                .collect::<Vec<_>>();
+            ids.sort_unstable();
+            ids
+        };
+        assert_eq!(indices(0), [4, 5]);
+        assert_eq!(indices(1), [2, 3, 4, 5, 6, 7]);
+        assert!(grid.nearby(500., 500., 2).next().is_none());
+    }
+
+    #[test]
+    fn omitted_copy_indices_have_no_geometry() {
+        let mut grid = Grid::new(402., 2., 2).unwrap();
+        grid.append_at(0, None);
+        grid.append_at(2, None);
+        assert!(grid.tile(1).is_none());
+        assert_eq!(grid.tile(2).unwrap().y, 0.);
+        assert_eq!(grid.tile(2).unwrap().x, 202.);
+    }
     #[test]
     fn narrow_grid_crops_strips_and_keeps_earlier_tiles() {
         let mut grid = Grid::new(402., 2., 0).unwrap();

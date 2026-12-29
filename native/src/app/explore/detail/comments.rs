@@ -14,7 +14,7 @@ pub(super) enum Target {
 }
 
 #[derive(Default)]
-pub(super) struct Comments {
+pub(in crate::app) struct Comments {
     pub(super) result: Option<Result<Vec<ExploreComment>, String>>,
     actions: TextActions,
 }
@@ -80,11 +80,11 @@ impl TextActions {
 }
 
 impl Comments {
-    pub(super) fn hit_at(&self, point: Vec2d) -> bool {
+    pub(in crate::app) fn hit_at(&self, point: Vec2d) -> bool {
         self.actions.hit_at(point)
     }
 
-    pub(super) fn tap(&mut self, cx: &mut Cx, point: Vec2d) -> bool {
+    pub(in crate::app) fn tap(&mut self, cx: &mut Cx, point: Vec2d) -> bool {
         self.actions.tap(cx, point)
     }
 
@@ -93,46 +93,91 @@ impl Comments {
         g: &mut Gallery,
         cx: &mut Cx2d,
         left: f64,
-        mut y: f64,
+        y: f64,
         width: f64,
     ) -> f64 {
         self.actions.targets.clear();
-        let comments = match &self.result {
-            Some(Ok(comments)) if !comments.is_empty() => comments,
-            Some(Err(message)) => {
-                y = heading(g, cx, left, y, width, "COMMENTS");
-                let label = format!("Comments failed to load: {message}");
-                let retry = 56.;
-                let lines = chrome::notice_lines(&label, (width - retry - 12.).max(1.), |text| {
-                    tags::measure(cx, &mut g.info_value, text)
-                });
-                let height = (lines.len() as f64 * LINE).max(32.);
-                g.info_value.color = Vec4f::from_u32(g.palette().destructive);
-                for (i, line) in lines.into_iter().enumerate() {
-                    g.info_value
-                        .draw_abs(cx, dvec2(left, y + LINE * i as f64), line);
-                }
-                g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
-                let bounds = within(
-                    dvec2(left + width - retry, y + (height - 32.) / 2.),
-                    retry,
-                    32.,
-                );
-                g.capsule.color = Vec4f::from_u32(g.palette().muted);
-                g.capsule.draw_abs(cx, bounds);
-                let text_width = tags::measure(cx, &mut g.empty_label, "Retry");
-                g.empty_label.color = Vec4f::from_u32(g.palette().foreground);
-                g.empty_label.draw_abs(
-                    cx,
-                    bounds.pos + dvec2((retry - text_width) / 2., 8.),
-                    "Retry",
-                );
-                self.actions.targets.push((bounds, Target::Retry));
-                return y + height + 16.;
+        let result = self.result.take();
+        let end = match &result {
+            Some(Ok(comments)) if !comments.is_empty() => {
+                self.draw_list(g, cx, left, y, width, comments)
             }
-            _ => return y,
+            Some(Err(message)) => {
+                self.draw_error(g, cx, dvec2(left, y), width, message, (g.offline, false))
+            }
+            _ => y,
         };
-        y = heading(
+        self.result = result;
+        end
+    }
+
+    pub(in crate::app) fn draw_error(
+        &mut self,
+        g: &mut Gallery,
+        cx: &mut Cx2d,
+        origin: Vec2d,
+        width: f64,
+        message: &str,
+        (offline, retrying): (bool, bool),
+    ) -> f64 {
+        self.actions.targets.clear();
+        let (left, y) = (origin.x, origin.y);
+        let y = heading(g, cx, left, y, width, "COMMENTS");
+        let label = if offline {
+            "Comments come from the site, so they load when you reconnect.".to_owned()
+        } else {
+            format!("Comments failed to load: {message}")
+        };
+        let retry = (!offline && !retrying).then_some(56.);
+        let text_width = (width - retry.map_or(0., |r| r + 12.)).max(1.);
+        let lines = chrome::notice_lines(&label, text_width, |text| {
+            tags::measure(cx, &mut g.info_value, text)
+        });
+        let height = (lines.len() as f64 * LINE).max(if retry.is_some() { 32. } else { LINE });
+        g.info_value.color = Vec4f::from_u32(if offline {
+            g.palette().muted_foreground
+        } else {
+            g.palette().destructive
+        });
+        for (i, line) in lines.into_iter().enumerate() {
+            g.info_value
+                .draw_abs(cx, dvec2(left, y + LINE * i as f64), line);
+        }
+        g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
+        if let Some(retry) = retry {
+            let bounds = within(
+                dvec2(left + width - retry, y + (height - 32.) / 2.),
+                retry,
+                32.,
+            );
+            g.capsule.color = Vec4f::from_u32(g.palette().muted);
+            g.capsule.draw_abs(cx, bounds);
+            let text_width = tags::measure(cx, &mut g.empty_label, "Retry");
+            g.empty_label.color = Vec4f::from_u32(g.palette().foreground);
+            g.empty_label.draw_abs(
+                cx,
+                bounds.pos + dvec2((retry - text_width) / 2., 8.),
+                "Retry",
+            );
+            self.actions.targets.push((bounds, Target::Retry));
+        }
+        y + height + 16.
+    }
+
+    fn draw_list(
+        &mut self,
+        g: &mut Gallery,
+        cx: &mut Cx2d,
+        left: f64,
+        y: f64,
+        width: f64,
+        comments: &[ExploreComment],
+    ) -> f64 {
+        self.actions.targets.clear();
+        if comments.is_empty() {
+            return y;
+        }
+        let y = heading(
             g,
             cx,
             left,
@@ -140,6 +185,19 @@ impl Comments {
             width,
             &format!("COMMENTS ({})", comments.len()),
         );
+        self.draw_body(g, cx, left, y, width, comments)
+    }
+
+    pub(in crate::app) fn draw_body(
+        &mut self,
+        g: &mut Gallery,
+        cx: &mut Cx2d,
+        left: f64,
+        y: f64,
+        width: f64,
+        comments: &[ExploreComment],
+    ) -> f64 {
+        self.actions.targets.clear();
         let measure = text_measure(g, cx, width);
         let limit = self.actions.limit(y, FOLD);
         let mut flow = Flow::new(left, y, width, limit);

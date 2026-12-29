@@ -8,6 +8,7 @@ import { api } from '@/api';
 import { useUpdateNoticeStore } from '@/features/app-update/updateNoticeStore';
 import { useAppUpdate } from '@/hooks/appUpdate';
 import { useSources } from '@/hooks/sources';
+import { noteSetupPreference, type SetupPreference } from '@/lib/devicePreferencesTransition';
 import { queryKeys } from '@/lib/query-keys';
 
 const tips = {
@@ -46,12 +47,13 @@ function read(name: string) {
   }
 }
 
-function save(name: string, value: string) {
+function save(name: SetupPreference, value: string) {
   try {
     window.localStorage.setItem(key(name), value);
   } catch (error) {
     console.warn('Setup preferences will last only for this session', error);
   }
+  noteSetupPreference(name, value);
 }
 
 const useTips = create<{

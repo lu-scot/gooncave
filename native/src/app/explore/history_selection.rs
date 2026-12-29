@@ -1,4 +1,5 @@
 use super::*;
+use crate::app::bulk::{ExploreAction, ExploreBatch, ExploreTarget};
 use crate::app::chrome::{
     bar::{Bar, Choice},
     prompt::PromptAction,
@@ -7,9 +8,10 @@ use crate::app::selection::{Selection, PRESS_SLOP};
 
 #[derive(Default)]
 pub(in crate::app) struct HistorySelection {
-    selection: Selection,
+    pub(in crate::app) selection: Selection,
     removed: HashSet<String>,
     confirming: bool,
+    unfavorite: bool,
     writing: bool,
 }
 
@@ -63,6 +65,18 @@ impl HistorySelection {
 }
 
 impl State {
+    fn selected_posts(&self) -> Vec<usize> {
+        let mut seen = HashSet::new();
+        self.posts
+            .iter()
+            .enumerate()
+            .filter_map(|(index, post)| {
+                let key = entry_key(post);
+                (self.selection.selection.ids.contains(&key) && seen.insert(key)).then_some(index)
+            })
+            .collect()
+    }
+
     pub(super) fn selectable_history(&self) -> impl Iterator<Item = (usize, String)> + '_ {
         self.posts
             .iter()
@@ -80,8 +94,216 @@ impl State {
 }
 
 impl Gallery {
+    fn start_selected_batch(&mut self, cx: &mut Cx, action: ExploreAction) {
+        if self.bulk.running {
+            return;
+        }
+        let targets = self
+            .explore
+            .selected_posts()
+            .into_iter()
+            .filter_map(|index| {
+                let post = &self.explore.posts[index];
+                let eligible = match action {
+                    ExploreAction::Favorite(add) => {
+                        post.favorited != add && self.explore.can_favorite(post)
+                    }
+                    ExploreAction::Vote(score) => {
+                        post.voted != Some(score) && self.can_vote_on(post)
+                    }
+                };
+                let site = self
+                    .explore
+                    .sites
+                    .iter()
+                    .find(|site| site.id == post.site_id)?;
+                eligible.then(|| ExploreTarget {
+                    post: post.clone(),
+                    site: site.clone(),
+                })
+            })
+            .collect();
+        let batch = ExploreBatch::new(action, targets, Some(self.explore.generation));
+        self.begin_explore_batch(cx, batch);
+    }
+
+    fn begin_explore_batch(&mut self, cx: &mut Cx, batch: ExploreBatch) {
+        self.bulk.running = true;
+        if self.explore.open && Some(self.explore.generation) == batch.generation {
+            self.explore.selection.writing = true;
+        }
+        self.bulk.explore = Some(batch);
+        self.advance_explore_batch(cx);
+    }
+
+    pub(in crate::app) fn retry_explore_batch(&mut self, cx: &mut Cx, batch: ExploreBatch) {
+        let batch = ExploreBatch::new(batch.action, batch.failed, None);
+        self.begin_explore_batch(cx, batch);
+    }
+
+    fn advance_explore_batch(&mut self, cx: &mut Cx) {
+        let Some(mut batch) = self.bulk.explore.take() else {
+            return;
+        };
+        while let Some(target) = batch.pending.pop_front() {
+            let snapshot = &target.post;
+            if self.explore.sites.iter().any(|site| {
+                site.id == snapshot.site_id && site.account_revision != target.site.account_revision
+            }) {
+                batch.fail(
+                    target,
+                    "The site account changed. Select the posts again.".into(),
+                );
+                continue;
+            }
+            let index = self.explore.posts.iter().position(|post| {
+                post.site_id == snapshot.site_id && post.remote_id == snapshot.remote_id
+            });
+            let post = index.map_or_else(
+                || snapshot.clone(),
+                |index| self.explore.posts[index].clone(),
+            );
+            let ready = match batch.action {
+                ExploreAction::Favorite(add) => {
+                    if post.favorited == add {
+                        continue;
+                    }
+                    target.site.enabled
+                        && target.site.can_favorite
+                        && !self.post_favorites.pending(&favorite::Key::from(&post))
+                }
+                ExploreAction::Vote(score) => {
+                    if post.voted == Some(score) {
+                        continue;
+                    }
+                    target.site.enabled && target.site.can_vote
+                }
+            };
+            if !ready {
+                batch.fail(
+                    target,
+                    "The site action is unavailable or still pending".into(),
+                );
+                continue;
+            }
+            let site = target.site.clone();
+            batch.active = Some(target);
+            let action = batch.action;
+            self.bulk.explore = Some(batch);
+            match action {
+                ExploreAction::Favorite(_) => match index {
+                    Some(index) => self.toggle_post_favorite(cx, index),
+                    None => self.favorite_batch_post(cx, &post, &site),
+                },
+                ExploreAction::Vote(score) => self.vote_batch_post(cx, &post, score, Some(&site)),
+            }
+            return;
+        }
+        self.bulk.running = false;
+        if Some(self.explore.generation) == batch.generation {
+            self.explore.selection.writing = false;
+            self.explore.selection.selection.clear(cx);
+        }
+        let verb = batch.verb();
+        let message = if let Some(reason) = batch.first_error.as_ref() {
+            format!(
+                "{verb} {} of {}. {} failed: {reason}",
+                batch.total - batch.failed.len(),
+                batch.total,
+                batch.failed.len()
+            )
+        } else {
+            format!(
+                "{verb} {} {}",
+                batch.total,
+                if batch.total == 1 { "post" } else { "posts" }
+            )
+        };
+        self.notices.push_back(if batch.failed.is_empty() {
+            imports::Notice::Success(message)
+        } else {
+            imports::Notice::ExploreRetry(message, batch)
+        });
+        self.area.redraw(cx);
+    }
+
+    pub(super) fn is_explore_batch_target(
+        &self,
+        site: &str,
+        remote: &str,
+        favorite: Option<bool>,
+    ) -> bool {
+        let Some(batch) = self.bulk.explore.as_ref() else {
+            return false;
+        };
+        let matches_action = match (batch.action, favorite) {
+            (ExploreAction::Favorite(add), Some(actual)) => add == actual,
+            (ExploreAction::Vote(_), None) => true,
+            _ => false,
+        };
+        matches_action
+            && batch.active.as_ref().is_some_and(|target| {
+                target.post.site_id == site && target.post.remote_id == remote
+            })
+    }
+
+    pub(in crate::app) fn explore_batch_reply(
+        &mut self,
+        cx: &mut Cx,
+        site: &str,
+        remote: &str,
+        favorite: Option<bool>,
+        result: Result<(), String>,
+    ) {
+        if !self.is_explore_batch_target(site, remote, favorite) {
+            return;
+        }
+        let batch = self.bulk.explore.as_mut().unwrap();
+        let key = batch.active.take().unwrap();
+        if let Err(error) = result {
+            batch.fail(key, error);
+        }
+        self.advance_explore_batch(cx);
+    }
+
+    fn explore_selection_choices(&self) -> Vec<Choice> {
+        let mut choices = Vec::new();
+        if self.explore.history() {
+            choices.push(Choice::HistoryRemove);
+        } else {
+            let posts: Vec<_> = self
+                .explore
+                .selected_posts()
+                .into_iter()
+                .map(|index| &self.explore.posts[index])
+                .collect();
+            if posts
+                .iter()
+                .any(|post| !post.favorited && self.explore.can_favorite(post))
+            {
+                choices.push(Choice::Favorite);
+            }
+            if posts
+                .iter()
+                .any(|post| post.favorited && self.explore.can_favorite(post))
+            {
+                choices.push(Choice::Unfavorite);
+            }
+            for (choice, score) in [(Choice::VoteUp, 1), (Choice::VoteDown, -1)] {
+                if posts
+                    .iter()
+                    .any(|post| post.voted != Some(score) && self.can_vote_on(post))
+                {
+                    choices.push(choice);
+                }
+            }
+        }
+        choices.extend([Choice::All, Choice::Cancel]);
+        choices
+    }
+
     pub(in crate::app) fn history_selection_event(&mut self, cx: &mut Cx, event: &Event) {
-        if !self.explore.open || !self.explore.history() {
+        if !self.explore.open || self.explore.detail.is_some() {
             return;
         }
         let state = &mut self.explore.selection.selection;
@@ -101,9 +323,6 @@ impl Gallery {
     }
 
     pub(super) fn history_selection_input(&mut self, cx: &mut Cx, event: &Event) -> bool {
-        if !self.explore.history() {
-            return false;
-        }
         if self.explore.selection.writing {
             return true;
         }
@@ -115,6 +334,11 @@ impl Gallery {
                 state.confirming = false;
                 self.dialog = None;
                 if !cancel {
+                    if state.unfavorite {
+                        self.start_selected_batch(cx, ExploreAction::Favorite(false));
+                        self.area.redraw(cx);
+                        return true;
+                    }
                     let mut keys: Vec<_> = state.selection.ids.iter().cloned().collect();
                     keys.sort_unstable();
                     state.writing = true;
@@ -143,7 +367,23 @@ impl Gallery {
                 state.selection.clear(cx);
             } else if Choice::HistoryRemove.clicked(actions) {
                 state.selection.cancel(cx);
+                state.unfavorite = false;
                 state.confirming = true;
+            } else if Choice::Unfavorite.clicked(actions) {
+                state.selection.cancel(cx);
+                state.unfavorite = true;
+                state.confirming = true;
+            } else if let Some(choice) = [Choice::Favorite, Choice::VoteUp, Choice::VoteDown]
+                .into_iter()
+                .find(|choice| choice.clicked(actions))
+            {
+                let action = match choice {
+                    Choice::Favorite => ExploreAction::Favorite(true),
+                    Choice::VoteUp => ExploreAction::Vote(1),
+                    Choice::VoteDown => ExploreAction::Vote(-1),
+                    _ => unreachable!(),
+                };
+                self.start_selected_batch(cx, action);
             } else if Choice::All.clicked(actions) {
                 let keys: HashSet<_> = self
                     .explore
@@ -174,9 +414,6 @@ impl Gallery {
     }
 
     pub(super) fn history_press(&mut self, cx: &mut Cx, e: &FingerDownEvent) {
-        if !self.explore.history() {
-            return;
-        }
         let state = &mut self.explore.selection.selection;
         state.cancel(cx);
         state.consumed = false;
@@ -199,7 +436,7 @@ impl Gallery {
     }
 
     pub(super) fn history_drag(&mut self, cx: &mut Cx, e: &FingerMoveEvent) {
-        if self.explore.history() && e.move_distance() > PRESS_SLOP {
+        if e.move_distance() > PRESS_SLOP {
             let selection = &mut self.explore.selection.selection;
             selection.cancel(cx);
             selection.consumed = true;
@@ -207,9 +444,6 @@ impl Gallery {
     }
 
     pub(super) fn history_tap(&mut self, cx: &mut Cx, e: &FingerUpEvent) -> bool {
-        if !self.explore.history() {
-            return false;
-        }
         let state = &mut self.explore.selection;
         state.selection.cancel(cx);
         if std::mem::take(&mut state.selection.consumed)
@@ -282,6 +516,7 @@ impl Gallery {
     }
 
     pub(super) fn draw_history_selection_bar(&mut self, cx: &mut Cx2d, frame: Rect) {
+        let choices = self.explore_selection_choices();
         let state = &mut self.explore.selection;
         if !state.active() || self.explore.editing || self.chrome.drawer {
             state.selection.bar = Bar::default();
@@ -290,23 +525,45 @@ impl Gallery {
         let mut bar = std::mem::take(&mut state.selection.bar);
         let count = state.selection.ids.len();
         let confirming = state.confirming;
-        if !state.writing {
-            self.draw_action_bar(
-                cx,
-                frame,
-                &mut bar,
-                count,
-                &[Choice::HistoryRemove, Choice::All, Choice::Cancel],
-            );
+        let unfavorite = state.unfavorite;
+        let writing = state.writing;
+        if writing {
+            bar.open = false;
         }
+        self.draw_action_bar(
+            cx,
+            frame,
+            &mut bar,
+            count,
+            if writing { &[] } else { &choices },
+        );
         self.explore.selection.selection.bar = bar;
         if confirming {
+            let message = if unfavorite {
+                let count = self
+                    .explore
+                    .selected_posts()
+                    .into_iter()
+                    .filter(|&index| {
+                        let post = &self.explore.posts[index];
+                        post.favorited && self.explore.can_favorite(post)
+                    })
+                    .count();
+                let noun = if count == 1 { "post" } else { "posts" };
+                format!("Unfavorite {count} {noun}? Their saved copies leave the library.")
+            } else {
+                removal_message(count)
+            };
             self.draw_confirm_message(
                 cx,
                 frame,
                 "Are you sure?",
-                &removal_message(count),
-                crate::app::chrome::prompt::ConfirmButton::Destructive("Remove"),
+                &message,
+                crate::app::chrome::prompt::ConfirmButton::Destructive(if unfavorite {
+                    "Unfavorite"
+                } else {
+                    "Remove"
+                }),
                 None,
             );
         }
@@ -358,17 +615,37 @@ impl Gallery {
 mod tests {
     use super::*;
 
+    fn post(site: &str, id: &str) -> Post {
+        serde_json::from_value(serde_json::json!({
+            "remoteId": id, "siteId": site, "siteName": "Fixture", "engine": "e621",
+            "sourceUrl": "", "read": true, "favorited": false, "favoriteDeclined": false, "tags": []
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn selection_actions_visit_each_selected_site_post_once() {
+        let mut state = State {
+            posts: vec![
+                post("one", "1"),
+                post("one", "1"),
+                post("two", "1"),
+                post("one", "2"),
+            ],
+            ..Default::default()
+        };
+        state
+            .selection
+            .selection
+            .ids
+            .extend(["one:1".into(), "two:1".into()]);
+        assert_eq!(state.selected_posts(), [0, 2]);
+    }
+
     #[test]
     fn detail_neighbors_and_grid_skip_the_same_deleted_history_entry() {
-        let post = |id: &str| {
-            serde_json::from_value(serde_json::json!({
-                "remoteId": id, "siteId": "site", "siteName": "Fixture", "engine": "e621",
-                "sourceUrl": "", "read": true, "favorited": false, "favoriteDeclined": false, "tags": []
-            }))
-            .unwrap()
-        };
         let mut state = State {
-            posts: vec![post("1"), post("2"), post("3")],
+            posts: vec![post("site", "1"), post("site", "2"), post("site", "3")],
             ..Default::default()
         };
         state.selection.applied(vec!["site:2".into()]);

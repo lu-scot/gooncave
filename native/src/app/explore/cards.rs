@@ -1,4 +1,5 @@
 use super::*;
+use crate::library_sources::source_key;
 use makepad_widgets::shader::draw_text::TextOverflow;
 
 const DARK: u32 = 0x2e2e2e9e;
@@ -11,6 +12,10 @@ const BADGE_SIZE: f64 = 24.;
 const BADGE_INSET: f64 = 8.;
 const BADGE_GAP: f64 = 3.2;
 const MAX_SHOWN_SOURCES: usize = 3;
+
+fn score_width(cx: &mut Cx2d, text: &mut DrawText, score: &str, can_vote: bool) -> f64 {
+    tags::measure(cx, text, score) + if can_vote { 30. } else { 16. }
+}
 
 #[derive(Clone, Copy)]
 pub(super) enum Action {
@@ -27,6 +32,23 @@ fn chip(pos: Vec2d, width: f64) -> Rect {
 }
 
 impl Gallery {
+    pub(super) fn explore_card_action_width(&mut self, cx: &mut Cx2d, index: usize) -> f64 {
+        let post = &self.explore.posts[index];
+        let can_vote = self
+            .explore
+            .sites
+            .iter()
+            .any(|site| site.id == post.site_id && site.enabled && site.can_vote);
+        24. + if can_vote || post.score.is_some() {
+            let score = post
+                .score
+                .map_or_else(|| "—".into(), |score| score.to_string());
+            4. + score_width(cx, &mut self.empty_label, &score, can_vote)
+        } else {
+            0.
+        }
+    }
+
     pub(super) fn draw_card_actions(
         &mut self,
         cx: &mut Cx2d,
@@ -40,6 +62,7 @@ impl Gallery {
         }
         let post = &self.explore.posts[index];
         let local = post.site_id == "library";
+        let unavailable = super::local_history::unavailable(post, self.offline);
         let site = self.explore.sites.iter().find(|s| s.id == post.site_id);
         let can_vote = site.is_some_and(|s| s.enabled && s.can_vote);
         let allowed = self.explore.can_favorite(post);
@@ -56,6 +79,17 @@ impl Gallery {
             }
         }
         if local {
+            if unavailable {
+                let badge = chip(bounds.pos + dvec2(bounds.size.x - 32., 8.), 24.);
+                self.pill(cx, badge, DARK);
+                chrome::glyph(
+                    cx,
+                    &mut self.offline_icon,
+                    badge.pos + dvec2(4., 4.),
+                    16.,
+                    WHITE,
+                );
+            }
             return;
         }
         let heart = chip(bounds.pos + bounds.size - dvec2(32., 32.), 24.);
@@ -93,8 +127,7 @@ impl Gallery {
             return;
         }
         let label = score.map_or_else(|| "—".into(), |score| score.to_string());
-        let width =
-            tags::measure(cx, &mut self.empty_label, &label) + if can_vote { 30. } else { 16. };
+        let width = score_width(cx, &mut self.empty_label, &label, can_vote);
         let vote = chip(heart.pos - dvec2(4. + width, 0.), width);
         if vote.pos.x < bounds.pos.x + 8. {
             return;
@@ -272,24 +305,6 @@ impl Gallery {
     }
 }
 
-fn source_key(raw: &str) -> Option<String> {
-    let url = url::Url::parse(raw).ok()?;
-    if !matches!(url.scheme(), "http" | "https") {
-        return None;
-    }
-    let host = url.host_str()?;
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    Some(
-        match host {
-            host if host == "e621.net" || host.ends_with(".e621.net") => "e621",
-            "danbooru.donmai.us" => "danbooru",
-            "rule34.xxx" | "api.rule34.xxx" => "rule34",
-            host => host,
-        }
-        .into(),
-    )
-}
-
 fn visible_sources(count: usize, active: usize) -> (Vec<usize>, usize) {
     let shown = count.min(MAX_SHOWN_SOURCES);
     let mut indices: Vec<_> = (0..shown).collect();
@@ -316,5 +331,14 @@ mod tests {
             source_key("http://example.test:9000/posts/42").as_deref(),
             Some("example.test")
         );
+        assert_eq!(
+            source_key("https://www.e621.net/posts/7"),
+            source_key("https://static2.e621.net/posts/9")
+        );
+        assert_ne!(
+            source_key("https://danbooru.donmai.us/posts/7"),
+            source_key("https://e621.net/posts/7")
+        );
+        assert_eq!(visible_sources(0, 0), (vec![], 0));
     }
 }

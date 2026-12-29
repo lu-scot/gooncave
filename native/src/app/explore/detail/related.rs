@@ -9,21 +9,21 @@ const GAP: f64 = 8.;
 const STEP: f64 = TILE_WIDTH + GAP;
 
 #[derive(Default)]
-pub(super) struct Related {
-    pub(super) posts: Vec<ExploreRelatedPost>,
-    pub(super) pending: bool,
-    pub(super) images: HashMap<usize, Option<Texture>>,
+pub(in crate::app) struct Related {
+    pub(in crate::app) posts: Vec<ExploreRelatedPost>,
+    pub(in crate::app) pending: bool,
+    pub(in crate::app) images: HashMap<usize, Option<Texture>>,
     viewport: Option<Rect>,
     offset: f64,
 }
 
 impl Related {
-    pub(super) fn contains(&self, point: Vec2d) -> bool {
+    pub(in crate::app) fn contains(&self, point: Vec2d) -> bool {
         self.viewport
             .is_some_and(|viewport| viewport.contains(point))
     }
 
-    pub(super) fn scroll(&mut self, start: Vec2d, dx: f64) -> bool {
+    pub(in crate::app) fn scroll(&mut self, start: Vec2d, dx: f64) -> bool {
         let Some(viewport) = self.viewport.filter(|viewport| viewport.contains(start)) else {
             return false;
         };
@@ -35,13 +35,13 @@ impl Related {
         true
     }
 
-    pub(super) fn visible_indices(&self) -> Range<usize> {
+    pub(in crate::app) fn visible_indices(&self) -> Range<usize> {
         self.viewport.map_or(0..0, |viewport| {
             visible(self.posts.len(), self.offset, viewport.size.x)
         })
     }
 
-    pub(super) fn tap(&self, start: Vec2d, end: Vec2d) -> Option<usize> {
+    pub(in crate::app) fn tap(&self, start: Vec2d, end: Vec2d) -> Option<usize> {
         let viewport = self.viewport?;
         if (end - start).length() >= AXIS_THRESHOLD {
             return None;
@@ -56,7 +56,7 @@ impl Related {
         (at(start) == Some(index) && !self.posts[index].is_current).then_some(index)
     }
 
-    pub(super) fn draw(
+    pub(in crate::app) fn draw(
         &mut self,
         g: &mut Gallery,
         cx: &mut Cx2d,

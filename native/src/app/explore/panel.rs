@@ -9,6 +9,8 @@ const PAD: f64 = 16.;
 const LABEL_HEIGHT: f64 = 19.5;
 const GAP: f64 = 6.;
 const SECTION_GAP: f64 = 14.;
+const TIP_TOP: f64 = SECTION_GAP + 16.;
+const TIP_BOTTOM: f64 = 12.;
 
 const SORTS: [(Sort, &str); 3] = [
     (Sort::Hot, "Hot"),
@@ -335,6 +337,20 @@ struct Scene {
     body_height: f64,
 }
 
+fn blacklist_tip_ready(enabled: Option<bool>, blocked: &HashSet<String>, query: &str) -> bool {
+    match enabled {
+        None => false,
+        Some(false) => true,
+        Some(true) => {
+            let blocked: Vec<_> = blocked.iter().cloned().collect();
+            let empty = crate::query::effective_blacklist(&blocked, query)
+                .next()
+                .is_none();
+            empty
+        }
+    }
+}
+
 fn inside_width(text: &str, width: f64, mut measure: impl FnMut(&str) -> f64) -> String {
     if measure(text) <= width {
         return text.into();
@@ -640,6 +656,22 @@ impl Scene {
 }
 
 impl Gallery {
+    pub(in crate::app) fn setup_blacklist_tip(&self) -> bool {
+        !self.explore.history()
+            && !self.explore.subscriptions()
+            && blacklist_tip_ready(
+                self.setup_hints.explore_blacklist,
+                &self.blacklist,
+                &self.explore.query.tags,
+            )
+            && self
+                .explore
+                .sites
+                .iter()
+                .any(|site| crate::explore::searchable(site, &self.explore.query))
+            && self.setup_tip_visible(setup_hint::Tip::Blacklist)
+    }
+
     pub(in crate::app) fn draw_explore_panel(&mut self, cx: &mut Cx2d, frame: Rect) {
         let colors = self.palette();
         let wide = frame.size.x >= chrome::WIDE;
@@ -672,6 +704,18 @@ impl Gallery {
             subscriptions,
             |s| measure(cx, &mut self.counter, s),
         );
+        let tip = setup_hint::Tip::Blacklist;
+        let show_tip = self.setup_blacklist_tip();
+        let tip_height = if show_tip {
+            self.setup_tip_height(cx, tip, inside)
+        } else {
+            0.
+        };
+        let body_height = scene.body_height + if show_tip {
+                TIP_TOP + tip_height + TIP_BOTTOM
+            } else {
+                0.
+            };
         let bottom_pad = if wide { 13. } else { 12. };
         let footer = if subscriptions {
             if wide {
@@ -684,9 +728,9 @@ impl Gallery {
         };
         let fixed = grab + 1. + 12. + SECTION_GAP + footer;
         let room = (frame.size.y - 2. * edge - fixed - 16.).max(0.);
-        let visible = room.min(scene.body_height);
+        let visible = room.min(body_height);
         let panel = &mut self.explore.panel;
-        panel.overflow = (scene.body_height - visible).max(0.);
+        panel.overflow = (body_height - visible).max(0.);
         panel.scroll = panel.scroll.min(panel.overflow);
         panel.choices.clear();
         let height = fixed + visible;
@@ -859,6 +903,18 @@ impl Gallery {
                     self.focus_box.color = previous;
                 }
             }
+            if show_tip {
+                self.draw_setup_tip(
+                    cx,
+                    tip,
+                    rect(
+                        origin + dvec2(0., scene.body_height + TIP_TOP),
+                        inside,
+                        tip_height,
+                    ),
+                    body,
+                );
+            }
             cx.end_turtle();
         }
         let Some(input) = input else { return };
@@ -883,6 +939,16 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blacklist_suggestion_waits_for_settings_and_respects_explicit_search() {
+        let blocked = HashSet::from(["wolf".to_owned()]);
+        assert!(!blacklist_tip_ready(None, &blocked, "wolf"));
+        assert!(blacklist_tip_ready(Some(false), &blocked, ""));
+        assert!(!blacklist_tip_ready(Some(true), &blocked, "fox"));
+        assert!(blacklist_tip_ready(Some(true), &blocked, "wolf"));
+        assert!(blacklist_tip_ready(Some(true), &HashSet::new(), ""));
+    }
 
     #[test]
     fn score_calendar_clamps_months_and_disables_future_periods() {

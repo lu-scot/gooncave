@@ -11,6 +11,63 @@ const RECENT_CAPTION: f64 = 26.;
 const MAX_HEIGHT: f64 = 256.;
 const SCROLLBAR: f64 = 15.;
 
+type PostLinkResult = Result<Option<Box<crate::explore::Post>>, String>;
+
+#[derive(Default)]
+pub(super) struct PostLink {
+    revision: usize,
+    pending: Option<PendingPostLink>,
+}
+
+struct PendingPostLink {
+    text: String,
+    explore: Option<usize>,
+    close: bool,
+    reply: Option<PostLinkResult>,
+}
+
+impl PostLink {
+    fn queue(&mut self, text: &str, explore: Option<usize>, close: bool) -> Option<usize> {
+        if let Some(pending) = &mut self.pending {
+            if pending.text == text && pending.explore == explore {
+                pending.close |= close;
+                return None;
+            }
+        }
+        self.revision = self.revision.wrapping_add(1);
+        self.pending = Some(PendingPostLink {
+            text: text.to_owned(),
+            explore,
+            close,
+            reply: None,
+        });
+        Some(self.revision)
+    }
+
+    fn receive(&mut self, revision: usize, reply: PostLinkResult) {
+        if let Some(pending) = &mut self.pending {
+            if revision == self.revision {
+                pending.reply = Some(reply);
+            }
+        }
+    }
+}
+
+#[test]
+fn post_link_submit_coalesces_and_new_search_drops_the_older_reply() {
+    let mut link = PostLink::default();
+    let text = "https://example.test/posts/7";
+    let first = link.queue(text, Some(1), false).unwrap();
+    assert_eq!(link.queue(text, Some(1), true), None);
+    assert!(link.pending.as_ref().unwrap().close);
+
+    let second = link.queue(text, Some(2), false).unwrap();
+    link.receive(first, Err("reply from the prior view".into()));
+    assert!(link.pending.as_ref().unwrap().reply.is_none());
+    link.receive(second, Ok(None));
+    assert!(matches!(link.pending.unwrap().reply, Some(Ok(None))));
+}
+
 #[derive(Default)]
 pub(super) struct Completion {
     revision: usize,
@@ -289,6 +346,9 @@ impl Gallery {
     }
 
     pub(super) fn edit(&mut self, cx: &mut Cx, input: &TextInputRef, changed: bool) {
+        if changed {
+            self.post_link.pending = None;
+        }
         self.completion.dismiss(cx, changed);
         self.completion.caret = input.cursor().index;
         if active(&input.text(), self.completion.caret).is_some() {
@@ -376,12 +436,113 @@ impl Gallery {
             .is_some_and(|t| t.is_event(event).is_some())
         {
             self.completion.search = None;
-            let mut query = self.query.clone();
-            query.tags = input.text().trim().to_owned();
-            if query != self.query {
-                self.search(cx, query);
+            self.submit_library_search(cx, input.text().trim(), false, false);
+        }
+    }
+
+    pub(super) fn submit_library_search(
+        &mut self,
+        cx: &mut Cx,
+        text: &str,
+        close: bool,
+        refresh: bool,
+    ) {
+        if !self.start_post_link(cx, text, None, close) {
+            self.apply_library_search(cx, text, close, refresh);
+        }
+    }
+
+    fn apply_library_search(&mut self, cx: &mut Cx, text: &str, close: bool, refresh: bool) {
+        if close {
+            self.chrome.close_overlay(true);
+            self.area.redraw(cx);
+        }
+        let mut query = self.query.clone();
+        query.tags = text.to_owned();
+        if query != self.query || refresh || (close && self.error.is_some()) {
+            self.search(cx, query);
+        }
+    }
+
+    pub(super) fn start_post_link(
+        &mut self,
+        cx: &mut Cx,
+        text: &str,
+        explore: Option<usize>,
+        close: bool,
+    ) -> bool {
+        if !url::Url::parse(text).is_ok_and(|url| matches!(url.scheme(), "http" | "https")) {
+            self.post_link.pending = None;
+            return false;
+        }
+        if let Some(revision) = self.post_link.queue(text, explore, close) {
+            self.request(
+                cx,
+                Request::SearchPostLink(revision, text.to_owned(), self.offline),
+            );
+        }
+        true
+    }
+
+    pub(super) fn receive_post_link(&mut self, revision: usize, reply: PostLinkResult) {
+        self.post_link.receive(revision, reply);
+    }
+
+    pub(super) fn finish_post_link(&mut self, cx: &mut Cx, input: &TextInputRef) {
+        let Some(pending) = self.post_link.pending.as_ref() else {
+            return;
+        };
+        let active = match pending.explore {
+            Some(generation) => self.explore.search_edit_generation() == Some(generation),
+            None => self.main_page() && !self.settings.open && self.chrome.showing_search(),
+        };
+        if !active || pending.text != input.text().trim() {
+            self.post_link.pending = None;
+            return;
+        }
+        if pending.reply.is_none() {
+            return;
+        }
+        let PendingPostLink {
+            text,
+            explore,
+            close,
+            reply,
+        } = self.post_link.pending.take().unwrap();
+        let result = reply.unwrap();
+        if matches!(result, Ok(None)) {
+            if explore.is_some() {
+                self.apply_explore_search(cx, text, close);
+            } else {
+                self.apply_library_search(cx, &text, close, false);
+            }
+            return;
+        }
+
+        self.completion.dismiss(cx, true);
+        if explore.is_some() {
+            self.explore.draft.clone_from(&self.explore.query.tags);
+            input.set_text(cx, &self.explore.draft);
+            self.explore.editing &= !close;
+        } else {
+            input.set_text(cx, &self.query.tags);
+            if close {
+                self.chrome.close_overlay(true);
             }
         }
+        match result {
+            Ok(Some(post)) if explore.is_some() => self.open_search_post(cx, *post),
+            Ok(Some(post)) => self.open_library_search_post(cx, *post),
+            Err(error) => {
+                eprintln!("[developer] Opening a searched post link failed");
+                self.notices
+                    .push_back(super::imports::Notice::Error(format!(
+                        "Could not open that post: {error}"
+                    )));
+            }
+            Ok(None) => {}
+        }
+        self.area.redraw(cx);
     }
 
     pub(super) fn draw_completions(

@@ -3,7 +3,7 @@ mod render;
 
 use super::{settings::Change, Gallery, Request, AXIS_THRESHOLD};
 use crate::appearance::{
-    system_dark, Accent, Appearance, Mode, Page, Palette, Quick, Section, ACCENTS, PAGES, SECTIONS,
+    Accent, Appearance, Mode, Page, Palette, Quick, Section, ACCENTS, PAGES, SECTIONS,
 };
 use makepad_widgets::*;
 
@@ -13,6 +13,8 @@ const SAVE_ERROR: &str = "Could not save your choice. Check free disk space and 
 enum Action {
     Back,
     Navigate(usize),
+    OpenSync,
+    OpenExtra,
     Section(Section),
     Quick(Page, Quick),
     Mode(Mode),
@@ -20,6 +22,51 @@ enum Action {
     Choice(bool),
     Help,
     Continue(bool),
+}
+
+impl Action {
+    fn semantic_id(self) -> Option<u64> {
+        let offset = match self {
+            Self::Back => 0,
+            Self::Navigate(i) => 10 + i as u64,
+            Self::Section(section) => 20 + section as u64,
+            Self::Mode(mode) => 30 + mode as u64,
+            Self::Accent(accent) => 40 + ACCENTS.iter().position(|a| *a == accent)? as u64,
+            Self::Quick(page, choice) => 100 + (page as u64) * 16 + choice as u64,
+            Self::OpenSync => 200,
+            Self::OpenExtra => 201,
+            _ => return None,
+        };
+        Some(live_id!(appearance_control).0.wrapping_add(offset))
+    }
+
+    fn semantic_label(self) -> Option<String> {
+        Some(match self {
+            Self::Back => "Back to Settings".into(),
+            Self::Navigate(i) => ["Library", "Explore", "Subscriptions", "History"]
+                .get(i)?
+                .to_string(),
+            Self::Section(section) => SECTIONS.iter().find(|(s, _, _)| *s == section)?.2.into(),
+            Self::Mode(mode) => mode.label().into(),
+            Self::Accent(accent) => accent.label().into(),
+            Self::Quick(page, choice) => {
+                format!("{}: {}", quick::title(page), quick::label(page, choice))
+            }
+            Self::OpenSync => "Open Sync".into(),
+            Self::OpenExtra => "Open Extra".into(),
+            _ => return None,
+        })
+    }
+
+    fn checked(self, appearance: Appearance) -> Option<bool> {
+        match self {
+            Self::Section(section) => Some(appearance.shows(section)),
+            Self::Mode(mode) => Some(appearance.mode == mode),
+            Self::Accent(accent) => Some(appearance.accent == accent),
+            Self::Quick(page, choice) => Some(appearance.action(page) == choice),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -40,6 +87,7 @@ pub(super) struct State {
     max_offset: f64,
     strip: Rect,
     targets: Vec<(Rect, Action)>,
+    viewport: Rect,
     icon: Option<Texture>,
     drag: Option<(Vec2d, Option<bool>)>,
     wheel: Option<(f64, bool)>,
@@ -197,7 +245,9 @@ impl State {
         self.help = action == Action::Help && !self.help;
         let old = self.appearance;
         match action {
-            Action::Back | Action::Navigate(_) => return None,
+            Action::Back | Action::Navigate(_) | Action::OpenSync | Action::OpenExtra => {
+                return None
+            }
             Action::Quick(page, choice) => self.appearance.choose(page, choice),
             Action::Section(section) => self.appearance.toggle(section),
             Action::Mode(mode) => self.appearance.mode = mode,
@@ -227,8 +277,118 @@ impl State {
 }
 
 impl Gallery {
+    fn appearance_controls(&self) -> impl Iterator<Item = (u64, Rect, Action)> + '_ {
+        let visible = self.settings.open && self.settings.appearance && !self.chrome.drawer;
+        let state = &self.welcome;
+        state.targets.iter().filter_map(move |&(bounds, action)| {
+            if !visible {
+                return None;
+            }
+            let key = action.semantic_id()?;
+            let viewport = if matches!(action, Action::Accent(_)) {
+                state.strip
+            } else {
+                state.viewport
+            };
+            let bounds = if matches!(action, Action::Accent(_)) {
+                render::swatch_copies(bounds, state.strip, state.max_offset)
+                    .map(|r| r.clip((viewport.pos, viewport.pos + viewport.size)))
+                    .find(|r| r.size.x > 0. && r.size.y > 0.)?
+            } else {
+                bounds
+            };
+            let bounds =
+                bounds.clip((state.viewport.pos, state.viewport.pos + state.viewport.size));
+            (bounds.size.x > 0. && bounds.size.y > 0.).then_some((key, bounds, action))
+        })
+    }
+
+    pub(in crate::app) fn appearance_semantics(
+        &self,
+        out: &mut Vec<(u64, Option<u64>, makepad_platform::a11y_tree::Node)>,
+    ) {
+        use makepad_platform::{
+            a11y,
+            a11y_tree::{Actions, Node, Role, States, Toggle},
+        };
+        for (key, bounds, action) in self.appearance_controls() {
+            let Some(name) = action.semantic_label() else {
+                continue;
+            };
+            let toggle = match action.checked(self.welcome.appearance) {
+                Some(true) => Toggle::On,
+                Some(false) => Toggle::Off,
+                None => Toggle::None,
+            };
+            out.push((
+                key,
+                None,
+                Node {
+                    role: if matches!(action, Action::OpenSync | Action::OpenExtra) {
+                        Role::Link
+                    } else {
+                        Role::Button
+                    },
+                    name,
+                    bounds: a11y::semantic_rect(bounds),
+                    toggle,
+                    states: States::FOCUSABLE
+                        | if self.welcome.focus == Some(action) {
+                            States::FOCUSED
+                        } else {
+                            States::empty()
+                        },
+                    actions: Actions::PRESS | Actions::FOCUS,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+
+    pub(in crate::app) fn appearance_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &makepad_platform::a11y_tree::ActionRequest,
+    ) -> makepad_platform::a11y_tree::ActionResult {
+        use makepad_platform::a11y_tree::{ActionResult, Actions};
+        let Some(key) = cx.a11y.action_part_key(request.node) else {
+            return ActionResult::Unhandled;
+        };
+        let Some((_, _, action)) = self.appearance_controls().find(|(id, _, _)| *id == key) else {
+            return ActionResult::Unhandled;
+        };
+        match request.action {
+            Actions::PRESS => self.dispatch_welcome(cx, self.welcome.viewport, action),
+            Actions::FOCUS => {
+                self.welcome.focus = Some(action);
+                cx.set_key_focus(self.area);
+                self.area.redraw(cx);
+            }
+            _ => return ActionResult::Unhandled,
+        }
+        ActionResult::Handled
+    }
+
+    fn dispatch_welcome(&mut self, cx: &mut Cx, frame: Rect, action: Action) {
+        if matches!(
+            action,
+            Action::Back | Action::Navigate(_) | Action::OpenSync | Action::OpenExtra
+        ) {
+            self.settings.appearance = false;
+            match action {
+                Action::Navigate(index) => cx.action(super::settings::RootAction::Navigate(index)),
+                Action::OpenSync => cx.action(super::settings::RootAction::Backup),
+                Action::OpenExtra => cx.action(super::settings::RootAction::Extra),
+                _ => {}
+            }
+        } else if let Some(req) = self.welcome.activate(frame, action) {
+            self.request(cx, req);
+        }
+        self.area.redraw(cx);
+    }
+
     pub(super) fn palette(&self) -> Palette {
-        self.welcome.appearance.palette(system_dark())
+        self.welcome.appearance.palette(self.system_dark)
     }
 
     pub(super) fn welcome_open(&self) -> bool {
@@ -348,13 +508,8 @@ impl Gallery {
                 _ => return,
             },
         }
-        if matches!(action, Some(Action::Back | Action::Navigate(_))) {
-            self.settings.appearance = false;
-            if let Some(Action::Navigate(index)) = action {
-                cx.action(super::settings::RootAction::Navigate(index));
-            }
-        } else if let Some(req) = action.and_then(|a| s.activate(frame, a)) {
-            self.request(cx, req);
+        if let Some(action) = action {
+            self.dispatch_welcome(cx, frame, action);
         }
         self.area.redraw(cx);
     }
@@ -363,6 +518,38 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn appearance_controls_have_distinct_ids_and_reflect_choices() {
+        let appearance = Appearance::default();
+        let actions = [Action::Back, Action::OpenSync, Action::OpenExtra]
+            .into_iter()
+            .chain((0..4).map(Action::Navigate))
+            .chain(SECTIONS.map(|(section, _, _)| Action::Section(section)))
+            .chain(Mode::ALL.map(Action::Mode))
+            .chain(ACCENTS.map(Action::Accent))
+            .chain(PAGES.into_iter().flat_map(|page| {
+                page.choices()
+                    .iter()
+                    .map(move |&choice| Action::Quick(page, choice))
+            }));
+        let mut ids = std::collections::HashSet::new();
+        for action in actions {
+            assert!(ids.insert(action.semantic_id().unwrap()), "{action:?}");
+            assert!(action.semantic_label().is_some(), "{action:?}");
+        }
+        assert_eq!(
+            Action::Mode(appearance.mode).checked(appearance),
+            Some(true)
+        );
+        assert_eq!(
+            Action::Accent(appearance.accent).checked(appearance),
+            Some(true)
+        );
+        let (section, _, _) = SECTIONS[0];
+        assert_eq!(Action::Section(section).checked(appearance), Some(true));
+        assert_eq!(Action::OpenSync.checked(appearance), None);
+    }
     #[test]
     fn reading_help_cannot_change_a_covered_choice() {
         let panel = Rect {

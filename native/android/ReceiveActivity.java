@@ -5,10 +5,14 @@ import android.app.AlertDialog;
 import android.content.ContentResolver;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.util.Log;
+import android.view.WindowManager;
+import app.gooncave.android.AppLock;
 import android.webkit.MimeTypeMap;
 import android.widget.Toast;
 import java.io.File;
@@ -30,6 +34,10 @@ public final class ReceiveActivity extends Activity {
     @SuppressWarnings("deprecation")
     @Override
     protected void onCreate(Bundle state) {
+        if (AppLock.enabled(this)) {
+            getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        }
         super.onCreate(state);
         if (state != null && state.getBoolean("confirmed")) {
             Toast.makeText(this, "Sharing was interrupted. Check Library before sharing again.", Toast.LENGTH_LONG).show();

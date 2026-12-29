@@ -366,14 +366,26 @@ impl Gallery {
             return;
         };
         let message = if let Some(change) = self.trash.confirm.as_ref() {
-            change.warning()
+            match (
+                change,
+                self.detail.as_ref().and_then(|d| self.files.get(d.index)),
+            ) {
+                (super::super::trash::Change::Delete { enabled, .. }, Some(file)) => {
+                    let remote = crate::library_sources::remote_favorites(
+                        &file.sources.favorite_providers,
+                        self.accounts.sites(),
+                    );
+                    super::super::trash::viewer_delete_warning(*enabled, &remote)
+                }
+                _ => change.warning(),
+            }
         } else {
             "Remove this tag from this file?".to_string()
         };
         let (title, label) = if names.is_some() {
             ("Remove tag", "Remove")
         } else if self.trash.open {
-            ("Empty trash", "Empty trash")
+            ("Empty the trash?", "Empty trash")
         } else if self.detail.is_some() && self.trash.confirm.is_some() {
             ("Delete file", "Delete")
         } else {

@@ -8,6 +8,6 @@ npm run tauri -- icon ../desktop/icons/app-icon.png
 
 app=src-tauri/gen/android/app
 cp -R android/res "$app/src/main/"
-cp android/*.kt android/CredentialVault.java "$app/src/main/java/app/gooncave/android/"
+cp android/*.kt android/*.java "$app/src/main/java/app/gooncave/android/"
 cp android/verifier.pro "$app/"
 node scripts/configure-android.mjs

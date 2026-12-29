@@ -173,6 +173,11 @@ async fn native_vote_validates_site_post_score_and_credentials() {
     .await
     .unwrap();
 
+    assert!(matches!(
+        vote_explore_post_at(&db, "browse-only", "7", 1, "obsolete").await,
+        Err(Error::Invalid(message)) if message.contains("account changed")
+    ));
+
     for (site, post, score, expected) in [
         ("", "7", 1, "Choose a site to vote on."),
         ("browse-only", "../7", 1, "Choose a valid post to vote on."),

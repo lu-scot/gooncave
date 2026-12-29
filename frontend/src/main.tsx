@@ -15,6 +15,7 @@ import { installAppLock } from './features/app-lock/appLock';
 import { AppLockScreen } from './features/app-lock/AppLockScreen';
 import { installAndroidBack } from './lib/androidBack';
 import { applyAppearance } from './lib/appearanceTheme';
+import { installDevicePreferencesTransition } from './lib/devicePreferencesTransition';
 import { installExternalLinks } from './lib/externalLinks';
 import { listenForHaptics } from './lib/haptics';
 import { applyScreenCorner, isAndroidApp, isIos } from './lib/platform';
@@ -58,6 +59,7 @@ if (!container) {
 // fallback colours.
 applyAppearance();
 useAppearanceStore.subscribe(applyAppearance);
+installDevicePreferencesTransition();
 
 const queryClient = createQueryClient();
 

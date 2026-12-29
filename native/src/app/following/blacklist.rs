@@ -124,6 +124,8 @@ impl Gallery {
         match result {
             Err(error) => self.notices.push_back(imports::Notice::Error(error)),
             Ok(saved) => {
+                self.setup_hints.explore_blacklist = Some(saved.list.apply_to_explore);
+                self.blacklist = saved.list.tags.iter().cloned().collect();
                 s.blocked = Some(saved.list);
                 s.scrollbar.measured = None;
                 s.after_write(cx, saved.added, saved.saved, saved.undo);

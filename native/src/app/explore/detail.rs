@@ -102,10 +102,10 @@ enum Action {
 }
 
 pub(in crate::app) struct Detail {
-    pub(super) index: usize,
+    pub(in crate::app) index: usize,
     token: usize,
     pub(super) post_token: usize,
-    anchor: usize,
+    anchor: Option<usize>,
     extra_post: bool,
     pub(super) pools: pools::Pools,
     pub(super) preloading: Option<usize>,
@@ -118,18 +118,21 @@ pub(in crate::app) struct Detail {
     comments: comments::Comments,
     comments_pending: bool,
     loading: bool,
+    media_offline: bool,
     error: Option<String>,
     image: Option<(Texture, Vec2d)>,
     poster: Option<Texture>,
     video: Option<tempfile::TempPath>,
     aspect: Vec2d,
-    fullscreen: bool,
+    pub(in crate::app) fullscreen: bool,
     zoom: Zoom,
     pull: FullscreenPull,
     scroll: f64,
     overflow: f64,
     gestures: Gestures,
     hover: Option<Vec2d>,
+    /// Which arrows lead to a post, as last drawn.
+    sides: nav_arrows::Sides,
     pub(in crate::app) tag_menu: Option<tag_menu::Menu>,
     tags_expanded: bool,
     tag_toggle: Option<Rect>,
@@ -148,7 +151,29 @@ pub(in crate::app) struct Detail {
     rows: Vec<(&'static str, String)>,
 }
 
+pub(in crate::app) use comments::Comments;
+pub(in crate::app) use description::draw_missing_description;
+pub(in crate::app) use pools::{PoolAction, Pools};
+pub(in crate::app) use related::Related;
+
+pub(in crate::app) fn comments_near_screen(marker: f64, frame: Rect) -> bool {
+    const NEAR_SCREEN: f64 = 600.;
+    (frame.pos.y - NEAR_SCREEN..=frame.pos.y + frame.size.y + NEAR_SCREEN).contains(&marker)
+}
+
 impl Detail {
+    pub(super) fn hero_target(&self, frame: Rect) -> Option<Rect> {
+        self.fitted_picture(self.media_layout(frame).media)
+    }
+
+    pub(super) fn media_failed(&self) -> bool {
+        self.error.is_some() && !self.loading
+    }
+
+    pub(super) fn reconnect_thumbnails(&mut self) {
+        self.related.images.retain(|_, image| image.is_some());
+    }
+
     fn request_comments(
         &mut self,
         post: &Post,
@@ -156,12 +181,10 @@ impl Detail {
         frame: Rect,
         generation: usize,
     ) -> Option<Request> {
-        const NEAR_SCREEN: f64 = 600.;
         if self.comments_pending
             || self.comments.result.is_some()
             || post.comment_count == Some(0.)
-            || marker > frame.pos.y + frame.size.y + NEAR_SCREEN
-            || marker < frame.pos.y - NEAR_SCREEN
+            || !comments_near_screen(marker, frame)
         {
             return None;
         }
@@ -198,7 +221,7 @@ impl Detail {
             index,
             token,
             post_token: token,
-            anchor: index,
+            anchor: Some(index),
             extra_post: false,
             pools: Default::default(),
             preloading: None,
@@ -211,6 +234,7 @@ impl Detail {
             comments: Default::default(),
             comments_pending: false,
             loading: false,
+            media_offline: false,
             error: None,
             image: None,
             poster,
@@ -226,6 +250,7 @@ impl Detail {
             overflow: 0.,
             gestures: Gestures::default(),
             hover: None,
+            sides: [false; 2],
             tag_menu: None,
             tags_expanded: false,
             tag_toggle: None,
@@ -425,6 +450,7 @@ impl Detail {
         event: &Event,
         area: Area,
         frame: Rect,
+        edge: Rect,
         double_tap: crate::viewer::DoubleTap,
         fullscreen_actions: bool,
         pull_fullscreen: bool,
@@ -436,7 +462,7 @@ impl Detail {
             }
         }
         let layout = self.media_layout(frame);
-        let media = layout.media;
+        let media = if self.fullscreen { edge } else { layout.media };
         let center = media.pos + media.size * 0.5;
         if let Event::Scroll(e) = event {
             if self.menu_open {
@@ -650,10 +676,11 @@ impl Detail {
                     if self.comments.tap(cx, e.abs) {
                         self.comments = Default::default();
                     }
-                } else if !e.device.is_touch() && media.contains(e.abs) && e.tap_count == 1 {
-                    if let Some(direction) = arrow_at(media, e.abs, self.fullscreen) {
-                        return Some(Action::Step(direction));
-                    }
+                } else if let Some(direction) = (!e.device.is_touch() && !self.fullscreen)
+                    .then(|| nav_arrows::at(media, e.abs, self.sides))
+                    .flatten()
+                {
+                    return Some(Action::Step(direction));
                 } else if media.contains(e.abs) && e.tap_count == 2 && self.video.is_none() {
                     self.zoom = self.zoom.double_tap(
                         &mut self.fullscreen,
@@ -700,26 +727,13 @@ pub(super) fn adjacent_remote(
     }
 }
 
-fn arrow_at(media: Rect, point: Vec2d, fullscreen: bool) -> Option<isize> {
-    let edge = (media.size.x * 0.15).min(80.);
-    if fullscreen || !media.contains(point) {
-        None
-    } else if point.x < media.pos.x + edge {
-        Some(-1)
-    } else if point.x >= media.pos.x + media.size.x - edge {
-        Some(1)
-    } else {
-        None
-    }
-}
-
 pub(super) fn video_ext(ext: &str) -> bool {
     ["mp4", "webm", "m4v", "mov"]
         .iter()
         .any(|known| known.eq_ignore_ascii_case(ext))
 }
 
-fn media_request(post: &Post) -> Option<(MediaKind, &str)> {
+pub(super) fn media_request(post: &Post) -> Option<(MediaKind, &str)> {
     if let Some(file) = post.file_url.as_deref() {
         let path = file.split(['?', '#']).next().unwrap_or(file);
         let ext = path.rsplit_once('.').map(|(_, ext)| ext);
@@ -749,11 +763,42 @@ fn media_request(post: &Post) -> Option<(MediaKind, &str)> {
 }
 
 impl Gallery {
+    fn can_step_explore_detail(&self, detail: &Detail, direction: isize) -> bool {
+        if !matches!(direction, -1 | 1) {
+            return false;
+        }
+        if let Some(grid) = &self.explore.collection {
+            return !detail.pools.busy && grid.neighbor(direction).is_some();
+        }
+        if let Some(anchor) = &self.explore.library_anchor {
+            return self.can_step_from_library_anchor(anchor, direction);
+        }
+        let Some(anchor) = detail.anchor else {
+            return false;
+        };
+        adjacent_stacked(
+            self.explore.search_posts(),
+            self.explore.stacks.as_ref(),
+            anchor,
+            direction,
+            &self.explore.selection,
+        )
+        .is_some()
+            || (direction > 0 && (self.explore.next.is_some() || self.explore.loading))
+    }
+
     pub(in crate::app) fn open_explore_detail(&mut self, cx: &mut Cx, index: usize) {
+        self.prepare_explore_hero(index);
         let Some(post) = self.explore.posts.get(index) else {
             return;
         };
         if self.explore.history() && post.site_id == super::local_history::LIBRARY_SITE {
+            if super::local_history::unavailable(post, self.offline) {
+                self.notices
+                    .push_back(imports::Notice::Error(worker::OFFLINE_ORIGINAL.to_owned()));
+                self.area.redraw(cx);
+                return;
+            }
             if !self.local_history_file_hidden(post) {
                 let id = post
                     .library_file_id
@@ -819,6 +864,7 @@ impl Gallery {
             self.explore.detail_sequence = self.explore.detail_sequence.wrapping_add(1);
             d.token = self.explore.detail_sequence;
             d.loading = true;
+            d.media_offline = self.offline;
             d.error = None;
             let req =
                 Request::ExploreDetailMedia(self.explore.generation, d.token, url.to_owned(), kind);
@@ -841,6 +887,7 @@ impl Gallery {
             return;
         };
         d.loading = false;
+        let retry = result.is_err() && d.media_offline && !self.offline;
         match result {
             Ok(Media::Image(buffer)) => {
                 let size = dvec2(buffer.width as f64, buffer.height as f64);
@@ -851,6 +898,9 @@ impl Gallery {
                 eprintln!("[developer] Could not load the Explore post media");
                 d.error = Some(error);
             }
+        }
+        if retry {
+            self.request_explore_detail(cx);
         }
         self.area.redraw(cx);
     }
@@ -900,6 +950,7 @@ impl Gallery {
                 None
             }
             Target::Shortcut => detail.shortcut_tap(self.area.rect(cx), start, end),
+            Target::Arrow(direction) => Some(Action::Step(direction)),
             Target::Toggle | Target::Center => unreachable!(),
         };
         self.apply_explore_detail_action(cx, action);
@@ -910,6 +961,12 @@ impl Gallery {
     }
 
     fn step_explore(&mut self, cx: &mut Cx, step: isize, load_more: bool) {
+        if self.explore.collection.is_none() {
+            if let Some(anchor) = self.explore.library_anchor.clone() {
+                self.step_from_library_anchor(cx, &anchor, step);
+                return;
+            }
+        }
         let Some(d) = &mut self.explore.detail else {
             return;
         };
@@ -917,11 +974,12 @@ impl Gallery {
             self.step_pool(cx, step);
             return;
         }
+        let Some(anchor) = d.anchor else { return };
         let listed = self.explore.posts.len() - usize::from(d.extra_post);
         if let Some(index) = adjacent_stacked(
             &self.explore.posts[..listed],
             self.explore.stacks.as_ref(),
-            d.anchor,
+            anchor,
             step,
             &self.explore.selection,
         ) {
@@ -946,6 +1004,8 @@ impl Gallery {
         } else {
             None
         };
+        let frame = self.area.rect(cx);
+        let edge = self.edge_frame(frame);
         let Some(d) = &mut self.explore.detail else {
             return;
         };
@@ -953,12 +1013,11 @@ impl Gallery {
             self.area.redraw(cx);
             return;
         }
-        let frame = self.area.rect(cx);
         if matches!(event, Event::Resume) && matches!(d.comments.result, Some(Err(_))) {
             d.comments = Default::default();
             self.area.redraw(cx);
         }
-        let action = if matches!(event, Event::BackPressed { .. })
+        let action = if event.back_pressed()
             || shortcut == Some(ShortcutAction::Close)
             || (d.menu_open && dismiss_requested(event))
         {
@@ -979,6 +1038,7 @@ impl Gallery {
                 event,
                 self.area,
                 frame,
+                edge,
                 self.settings.double_tap,
                 self.settings.fullscreen_actions,
                 self.settings.pull_fullscreen
@@ -1006,12 +1066,14 @@ impl Gallery {
         }
     }
     fn apply_explore_detail_action(&mut self, cx: &mut Cx, action: Option<Action>) {
+        let returns_to_library = self.explore.returns_to_library();
         let Some(d) = &mut self.explore.detail else {
             return;
         };
         match action {
             Some(Action::Pool(action)) => self.pool_action(cx, action),
             Some(Action::Related(index)) => self.open_related(cx, index),
+            Some(Action::Close) if returns_to_library => self.close_explore(cx),
             Some(Action::Close) => self.close_explore_detail(cx),
             Some(Action::Step(step)) => self.explore_detail_step(cx, step),
             Some(retry @ (Action::RetryText | Action::RetryFull)) => {
@@ -1120,23 +1182,7 @@ fn info_rows(post: &Post) -> Vec<(&'static str, String)> {
         rows.push(("Posted:", info::local_date_time(date)));
     }
     if let Some(rating) = &post.rating {
-        let lower = rating.to_lowercase();
-        let display: String = match lower.as_str() {
-            "s" if post.engine == "danbooru" => "Sensitive".into(),
-            "s" => "Safe".into(),
-            "g" => "General".into(),
-            "q" => "Questionable".into(),
-            "e" => "Explicit".into(),
-            other => {
-                let mut chars = other.chars();
-                chars
-                    .next()
-                    .into_iter()
-                    .flat_map(char::to_uppercase)
-                    .chain(chars)
-                    .collect()
-            }
-        };
+        let display = info::rating_label(rating, &post.engine);
         if !display.is_empty() {
             rows.push(("Rating:", display));
         }
@@ -1233,6 +1279,8 @@ impl Gallery {
         };
         let colors = self.palette();
         let post = &self.explore.posts[detail.index];
+        let offline_image =
+            self.offline && matches!(media_request(post), Some((MediaKind::Image, _)));
         let mut detail = self.explore.detail.take().unwrap();
         detail.shortcut = match self.welcome.appearance.action(Page::Post) {
             Quick::Vote
@@ -1247,7 +1295,7 @@ impl Gallery {
             choice => choice,
         };
         let layout = detail.media_layout(frame);
-        let media = layout.media;
+        let media = self.media_frame(layout);
         detail.tag_targets.clear();
         detail.copy = None;
         detail.link = None;
@@ -1257,11 +1305,17 @@ impl Gallery {
         let gutter = detail.gutter(frame);
         layout.draw_background(
             cx,
-            frame,
+            if detail.fullscreen { media } else { frame },
             colors,
             &mut self.surface,
             &mut self.account_card_surface,
         );
+        if detail.video.is_some() {
+            let (bounds, _) = detail.pull.picture(cx, media, detail.fullscreen, frame.size.y);
+            self.video_bounds = Some(bounds);
+            self.surface.color = Vec4f::from_u32(0x000000ff);
+            self.surface.draw_abs(cx, bounds);
+        }
         if detail.video.is_none() {
             if let Some(texture) = detail
                 .image
@@ -1291,12 +1345,16 @@ impl Gallery {
                         },
                         Layout::default(),
                     );
-                    self.picture.draw_abs(cx, picture);
+                    if !self.page_motion.hero_active() {
+                        self.picture.draw_abs(cx, picture);
+                    }
                     cx.end_turtle();
                 }
             } else {
                 let text = if detail.loading {
                     "Loading…"
+                } else if detail.error.is_some() && offline_image {
+                    "This picture is not saved on this device. It loads when you reconnect."
                 } else if detail.error.is_some() {
                     "This post's media could not be loaded."
                 } else {
@@ -1320,7 +1378,16 @@ impl Gallery {
         let left = media.pos.x;
         let width = media.size.x;
         if !detail.fullscreen {
-            if let Some(error) = detail.full_error.as_ref().or(detail.error.as_ref()) {
+            let media_error = detail.error.as_ref().filter(|_| !offline_image);
+            if offline_image && detail.error.is_some() && detail.poster.is_some() {
+                self.info_value.draw_abs(
+                    cx,
+                    dvec2(left, y + 3.),
+                    "This picture is not saved on this device. It loads when you reconnect.",
+                );
+                y += 28.;
+            }
+            if let Some(error) = detail.full_error.as_ref().or(media_error) {
                 self.info_value.color = Vec4f::from_u32(colors.destructive);
                 for line in chrome::notice_lines(error, width, |line| {
                     tags::measure(cx, &mut self.info_value, line)
@@ -1445,34 +1512,12 @@ impl Gallery {
             }
             detail.draw_scrollbar(self, cx, frame);
         }
-        if let Some(dir) = detail
-            .hover
-            .and_then(|mouse| arrow_at(media, mouse, detail.fullscreen))
-            .filter(|dir| {
-                if let Some(grid) = &self.explore.collection {
-                    return grid.neighbor(*dir).is_some();
-                }
-                let listed = self.explore.posts.len() - usize::from(detail.extra_post);
-                adjacent_stacked(
-                    &self.explore.posts[..listed],
-                    self.explore.stacks.as_ref(),
-                    detail.anchor,
-                    *dir,
-                    &self.explore.selection,
-                )
-                .is_some()
-                    || (*dir > 0 && (self.explore.next.is_some() || self.explore.loading))
-            })
-        {
-            let (x, glyph) = if dir < 0 {
-                (media.pos.x + 20., "‹")
-            } else {
-                (media.pos.x + media.size.x - 29., "›")
-            };
-            self.title
-                .draw_abs(cx, dvec2(x, media.pos.y + media.size.y * 0.5 - 16.), glyph);
-        }
+        detail.sides = [-1, 1]
+            .map(|side| !detail.fullscreen && self.can_step_explore_detail(&detail, side));
         let overlay = detail.video.is_some().then(|| self.begin_video_overlay(cx));
+        if !detail.fullscreen {
+            self.draw_nav_arrows(cx, media, detail.sides, detail.video.is_some(), None);
+        }
         self.draw_media_buttons(cx, layout);
         self.draw_post_shortcut(cx, frame, &detail);
         let actions = crate::app::video_overlay::Actions {
@@ -1495,6 +1540,16 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reconnect_retries_only_failed_media_without_an_active_request() {
+        let mut detail = Detail::new(0, 0, &fixture(), None, false);
+        assert!(!detail.media_failed());
+        detail.error = Some("offline".into());
+        assert!(detail.media_failed());
+        detail.loading = true;
+        assert!(!detail.media_failed());
+    }
     use serde_json::json;
 
     fn fixture() -> Post {
@@ -1586,7 +1641,7 @@ mod tests {
         extra.remote_id = "70".into();
         state.posts.push(fixture());
         let mut detail = Detail::new(1, 7, &extra, None, false);
-        detail.anchor = 0;
+        detail.anchor = Some(0);
         detail.extra_post = true;
         state.posts.push(extra.clone());
         state.detail = Some(detail);
@@ -1602,7 +1657,7 @@ mod tests {
         let saved = state.remove_extra_post().unwrap();
         state.posts.push(extra);
         state.restore_extra_post(saved);
-        assert_eq!(state.detail.as_ref().unwrap().anchor, 0);
+        assert_eq!(state.detail.as_ref().unwrap().anchor, Some(0));
         assert!(state.remove_extra_post().is_none());
         assert_eq!(state.posts.len(), 3);
     }
@@ -1833,16 +1888,7 @@ mod tests {
     }
 
     #[test]
-    fn overlay_keeps_arrows_inside_the_media_and_rejects_non_web_links() {
-        for width in [390., 1024.] {
-            let media = within(dvec2(16., 20.), width, 300.);
-            assert_eq!(arrow_at(media, dvec2(32., 152.), false), Some(-1));
-            assert_eq!(arrow_at(media, dvec2(width + 1., 152.), false), Some(1));
-            assert_eq!(arrow_at(media, dvec2(width / 2., 152.), false), None);
-            assert_eq!(arrow_at(media, dvec2(32., 350.), false), None);
-            assert_eq!(arrow_at(media, dvec2(32., 152.), true), None);
-            assert_eq!(arrow_at(media, dvec2(width + 1., 152.), true), None);
-        }
+    fn only_web_links_open() {
         assert!(valid_link("https://example.invalid/post#12"));
         assert!(!valid_link("javascript://example.invalid/post"));
         assert!(!valid_link("https://user@example.invalid"));

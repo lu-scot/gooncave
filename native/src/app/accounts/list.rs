@@ -102,7 +102,7 @@ const ACCOUNT_LOGOS: &[(&[&str], LogoAsset)] = &[
 pub(in crate::app) struct ListLayout {
     pub rows: Vec<(Rect, usize)>,
     pub add: Option<Rect>,
-    pub(super) favorites: Vec<(Rect, favorites::Action)>,
+    pub(super) favorites: Vec<(Rect, favorites::Action, &'static str)>,
     pub end: f64,
 }
 
@@ -372,12 +372,24 @@ impl Gallery {
         self.info_value
             .draw_abs(cx, dvec2(left + 25., top + 3.), back);
         self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
-        let title = ellipsize(cx, &mut self.info_title, &title.to_uppercase(), body.size.x);
+        let chip_space = if self.offline {
+            self.offline_badge_width(cx) + 8.
+        } else {
+            0.
+        };
+        let title = ellipsize(
+            cx,
+            &mut self.info_title,
+            &title.to_uppercase(),
+            body.size.x - chip_space,
+        );
+        let title_width = measure(cx, &mut self.info_title, &title);
         let previous = self.info_title.color;
         self.info_title.color = Vec4f::from_u32(colors.foreground);
         self.info_title
             .draw_abs(cx, dvec2(left, body.pos.y - 39.), &title);
         self.info_title.color = previous;
+        self.draw_offline_badge(cx, dvec2(left + title_width + 8., body.pos.y - 42.));
         back_hit
     }
 

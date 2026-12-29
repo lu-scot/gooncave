@@ -234,6 +234,7 @@ fn routes(database: Database) -> Router {
     Router::new()
         .route("/health", get(|| async { Json(json!({"status": "ok"})) }))
         .route("/device", get(profile))
+        .merge(crate::device_preferences::routes())
         .route(
             "/settings/{section}",
             get(read_settings).put(update_settings),

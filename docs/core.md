@@ -19,6 +19,20 @@ and check older favorite links. The owner cancels its tasks on drop and
 waits for cancellation during an orderly shutdown before the final sync flush.
 The existing service checks determine when downloads are needed.
 
+On Linux, opening an existing desktop profile by path uses its root database,
+originals and thumbnails. Builds of the Electron shell with library locking
+check the same lock. Close older desktop builds before opening their library
+in the native window.
+Fresh preview profiles use the database below `data/`. Native display
+preferences are stored below `data/` in both layouts. Opening a profile with
+databases in both locations requires choosing a profile with one database.
+
+The native Library uses `duplicate_scan_status` and `start_duplicate_scan`
+to share the HTTP duplicate scan job in process. Status includes the previous
+result while a scan runs and marks completed results stale when the library
+changes. Starting a running job returns `busy` with its state. The Library can
+keep its current tile positions until the next visit while the scan runs.
+
 ## Android device storage and sync
 
 The activity and the scheduled job share the same process database. Android
@@ -29,6 +43,11 @@ only on an unmetered connection. A cold wake consumes the favorites queue
 without waiting for a window. An interrupted sync compares local changes
 again before uploading. Foreground
 and background downloads share a guard against duplicate transfers.
+The native Android window and the scheduled job use the same private
+database and share its file lock. The job starts the core from the Android
+application context. A window that opens during a cold pass waits for that
+pass to hand over the favorites queue.
+See [ADR 0019](../adr/0019-native-android-background-sync.md).
 
 New site logins, cookies, SauceNAO keys and sync credentials use a device-only
 Android Keystore key. Existing test builds can still read older unsealed rows.
@@ -38,6 +57,14 @@ The app lock uses a separate Keystore key for PIN verification. Android
 covers the library until it reads the native lock state, even on a fresh
 WebView origin. A cold start or five minutes away requires unlocking when
 the lock is enabled. The lock does not encrypt media files.
+The native Android client reads the same PIN format through its Android
+bridge. An opaque Android cover stays in place until the native client has
+drawn its lock screen or the device has confirmed access. The code and
+biometric switches can be enabled independently in Settings → Extra → Privacy.
+
+When Android rotates the native window, the activity recreates its drawing
+surface to allocate buffers for the new window size.
+The open screen and fullscreen view stay in the same activity.
 
 ## Available behavior
 
@@ -45,8 +72,12 @@ The app opens the gallery without login. It shows the pictures and videos
 in the library folder, with thumbnails, the file detail, stars and deletion.
 You can add tags and categories to files, remove tags, and search with booru
 syntax. Autocomplete uses the active library's canonical tags. Appearance
-stays on the device in browser storage. Extra settings, keyboard shortcuts
-and the blacklist are saved in SQLite. Explore searches the nine booru engines;
+stays on the device. Electron and the mobile WebView save it in browser
+storage. A transition build also records appearance, setup suggestions,
+Library order, Explore's unread filter, the dismissed release notice and
+video volume and mute in the local SQLite database. Makepad reads that record when it first opens
+the same library. See [ADR 0020](../adr/0020-native-device-preferences.md).
+Extra settings, keyboard shortcuts and the blacklist are saved in SQLite. Explore searches the nine booru engines;
 Accounts configures their addresses and device-only credentials. Favorites import and remote add/remove work for e621/e926, Danbooru,
 Gelbooru/Rule34, FurAffinity and Szurubooru. Remote votes work on e621/e926,
 Danbooru and Szurubooru. e621-type sites are read in both post formats of
@@ -119,7 +150,12 @@ changed, and removes rows of files that are gone. Symbolic links are skipped. Fi
 `mp4 mov avi mkv webm wmv flv m4v`.
 
 Media is read with `ffmpeg` and `ffprobe`, which must be on `PATH`. The GNOME
-51 runtime of the Flatpak includes both. Thumbnails fit a 400-pixel box;
+51 runtime of the Flatpak includes both. FFmpeg decodes with at most four threads
+(`DECODE_THREADS`): its default is one per processor, and each holds its own
+frames. On a 22-thread computer, four 4K clips sampled at once took 1784 MiB
+with the default and 755 MiB with four threads, for identical frames and
+4.2 seconds instead of 3.7. Two threads took 544 MiB and 5.6 seconds.
+Thumbnails fit a 400-pixel box;
 pictures narrower than 1:2 are cropped to 1:2 from the top. Local GIFs get
 a JPEG poster and a silent preview of up to 120 frames. Desktop encodes
 VP9 WebM and iPhone encodes H.264 MP4. Android streams decoded frames into
@@ -135,6 +171,16 @@ Provider downloads for GIF previews, still thumbnails and picture comparisons
 use the library's private temporary directory. Android denies the app write
 access to the system default `/data/local/tmp`. The downloaded source is
 removed after use and a preview alone leaves the original marked remote.
+The native grids reuse these previews and the same provider cache as the web
+grids. They use at most six animated tiles within 64 logical pixels of the
+viewport and load at most two motion previews at a time. Reduced motion keeps
+the poster. Scrolling past the margin or leaving the grid releases playback
+and cancels pending loads. Offline Library tiles can play cached previews or
+make them from a local original.
+Library tiles request the original only when Play is pressed. The tile and
+the detail viewer share the native original lookup. When both hold the
+same file, the worker releases its on-demand download after the last view
+closes. Each playing tile has its own muted playback session.
 Library and Explore attach the preview
 near the viewport. The poster stays available for reduced motion and when
 the video cannot play. Video files get a still frame chosen near the middle.
@@ -233,6 +279,7 @@ when the files reach the library, with or without a connected folder.
 Records that need a site removed on this device wait too. The page tells how
 an import is going, and never how many records wait: that count is in the log
 on Settings → Report issue.
+The native preview applies the imported Trash setting without a restart.
 Backup files and the folder's snapshot are read one record at a time into a
 temporary table, so an import of 760,000 records stays under 100 MB. Of the
 snapshot, only the records newer than this device's are then held in memory
@@ -311,6 +358,7 @@ each link and brings it into view, while the footer stays visible.
 | `GET /update/install` | `{ "state": "idle" \| "installing" \| "ready" \| "notReadyYet" \| "failed" }`, with `percent` while installing. HTTP 501 where the app cannot install updates |
 | `POST /update/install` | Starts the install unless one runs or has finished; answers like the GET |
 | `POST /update/restart` | Closes the app and opens the installed version once, even on repeated requests; refused unless the state is `ready` |
+| `PUT /device/preferences/transition` | Saves the legacy shell's device-only appearance, setup choices, Library order, Explore unread filter, dismissed release notice and video sound. Missing fields preserve their last exported values. The response is `{ "ok": true }`. |
 | `GET/PUT /settings/explore` | `recentSearches`: up to 20 Explore searches, newest first, 1–2000 characters each; shared between devices |
 | `POST /explore/gallery-matches` | `posts` (at most 100: `key`, signed `matchPreviewUrl`, `width`, `height`, `fileExt`) → `keys` of posts whose picture is a library favorite. Empty unless the duplicate policy is `favorite_all`; unsigned links, GIFs, videos and failed downloads are left out |
 | `POST /explore/copies` | `posts` (at most 100) and `earlier` (at most 5000, the posts already in the grid), each `key`, signed `matchPreviewUrl`, `width`, `height`, `fileExt`, `uploader` → `copies`: pairs `[key, otherKey]` where a post of `posts` shows the picture of a post of `earlier` or of one before it in `posts`. Two posts of one uploader on one site are not compared. Each picture's samples are kept in the cache, so an earlier post is not downloaded again. The comparison stops after 2.5 seconds; pictures not read by then are in no pair, and the log says how many |
@@ -513,6 +561,11 @@ The first build downloads the GNOME 51 SDK and the Rust extension, about
 are faster. Delete it to free the space; the next build recreates it.
 
 ## Explore engines
+
+The native search box matches pasted post links against enabled sites and
+engine-specific post paths. It uses the configured site ID and post ID for
+the lookup. Offline, the lookup reads saved post data. If the search text or
+view changes while the lookup is in flight, its result is discarded.
 
 When an Explore search is cancelled, the frontend stops the slow-site and
 timeout timers for each request immediately. A provider that ignores the
@@ -777,8 +830,9 @@ file is written before its row and removed before it, so a crash leaves at
 most a row without a file, which the next read forgets.
 
 Without a network the app still asks the core for Explore, Subscriptions and
-Pools: every site fails, so the core answers each request from the cache when
-it holds a copy. A page with nothing kept asks to reconnect.
+Pools. The native client reads saved pool pages directly when offline. A page
+with nothing kept asks to reconnect. If a pool page contains a post outside
+its ordered list, the core returns an error for that page.
 
 Opening a post in Explore also asks for the tags, description and related
 posts of the previous and next post. Pictures from the core are sent without
@@ -902,11 +956,26 @@ with `node --test activity/worker.test.mjs` on Node 24.
 
 ## Native Library development
 
+Library and online Explore share six automatic thumbnail-motion slots.
+The grid retains candidates within 64 logical pixels above and below the
+viewport. Leaving that range, switching pages, pausing the app or enabling
+reduced motion releases the player and cancels pending work. A poster remains
+visible until the first video texture arrives. GIF frames are requested one
+at a time using their decoded delays, and the worker stops when its sender
+is dropped. Explicit video playback replaces motion on that tile.
+
 The experimental Rust client calls `files::list_files` directly. The HTTP
 handler delegates to the same function so both clients use the same search,
 trash exclusions, ordering and pagination. The native client reads 200 rows
 at a time, matching the web gallery. Its tests open a temporary database
 without binding a port. Run `cargo test -p gooncave-native`.
+
+`files::saved_source_text` reads descriptions already cached for a file's
+enabled source sites. It returns `None` for a missing file and an empty list
+when no description or title was saved. `saved_post_text` reads the same
+site-and-post cache for an Explore post. Neither operation starts a request
+or refreshes stale entries. `files::load_source_text` shares the HTTP route's
+online source-text loader and normal cache revalidation behavior.
 
 On macOS with Xcode and the Rust target `aarch64-apple-ios`, run
 `bash native/ios/build-unsigned-ipa.sh /absolute/path/GoonCave-preview.ipa`
@@ -928,6 +997,8 @@ enables it per device. Keyboard, pointer, touch and scroll activity reset
 the same three-second quiet period as interactive HTTP requests.
 The Android activity reports metering changes while started. Mobile
 clients wait for an unmetered network before downloading videos and GIFs.
+Both Android clients use the same local audio decoder so a video with sound
+can be replaced only when the replacement's soundtrack matches.
 
 The native tag menu reads normalized subscription names through
 `subscription_tags`. The `set_tag_subscription` operation reuses the saved
@@ -950,6 +1021,12 @@ before showing the page. A matching checksum, a source link, or a
 matching preview adds the copy to the first group it matches. The
 first post sets the tile's size, position, and date. The source badges
 switch the active copy, and Previous and Next step between groups.
+
+The Explore heading reads per-site totals through the same provider
+operation and cache as the web renderer. Totals load alongside the first
+page without delaying the grid. A site with an unknown total contributes
+its loaded posts. The count adds a plus sign when more can load. Offline
+searches read saved totals, and Subscriptions has no search count.
 The separate Matching images policy Keep every favorite is off by default.
 With that policy enabled, Explore checks newly loaded posts against the
 Library's saved favorites and other copies already in the feed. Gallery
@@ -1131,6 +1208,10 @@ Subscription settings use the shared watchlist, search and pool operations.
 Removing a search records the following entries so Undo can reinsert it
 before the next surviving search while preserving intervening edits.
 
+The native viewer animates changes to and from fullscreen over 250 ms,
+starting at the last displayed position even when the direction reverses.
+Reduced motion switches directly to the new layout.
+
 Library and Explore use the same picture double-tap rule. A zoomed
 picture resets first. Otherwise a double tap enters fullscreen, where
 the next one zooms 2.5 times at the tapped point or exits according to
@@ -1197,6 +1278,13 @@ The native Settings menu opens Accounts, Subscriptions, Matching images,
 Blacklist, Trash and Extra. Settings rows use the selected palette for
 their background, hover and keyboard focus. Confirmation buttons use
 the accent for ordinary choices and red for destructive operations.
+Screen readers can open visible configured sites, use the favorites controls,
+add a site, go back and read the explanations on account help buttons.
+Account help is anchored to its question mark. Hover with a mouse or tap
+on a touchscreen. The help panel leaves the positions of the form rows fixed.
+On Linux with only a Wayland display, the app reads GNOME's text scale from
+the desktop portal and applies it to the window layout. On X11 the display
+DPI already includes that scale. Both use the native-size rendering buffer.
 Subscriptions and Blacklist share the list editor. Its fields use the
 muted surface so placeholder text stays legible in both themes. Active
 targets and selected sites use the chosen accent. Close text
@@ -1280,6 +1368,13 @@ minus the menu and page padding, as in Electron with window controls.
 The loading wave requests frames only while it is visible. Makepad's
 reduced-motion flag keeps the wave centered and still.
 
+Native detail pages rise into view over 400 ms. Settings sections slide in
+and back over 400 ms, and changing a Library picture slides the next view
+over 220 ms. A loaded Library or Explore still-image thumbnail flies to
+its detail position when its dimensions are known. Reduced motion skips
+these page transitions. The fullscreen control also animates pictures and
+video playback between the detail slot and the screen edges.
+
 The native drawer and search panel use the gesture rules from
 `fingerOpening.ts` and `edgeSwipeBack.ts`. After 8 logical pixels of travel,
 a drawer swipe must lead vertical movement by a factor of two. Search
@@ -1307,6 +1402,16 @@ textures from the previous viewport until the new page arrives. It matches
 them by full file digest, since a different file can now occupy the same
 tile index. Refresh discards the previous textures.
 
+Library source badges reuse favorite site IDs and completed source matches
+from the file page. The account list supplies site names and icons for the
+whole grid. Favorite sites take precedence when a scan reports the same
+source. Up to three icons are shown from the accepted matches and favorites.
+
+Explore uses the same muted tile player and seek controls as Library. Play
+downloads a remote video through the existing video cache, with at most two
+tile downloads running concurrently. The tile owns the temporary file until
+it leaves the retained viewport, changes source or leaves the feed.
+
 The native grid stores selection by file ID. A primary press lasting 500 ms
 selects a tile and consumes the release. Movement beyond 10 logical pixels,
 a second pointer, scrolling or suspension cancels a pending hold. Select all
@@ -1317,6 +1422,9 @@ border. The outline, joins and check marks use the selected accent.
 Cutouts use the page colour. Notifications and the new-posts button use the current accent and its contrasting text colour. Reduced motion skips the transition. The action bar measures its
 buttons before choosing between a row and a menu. Keyboard and pointer
 input use the same list of visible actions.
+The Library and History selection bars expose those actions to accessibility
+clients using the same bounds and action routing as pointer input. Opening
+Actions exposes the menu items and keeps Cancel available.
 
 The tag prompt draws over the current Library layout. Its bounds position
 the platform text input and determine which touches dismiss or submit the
@@ -1339,6 +1447,8 @@ and Space activates the focused button.
 
 The native worker serializes batch edits with scans and imports. It calls
 `add_manual_tag`, `suppress_file_tags` and `files::change_star` directly.
+On an orderly quit, the native worker finishes queued imports, batch edits and
+trash changes before stopping sync.
 The HTTP handlers use these same operations for aliases, provider tag
 suppression, explicit re-adds and the 24-hour voting cooldown. The worker
 continues after a file fails and keeps only failed IDs for a retry. The
@@ -1443,7 +1553,10 @@ to avoid a busy loop on files with missing or very short frame durations.
 Local videos open in the same window. Closing the viewer or changing files
 stops the old player. Before each Library or Explore playback, the player
 controls receive the saved `extra.videoSkipSeconds` value. The side
-double-tap gestures and skip buttons use the same interval. The native crate pins Makepad 2 from Git because the
+double-tap gestures and skip buttons use the same interval. The player
+applies the device's last volume and mute choices before preparing a video.
+Library and Explore save both choices together in the local database.
+The native crate pins Makepad 2 from Git because the
 published 1.0 video widget only runs on physical Android devices. The Linux
 player uses GStreamer for WebM and Makepad's MP4 session for MP4, MOV and
 M4V. The latter can select the software H.264 decoder on systems where the
@@ -1458,7 +1571,28 @@ Photos nor Videos is selected the worker returns an empty page without
 querying SQLite. Newest uses the same gallery date as the web UI. The
 random order keeps one seed across pages. Most stars is only available
 with stars enabled. Changing the query invalidates pending pages and
-thumbnails together, including errors from older requests. The native client stores only the order in the local
+thumbnails together, including errors from older requests. On Linux and
+Android, the native client reads network availability from the operating
+system. The Library limits results to local files while offline without
+changing the Downloaded filter. If a viewer is open, it keeps its current
+file and applies the filter on return to the grid. Empty Explore feeds and
+pools offer Show downloaded files. Opening a local file resolves its
+existing path while offline. Description and Comments read only saved
+source data until the device reconnects. File Info reads the first available
+source metadata saved with the favorite, including rating and score, from
+the local database. Library uses the same comment
+cache and formatting as Explore. It requests comments when the section
+is within 600 logical pixels of the visible window. When several posts
+were saved to the same file, select a source above the comments.
+The Library opens the local copy of a related post when available. It
+keeps the original position for Previous and Next. Opening a remote
+post or a pool from Library uses the Explore viewer. Back returns to the
+Library grid or to the pool when a page was opened from its grid.
+The related strip and pool navigator share the drawing and source caches
+used by Explore. Native Explore uses cache-only reads for remote pages,
+previews and metadata while the device reports that it is offline.
+
+The native client stores only the order in the local
 `imagesearch.gallerySort` setting. It does not sync that setting. Each
 launch in random order generates a new seed. If stars are disabled, a saved
 Most stars order opens as Newest.

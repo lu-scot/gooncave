@@ -1,5 +1,15 @@
 use super::*;
 
+/// Joins labels the way the React page does: "A or B", "A, B, or C".
+fn or_list(labels: &[&str]) -> String {
+    match labels {
+        [] => String::new(),
+        [one] => (*one).to_owned(),
+        [first, second] => format!("{first} or {second}"),
+        [rest @ .., last] => format!("{}, or {last}", rest.join(", ")),
+    }
+}
+
 impl Gallery {
     pub(in crate::app) fn draw_settings_file_sources(&mut self, cx: &mut Cx2d, frame: Rect) {
         let colors = self.palette();
@@ -16,11 +26,28 @@ impl Gallery {
         let x = body.pos.x;
         let width = body.size.x;
         let mut at = dvec2(x, body.pos.y - panel.scroll);
+        let no_sites = panel
+            .data
+            .as_ref()
+            .is_some_and(|d| d.overview.sources.is_empty());
+        let unavailable = panel.data.is_some() && !panel.available() && !panel.targets().is_empty();
+        if unavailable || no_sites {
+            let text = if unavailable {
+                "No preferred site is enabled. Choose Any site or"
+            } else {
+                "Enable a site to find sources."
+            };
+            at.y += self.settings_paragraph(cx, x, at.y, width, text, colors.muted_foreground)
+                + 4.;
+            let link = self.settings_link(cx, at, "Configure accounts");
+            panel.controls.push((link, Action::Accounts));
+            at.y += link.size.y + 16.;
+        }
         self.info_title.color = Vec4f::from_u32(colors.foreground);
         self.info_title.draw_abs(cx, at, "Automatic search");
         at.y += 32.;
         at.y += self.settings_paragraph(cx, x, at.y, width,
-            "Search daily for a week, then wait 7, 14, 28 and 90 days between attempts. Search again to retry stopped files.",
+            "Search daily for a week, then wait 7, 14, 28 and 90 days between attempts. After that, use Search again to retry manually.",
             colors.muted_foreground) + 8.;
         if let Some(data) = &panel.data {
             let available = panel.available();
@@ -41,11 +68,22 @@ impl Gallery {
             }
             at.y += row.size.y + 2.;
             let preferred = if !available && !panel.targets().is_empty() {
-                "Your preferred sites are unavailable. Choose Any site or enable a site in Accounts."
+                "Your preferred sites are unavailable.".to_owned()
             } else if panel.targets().is_empty() {
                 "Any site. Stop at the first matching post with tags from an enabled site."
+                    .to_owned()
             } else {
-                "Keep other tags. Stop when a preferred site matches or retries run out."
+                let labels: Vec<&str> = data
+                    .overview
+                    .sources
+                    .iter()
+                    .filter(|site| panel.selected(&site.key))
+                    .map(|site| site.label.as_str())
+                    .collect();
+                format!(
+                    "Keep other tags. Stop at the retry limit or when a match has tags from {}.",
+                    or_list(&labels)
+                )
             };
             let row = self.file_source_row(
                 cx,
@@ -56,7 +94,7 @@ impl Gallery {
                 } else {
                     "Preferred sites · Show"
                 },
-                preferred,
+                &preferred,
                 None,
             );
             panel.controls.push((row, Action::Preferred));
@@ -89,12 +127,6 @@ impl Gallery {
                     }
                     at.y += row.size.y + 2.;
                 }
-            }
-            if !available {
-                let button =
-                    self.file_source_button(cx, dvec2(x, at.y + 6.), "Configure accounts", true);
-                panel.controls.push((button, Action::Accounts));
-                at.y += button.size.y + 14.;
             }
             at.y += 20.;
             self.info_title.color = Vec4f::from_u32(colors.foreground);
@@ -162,20 +194,48 @@ impl Gallery {
         self.info_title.draw_abs(cx, at, "Search services");
         at.y += 32.;
         let saved = panel.data.as_ref().is_some_and(|d| d.has_key);
-        let row = self.file_source_row(
+        let ready = !panel.busy && panel.data.is_some();
+        let card = Rect {
+            pos: at,
+            size: dvec2(width, 48.),
+        };
+        self.draw_segment_with_state(cx, card, Face::Single, false, false);
+        self.bar_text.color = Vec4f::from_u32(colors.foreground);
+        self.bar_text
+            .draw_abs(cx, at + dvec2(14., 14.), "SauceNAO");
+        let (status, status_color, status_ink) = if saved {
+            ("Key saved", colors.success, colors.primary_foreground)
+        } else {
+            ("No key", colors.destructive, colors.foreground)
+        };
+        let pill = self.file_source_pill(
             cx,
-            at,
-            width,
-            "SauceNAO",
-            if saved {
-                "API key saved on this device."
-            } else {
-                "Add an API key to search SauceNAO."
-            },
-            None,
+            x + width - 14.,
+            at.y + 8.,
+            status,
+            status_color,
+            status_ink,
         );
-        at.y += row.size.y + 8.;
+        let (label, action) = if saved {
+            ("Remove key", Action::RemoveKey)
+        } else {
+            ("Add key", Action::Key)
+        };
+        let label_width = tags::measure(cx, &mut self.empty_label, label) + 24.;
+        let button = self.file_source_button(
+            cx,
+            dvec2(pill.pos.x - 8. - label_width, at.y + 8.),
+            label,
+            ready,
+        );
+        if ready {
+            panel.controls.push((button, action));
+        }
+        at.y += card.size.y + 8.;
         if panel.editing {
+            self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
+            self.empty_label.draw_abs(cx, at, "API key");
+            at.y += 22.;
             let field = Rect {
                 pos: at,
                 size: dvec2(width, 36.),
@@ -187,7 +247,7 @@ impl Gallery {
             at.y += 44.;
             let mut pos = at;
             for (label, action, enabled) in [
-                ("Save key", Action::SaveKey, !panel.key.trim().is_empty()),
+                ("Save", Action::SaveKey, !panel.key.trim().is_empty()),
                 ("Cancel", Action::CancelKey, true),
             ] {
                 let button = self.file_source_button(cx, pos, label, enabled);
@@ -197,25 +257,34 @@ impl Gallery {
                 pos.x += button.size.x + 8.;
             }
             at.y += 40.;
-        } else if !panel.busy && panel.data.is_some() {
-            let mut pos = at;
-            for (label, action) in if saved {
-                vec![
-                    ("Change key", Action::Key),
-                    ("Remove key", Action::RemoveKey),
-                ]
-            } else {
-                vec![("Add key", Action::Key)]
-            } {
-                let button = self.file_source_button(cx, pos, label, true);
-                panel.controls.push((button, action));
-                pos.x += button.size.x + 8.;
-            }
-            at.y += 40.;
         }
+        let fluffle = Rect {
+            pos: at,
+            size: dvec2(width, 48.),
+        };
+        self.draw_segment_with_state(cx, fluffle, Face::Single, false, false);
+        self.bar_text.color = Vec4f::from_u32(colors.foreground);
+        self.bar_text
+            .draw_abs(cx, at + dvec2(14., 14.), "Fluffle");
+        let title_width = tags::measure(cx, &mut self.bar_text, "Fluffle");
+        self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
+        self.empty_label.draw_abs(
+            cx,
+            at + dvec2(24. + title_width, 16.),
+            "No login required.",
+        );
+        self.file_source_pill(
+            cx,
+            x + width - 14.,
+            at.y + 8.,
+            "Ready",
+            colors.success,
+            colors.primary_foreground,
+        );
+        at.y += fluffle.size.y;
         if let Some(error) = &panel.error {
             at.y +=
-                self.settings_paragraph(cx, x, at.y + 8., width, error, colors.destructive) + 8.;
+                self.settings_paragraph(cx, at.x, at.y + 8., width, error, colors.destructive) + 8.;
             if !panel.busy {
                 let button = self.file_source_button(cx, at, "Reload", true);
                 panel.controls.push((button, Action::Reload));
@@ -312,7 +381,7 @@ impl Gallery {
         row
     }
 
-    fn file_source_button(&mut self, cx: &mut Cx2d, at: Vec2d, text: &str, enabled: bool) -> Rect {
+    pub(in crate::app::settings) fn file_source_button(&mut self, cx: &mut Cx2d, at: Vec2d, text: &str, enabled: bool) -> Rect {
         let colors = self.palette();
         let width = tags::measure(cx, &mut self.empty_label, text) + 24.;
         let button = Rect {
@@ -331,5 +400,45 @@ impl Gallery {
             },
         );
         button
+    }
+
+    /// A status pill whose right edge is at `right`.
+    fn file_source_pill(
+        &mut self,
+        cx: &mut Cx2d,
+        right: f64,
+        top: f64,
+        text: &str,
+        color: u32,
+        ink: u32,
+    ) -> Rect {
+        let width = tags::measure(cx, &mut self.empty_label, text) + 24.;
+        let pill = Rect {
+            pos: dvec2(right - width, top),
+            size: dvec2(width, 32.),
+        };
+        self.pill(cx, pill, color);
+        self.settings_button_label(cx, pill, text, ink);
+        pill
+    }
+
+    /// Link text in the primary colour with an underline, as the React pages draw it.
+    fn settings_link(&mut self, cx: &mut Cx2d, at: Vec2d, text: &str) -> Rect {
+        let colors = self.palette();
+        let bounds = Rect {
+            pos: at,
+            size: dvec2(tags::measure(cx, &mut self.empty_label, text), 22.),
+        };
+        self.empty_label.color = Vec4f::from_u32(colors.primary);
+        self.empty_label.draw_abs(cx, bounds.pos, text);
+        self.pill(
+            cx,
+            Rect {
+                pos: bounds.pos + dvec2(0., 19.),
+                size: dvec2(bounds.size.x, 1.),
+            },
+            colors.primary,
+        );
+        bounds
     }
 }

@@ -9,6 +9,8 @@ opt-level = 3
 
 # Makepad links libstd dynamically for the default debug profile.
 # Its Android shared library only supports 4 KiB pages.
+# Unoptimized picture decoding took 15 times longer on a phone.
 [profile.mobile]
 inherits = "dev"
+opt-level = 3
 debug = 0

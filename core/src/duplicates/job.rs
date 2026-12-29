@@ -82,12 +82,15 @@ pub(super) async fn start(State(db): State<Database>, body: Bytes) -> Result<Jso
         serde_json::from_slice(&body)
             .map_err(|_| Error::Invalid("Invalid duplicate scan options.".into()))?
     };
+    Ok(Json(start_duplicate_scan(&db, body).await?))
+}
+
+/// Starts the same background scan as the HTTP API. A running scan retains its previous result.
+pub async fn start_duplicate_scan(db: &Database, body: Value) -> Result<Value> {
     let options = Options::parse(&body)?;
     let _guard = db.duplicates.start.lock().await;
     if db.duplicates.snapshot()["status"] == "running" {
-        return Ok(Json(
-            json!({"status":"busy","state":db.duplicates.snapshot()}),
-        ));
+        return Ok(json!({"status":"busy","state":db.duplicates.snapshot()}));
     }
     let flag = Arc::new(AtomicBool::new(false));
     *db.duplicates
@@ -128,21 +131,24 @@ pub(super) async fn start(State(db): State<Database>, body: Bytes) -> Result<Jso
             }
         }
     });
-    Ok(Json(
-        json!({"status":"started","state":db.duplicates.snapshot()}),
-    ))
+    Ok(json!({"status":"started","state":db.duplicates.snapshot()}))
 }
 
 /// A finished scan says `stale` once the library changed after it started, so the gallery can
 /// start a new one instead of leaving later copies unstacked. Only then: a running scan is
 /// polled often, and the gallery waits for it anyway.
 pub(super) async fn status(State(db): State<Database>) -> Result<Json<Value>> {
+    Ok(Json(duplicate_scan_status(&db).await?))
+}
+
+/// Reads the shared scan state and checks whether a completed result predates library changes.
+pub async fn duplicate_scan_status(db: &Database) -> Result<Value> {
     let mut state = db.duplicates.snapshot();
     if state["status"] == "done" {
         let stamp = db.call(|c| library_stamp(c)).await?;
         state["stale"] = json!(state["result"]["libraryStamp"] != stamp.as_str());
     }
-    Ok(Json(state))
+    Ok(state)
 }
 
 pub(super) async fn cancel(State(db): State<Database>) -> Json<Value> {

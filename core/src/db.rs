@@ -82,6 +82,11 @@ pub struct LibraryPaths {
 }
 
 impl LibraryPaths {
+    /// Library-local scratch storage for temporary media files.
+    pub fn temp_dir(&self) -> &Path {
+        &self.temp
+    }
+
     pub(crate) fn resolve_folder(&self, folder: &Path) -> Result<PathBuf> {
         let resolved = folder.canonicalize()?;
         if resolved != folder || !resolved.starts_with(&self.root) {

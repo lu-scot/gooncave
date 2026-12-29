@@ -4,6 +4,7 @@ use favorite::Key;
 pub(in crate::app) struct Write {
     key: Key,
     score: i8,
+    revision: Option<String>,
 }
 pub(in crate::app) struct ResultMessage {
     key: Key,
@@ -11,9 +12,22 @@ pub(in crate::app) struct ResultMessage {
 }
 impl Write {
     pub(in crate::app) async fn run(self, db: &gooncave_core::db::Database) -> ResultMessage {
-        let result =
-            gooncave_core::vote_explore_post(db, &self.key.site, &self.key.remote, self.score)
-                .await;
+        let result = match self.revision.as_deref() {
+            Some(revision) => {
+                gooncave_core::vote_explore_post_at(
+                    db,
+                    &self.key.site,
+                    &self.key.remote,
+                    self.score,
+                    revision,
+                )
+                .await
+            }
+            None => {
+                gooncave_core::vote_explore_post(db, &self.key.site, &self.key.remote, self.score)
+                    .await
+            }
+        };
         ResultMessage {
             key: self.key,
             result,
@@ -30,6 +44,7 @@ struct Change {
     desired: Option<i8>,
     manual: bool,
     sending: bool,
+    revision: Option<String>,
 }
 impl Change {
     fn choose(&mut self, score: i8) {
@@ -44,6 +59,7 @@ impl Change {
         Some(Write {
             key: self.key.clone(),
             score: self.desired.unwrap_or_default(),
+            revision: self.revision.clone(),
         })
     }
 }
@@ -54,7 +70,7 @@ pub(super) fn apply(post: &mut Post, vote: Option<i8>) {
     post.voted = vote;
 }
 impl State {
-    fn busy(&self, p: &Post) -> bool {
+    pub(super) fn busy(&self, p: &Post) -> bool {
         self.0.iter().any(|c| c.key.matches(p) && c.sending)
     }
     pub(super) fn reflect(&self, p: &mut Post) {
@@ -70,6 +86,7 @@ impl State {
             desired: Some(1),
             manual: false,
             sending: false,
+            revision: None,
         });
     }
     pub(super) fn auto_reply(&mut self, key: &Key, success: bool) -> bool {
@@ -98,7 +115,21 @@ impl Gallery {
         let Some(p) = self.explore.posts.get(index) else {
             return;
         };
-        if !self.can_vote_on(p) {
+        let p = p.clone();
+        self.vote_batch_post(cx, &p, score, None);
+    }
+
+    pub(super) fn vote_batch_post(
+        &mut self,
+        cx: &mut Cx,
+        p: &Post,
+        score: i8,
+        site: Option<&Site>,
+    ) {
+        if site.map_or_else(
+            || !self.can_vote_on(p),
+            |site| !site.enabled || !site.can_vote || self.post_votes.busy(p),
+        ) {
             return;
         }
         let key = Key::from(p);
@@ -110,9 +141,13 @@ impl Gallery {
                 desired: p.voted,
                 manual: true,
                 sending: false,
+                revision: site.map(|site| site.account_revision.clone()),
             });
         }
         if let Some(c) = self.post_votes.0.iter_mut().find(|c| c.key == key) {
+            if let Some(site) = site {
+                c.revision = Some(site.account_revision.clone());
+            }
             c.choose(score);
         }
         self.reconcile_vote(cx, &key);
@@ -150,16 +185,21 @@ impl Gallery {
         self.area.redraw(cx);
     }
     pub(in crate::app) fn post_vote_reply(&mut self, cx: &mut Cx, msg: ResultMessage) {
+        let batch_key = msg.key.clone();
+        let batch_result = msg.result.as_ref().map(|_| ()).map_err(ToString::to_string);
+        let batched = self.is_explore_batch_target(&batch_key.site, &batch_key.remote, None);
         let Some(c) = self.post_votes.0.iter_mut().find(|c| c.key == msg.key) else {
             return;
         };
         c.sending = false;
         if let Err(error) = msg.result {
             c.desired = c.confirmed;
-            self.notices.push_back(imports::Notice::Error(format!(
-                "Could not save your vote on {}: {error}",
-                c.name
-            )));
+            if !batched {
+                self.notices.push_back(imports::Notice::Error(format!(
+                    "Could not save your vote on {}: {error}",
+                    c.name
+                )));
+            }
         } else {
             c.confirmed = c.desired;
             if self.explore.open {
@@ -169,6 +209,7 @@ impl Gallery {
             }
         }
         self.reconcile_vote(cx, &msg.key);
+        self.explore_batch_reply(cx, &batch_key.site, &batch_key.remote, None, batch_result);
     }
 }
 
@@ -186,6 +227,7 @@ mod tests {
             desired: Some(1),
             manual: false,
             sending: false,
+            revision: None,
         }])
     }
     #[test]

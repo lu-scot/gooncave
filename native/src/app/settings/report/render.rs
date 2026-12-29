@@ -26,7 +26,7 @@ impl Gallery {
         }
         let start = body.pos.y - panel.progress_scroll;
         let mut y = start;
-        cx.push_clip_rect(frame);
+        cx.push_clip_rect(self.edge_frame(frame));
         let back = self.draw_accounts_header(
             cx,
             rect(
@@ -40,7 +40,7 @@ impl Gallery {
         panel.targets.push((back, Action::Back));
         if let Some(report) = &panel.report {
             y += self.settings_paragraph(cx, x, y, width,
-                "Addresses, file names and quoted text are taken out of the log. Opening GitHub sends the draft to its issue form, where you can review it before posting.",
+                "Nothing leaves this device until you send it. Addresses, file names and quoted text are already taken out of the log. The issue opens on GitHub with everything below, and you can change any of it there before sending.",
                 colors.muted_foreground) + 22.;
             self.info_title.color = Vec4f::from_u32(colors.foreground);
             self.info_title.draw_abs(cx, dvec2(x, y), "What happened");
@@ -170,7 +170,7 @@ impl Gallery {
                 panel.targets.push((copy, Action::Copy));
                 y += copy.size.y + 10.;
                 let message = if report.log().is_empty() {
-                    "The log is empty. Reproduce the issue and reopen this page."
+                    "Nothing has gone wrong lately. Suspicious."
                 } else {
                     report.log()
                 };
@@ -184,9 +184,10 @@ impl Gallery {
                     .collect::<Vec<_>>();
                 let logs = rect(dvec2(x, y), width, lines.len() as f64 * 18. + 24.);
                 self.draw_segment_with_state(cx, logs, Face::Single, false, false);
+                let edge = self.edge_frame(frame);
                 for (i, line) in lines.into_iter().enumerate() {
                     let top = y + 12. + i as f64 * 18.;
-                    if top + 18. > frame.pos.y && top < frame.pos.y + frame.size.y {
+                    if top + 18. > edge.pos.y && top < edge.pos.y + edge.size.y {
                         self.empty_label.draw_abs(cx, dvec2(x + 12., top), line);
                     }
                 }

@@ -107,10 +107,14 @@ npm run test:desktop # needs the desktop window installed
 by hand. Enable the pre-commit hook with `npm run prepare`. New features go into
 `core/`: see [core architecture, API and verification](core.md).
 
-**Experimental native Library on Linux**
+**Native Rust interface on Linux**
+
+The Makepad interface calls the Rust core directly for the Library, Explore,
+account settings, and sync. The provider browser handles supported sign-in
+and site requests that need a browser session.
 
 Install the Makepad Linux build dependencies, including the development
-packages for ALSA, PulseAudio, libdrm, X11, Xcursor, xkbcommon, Wayland
+packages for ALSA, PulseAudio, libdrm, X11, Xcursor, xkbcommon, Wayland,
 OpenSSL, GTK 3 and WebKitGTK 4.1. Install the GStreamer playback,
 VP9 and H.264 plugins for video. Check that `gst-inspect-1.0 h264parse`
 and `gst-inspect-1.0 avdec_h264` find the H.264 parser and software decoder.
@@ -126,12 +130,22 @@ and thumbnails under `data/`. Use test directories only. The client
 opens Welcome until a statistics choice is saved. A second preview using the
 same library shows that it is already open. Reopening the Flatpak from the
 desktop brings its existing window to the front.
+In the Library grid, paste an image or media file from the clipboard with
+Ctrl+V. Check that the library adds a copy and that pasting text into the
+search field continues to edit that field.
 The desktop shell also locks its library before opening the database. Close
 earlier versions of GoonCave before testing a different build on the same data.
+On Linux, point the native executable at a synthetic desktop profile to check
+an upgrade and rollback. A profile containing `library.sqlite` at its root
+reuses that database and its thumbnails. Native appearance files are kept in
+the `data/` subdirectory. A profile containing databases in both locations
+shows an error so the person can choose the intended library.
 
 The worker scans, reads pages and decodes thumbnails outside the UI
 thread. Pending decodes are limited by the number of visible tiles. The
-window releases textures when tiles scroll out of view.
+window releases textures when tiles scroll out of view. If a scan repairs a
+thumbnail, the grid updates its tile in place and reads the new thumbnail by
+its cache path.
 The native client uses the same folder watcher and rescan schedule as the
 desktop shell. On Linux, changes to library files are picked up while the
 window is open. The periodic scan also catches missed change notifications.
@@ -174,11 +188,36 @@ data directory with a `native/` suffix and ignores command-line paths.
 Site cache files go into the system cache directory under `sites/`. When the
 system cache cannot be used, the app uses `data/cache/` in its private directory.
 Missing private storage stops the scan. Use synthetic media only.
+Under Settings → Extra → Privacy, the Android preview can protect the library
+with a code, biometrics, or both. Use synthetic media on an emulator. Check
+code confirmation, a wrong code, and retry after the five-attempt cooldown.
+During the cooldown, the accessibility tree should report the digit count
+and offer no digit actions. With the code enabled, check a cold launch, a short return from Home, and a
+return after five minutes. Rotate the device with the keypad open. Check
+biometric prompts with an enrolled sensor. The preview stores its own lock
+state under its separate Android app ID.
+
+To verify System appearance, keep the preview open on the Android emulator and
+switch night mode with `adb shell cmd uimode night yes` and
+`adb shell cmd uimode night no`. The open screen follows each change. Select
+Light and switch Android back to night mode to check the explicit override.
+
+To check the scheduled sync, connect a synthetic library to a local test
+server. Open the preview once to register the job, then background the
+preview and use `adb shell am kill app.gooncave.nativepreview`. Verify
+that the process has stopped and run
+`adb shell cmd jobscheduler run -f app.gooncave.nativepreview 1`.
+Check that the job syncs without opening a window. Start the window
+during a delayed response and check that it can read the same library.
+Stop the scheduled pass, run it again and verify the completed changes.
+
 Android Back closes the viewer after child controls have handled the event.
 At the gallery root the system handles Back. Open a file and run
 `adb shell input keyevent BACK`. Verify that the grid returns. Repeat with
 the navigation drawer open and with multiple tiles selected. Each action
 must leave the grid visible. Another Back at the root returns to Android.
+Open a photo and a video from Explore. Back from either detail returns to
+Explore, and Back from the Explore grid returns to the Library.
 
 In a narrow portrait window, hold a tile for half a second and tap two
 neighbors to form an L. Check the continuous border around the three tiles
@@ -210,7 +249,9 @@ bash native/android/build.sh aarch64
 ```
 
 The script finds the Makepad sources through locked Cargo metadata and builds
-the Rust library for Android API 28. It compiles the preview Activity with
+the Rust library for Android API 28. The `mobile` Cargo profile keeps
+optimizations on: without them a phone decodes imported pictures about 15 times
+slower. It compiles the preview Activity with
 Makepad's Java sources because the standard APK command generates an Activity
 without the combined file and folder chooser. The share receiver confirms
 image and video imports and publishes complete batches in the private Inbox.
@@ -227,10 +268,15 @@ The default debug APK links a separate Rust standard library whose load
 segments on the tested x86_64 toolchain have 4 KiB alignment. The mobile
 profile links it into the app library instead. Check the ELF load segments
 with `llvm-readelf -lW` and launch on a 16 KiB emulator. Verify that Android
-shows no compatibility warning. Check permissions with `aapt dump permissions`
+shows no compatibility warning. The APK bundles the distributed Android
+app's ONNX Runtime for WD14. The build verifies the downloaded AAR and checks
+that the signed APK contains `lib/<abi>/libonnxruntime.so`.
+Check permissions with `aapt dump permissions`
 before installing. The preview requests INTERNET for manual tag refresh from saved sources.
 Android previews use the Rust image reader for stills
-because the system cannot execute the desktop FFmpeg tools. Android reads video metadata and posters with MediaMetadataRetriever.
+because the system cannot execute the desktop FFmpeg tools. Android reads video
+metadata and posters with MediaMetadataRetriever. Both Android clients use the
+same MediaCodec audio reader when Keep the best quality compares two videos.
 Check the APK with `unzip -l` for
 `assets/makepad/gooncave_native/resources/gallery/bricolage.ttf`.
 The script packages widget, script and gallery resources from the same source trees as the compiled code.

@@ -78,10 +78,15 @@ pub async fn refresh(db: &Database) {
 }
 
 pub async fn refresh_android(db: &Database) {
-    // A cold wake has no HTTP server to consume the queue. Each request is taken once.
-    tokio::select! {
-        () = refresh(db) => {},
-        () = favorites::queue(db.clone()) => return,
+    // A cold wake consumes its own queue. If the running app already owns it, let that
+    // worker process the request. The Android window waits for a cold owner on startup.
+    if let Ok(_runner) = db.favorites.runner.try_lock() {
+        tokio::select! {
+            () = refresh(db) => {},
+            () = favorites::queue(db.clone()) => return,
+        }
+    } else {
+        refresh(db).await;
     }
     if crate::best_quality::on_unmetered() {
         if let Err(error) = crate::originals::resume(db).await {

@@ -68,6 +68,11 @@ impl Detail {
 }
 
 impl State {
+    pub(in crate::app::explore) fn search_posts(&self) -> &[Post] {
+        let extra = self.detail.as_ref().is_some_and(|detail| detail.extra_post);
+        &self.posts[..self.posts.len().saturating_sub(usize::from(extra))]
+    }
+
     // An out-of-feed post borrows the last slot only while the detail is open.
     pub(in crate::app::explore) fn remove_extra_post(&mut self) -> Option<(Post, bool)> {
         let d = self.detail.as_mut()?;
@@ -114,7 +119,7 @@ impl Gallery {
         mut post: Post,
         poster: Option<Texture>,
     ) {
-        let anchor = self.explore.detail.as_ref().map_or(0, |d| d.anchor);
+        let anchor = self.explore.detail.as_ref().map(|d| d.anchor);
         let key = favorite::Key::from(&post);
         self.explore.remove_extra_post();
         let index = self
@@ -135,7 +140,7 @@ impl Gallery {
         self.open_explore_detail(cx, index);
         let d = self.explore.detail.as_mut().unwrap();
         d.extra_post = extra;
-        d.anchor = anchor;
+        d.anchor = anchor.unwrap_or((!extra).then_some(index));
         if d.poster.is_none() {
             d.poster = poster;
         }

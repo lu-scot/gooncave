@@ -107,8 +107,14 @@ impl App {
         let show = state.open && state.prompt.is_none();
         let mut submit = false;
         let mut changed = false;
-        for (i, (field, bar, input)) in self.account_inputs(cx).into_iter().enumerate() {
+        for (i, (field, bar, mut input)) in self.account_inputs(cx).into_iter().enumerate() {
             let rect = state.editor.field(field).filter(|_| show);
+            if rect.is_some() && (sync || self.account_fields.rects[i].is_none()) {
+                if let Some(form) = &state.form {
+                    let label = form.label(field);
+                    script_apply_eval!(cx, input, {a11y_name: #(label)});
+                }
+            }
             if sync || !state.open {
                 let value = state.form.as_ref().map_or("", |form| form.text(field));
                 input.set_text(cx, value);

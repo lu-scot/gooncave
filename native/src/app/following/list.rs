@@ -119,8 +119,9 @@ impl Gallery {
 
     pub(in crate::app) fn draw_following(&mut self, cx: &mut Cx2d, frame: Rect) {
         let colors = self.palette();
+        let edge = self.edge_frame(frame);
         self.surface.color = Vec4f::from_u32(colors.page);
-        self.surface.draw_abs(cx, frame);
+        self.surface.draw_abs(cx, edge);
         if frame.size.x >= chrome::WIDE {
             self.draw_navigation(cx, frame, Some(4));
         }
@@ -138,6 +139,8 @@ impl Gallery {
         let gutter = self.following.scrollbar.gutter(frame);
         let mut body = content(frame);
         body.size.x -= gutter;
+        let mut drawing_body = body;
+        drawing_body.size.y = (edge.pos.y + edge.size.y - body.pos.y).max(0.);
         let mut actions = vec![(back, Action::Back)];
         let mut fields = [None; 3];
         let x = body.pos.x;
@@ -148,7 +151,7 @@ impl Gallery {
             Walk {
                 abs_pos: Some(body.pos),
                 width: Size::Fixed(w),
-                height: Size::Fixed(body.size.y),
+                height: Size::Fixed(drawing_body.size.y),
                 ..Default::default()
             },
             Layout::default(),
@@ -353,7 +356,7 @@ impl Gallery {
                 self.following_group_header(
                     cx,
                     group,
-                    body,
+                    drawing_body,
                     if blacklist {
                         "HIDDEN TAGS"
                     } else {
@@ -380,14 +383,14 @@ impl Gallery {
                         },
                         colors.primary,
                     );
-                    if let Some(hit) = super::covers::clipped(toggle, body) {
+                    if let Some(hit) = super::covers::clipped(toggle, drawing_body) {
                         actions.push((hit, Action::Text));
                     }
                 }
                 if editing {
                     let area = rect(x + 20., y + 58., w - 40., 144.);
-                    self.surface.color = Vec4f::from_u32(colors.muted);
-                    self.surface.draw_abs(cx, area);
+                    self.suggestion_surface.color = Vec4f::from_u32(colors.muted);
+                    self.suggestion_surface.draw_abs(cx, area);
                     if area.pos.y >= body.pos.y {
                         fields[2] = Some(area);
                     }
@@ -406,7 +409,7 @@ impl Gallery {
                     actions.push((save, Action::Save));
                 }
                 for (pill, n, logos, count) in pills {
-                    let Some(hit) = super::covers::clipped(pill, body) else {
+                    let Some(hit) = super::covers::clipped(pill, drawing_body) else {
                         continue;
                     };
                     let (name, open, remove) = &items[n];
@@ -447,8 +450,8 @@ impl Gallery {
                             16.,
                             colors.muted_foreground,
                         );
-                        if let Some(hit) =
-                            super::covers::clipped(clear, body).filter(|_| !self.following.busy)
+                        if let Some(hit) = super::covers::clipped(clear, drawing_body)
+                            .filter(|_| !self.following.busy)
                         {
                             actions.push((hit, Action::Write(remove.clone())));
                         }
@@ -456,11 +459,12 @@ impl Gallery {
                 }
                 if more {
                     let toggle = rect(x + 20., y + height - 54., 112., 36.);
-                    self.draw_following_expand(cx, toggle, body, i, &mut actions);
+                    self.draw_following_expand(cx, toggle, drawing_body, i, &mut actions);
                 }
                 y += height + 12.;
             }
-            y += self.draw_followed_pools(cx, rect(x, y, w, 0.), body, &pools, &mut actions);
+            y +=
+                self.draw_followed_pools(cx, rect(x, y, w, 0.), drawing_body, &pools, &mut actions);
             if let Some(list) = &blocked {
                 use blacklist::Target;
                 let h = if frame.size.x >= chrome::WIDE {
@@ -500,7 +504,7 @@ impl Gallery {
                             colors.foreground
                         },
                     );
-                    if let Some(hit) = super::covers::clipped(r, body) {
+                    if let Some(hit) = super::covers::clipped(r, drawing_body) {
                         actions.push((hit, Action::Write(Job::Target(target))));
                     }
                 }
@@ -510,6 +514,14 @@ impl Gallery {
             self.following.data = data;
         }
         cx.end_turtle();
+        if edge != frame {
+            let back = actions.remove(0);
+            actions = std::iter::once(back)
+                .chain(actions.into_iter().filter_map(|(bounds, action)| {
+                    super::covers::clipped(bounds, body).map(|bounds| (bounds, action))
+                }))
+                .collect();
+        }
         self.following.overflow = (y - top + 92. - body.size.y).max(0.);
         if self.following.scroll > self.following.overflow {
             self.following.scroll = self.following.overflow;

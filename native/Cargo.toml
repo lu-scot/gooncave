@@ -33,6 +33,8 @@ product_name = "GoonCave Preview"
 
 [dev-dependencies]
 plist = "1"
+# Paused time, for tests of timers.
+tokio = { version = "1", features = ["test-util"] }
 
 [target.'cfg(target_os = "ios")'.dependencies]
 plist = "1"

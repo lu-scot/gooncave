@@ -36,11 +36,7 @@ impl Gallery {
                     at.x + 14.,
                     at.y + 37.,
                     width - 28.,
-                    if state.google_url.is_some() {
-                        "Finish the sign-in in your browser, then come back here."
-                    } else {
-                        "Finish the sign-in on Google's page."
-                    },
+                    &google_waiting_text(state.google_url.is_some(), target.connected()),
                     colors.muted_foreground,
                 );
                 let mut pos = at + dvec2(14., 82.);
@@ -126,22 +122,38 @@ impl Gallery {
                 }
                 at.y += row.size.y + 8.;
             } else if !target.connected() || state.choosing {
+                let first = "Choose where your devices meet. You can change it later.";
+                let second = "Your devices share tags, stars, favorites, read marks, sources and settings. Passwords and keys stay on each device.";
+                let text_width = width - 28.;
+                let mut lines = |cx: &mut Cx2d, text: &str| {
+                    crate::app::chrome::notice_lines(text, text_width, |line| {
+                        crate::app::tags::measure(cx, &mut self.empty_label, line)
+                    })
+                    .len() as f64
+                        * 18.
+                };
+                let card = (11. + lines(cx, first) + 4. + lines(cx, second) + 12.).max(101.);
                 let row = Rect {
                     pos: at,
-                    size: dvec2(width, 101.),
+                    size: dvec2(width, card),
                 };
                 self.draw_segment_with_state(cx, row, Face::Single, false, false);
-                self.settings_paragraph(
+                let first_height = self.settings_paragraph(
                     cx,
                     at.x + 14.,
                     at.y + 11.,
-                    width - 28.,
-                    "Choose where your devices meet. You can change it later.",
+                    text_width,
+                    first,
                     colors.foreground,
                 );
-                self.settings_paragraph(cx, at.x + 14., at.y + 41., width - 28.,
-                    "Your devices share tags, stars, favorites, read marks, sources and settings. Passwords and keys stay on each device.",
-                    colors.muted_foreground);
+                self.settings_paragraph(
+                    cx,
+                    at.x + 14.,
+                    at.y + 11. + first_height + 4.,
+                    text_width,
+                    second,
+                    colors.muted_foreground,
+                );
                 at.y += row.size.y + 3.;
                 for (index, (title, hint)) in [
                     (
@@ -149,7 +161,7 @@ impl Gallery {
                         if target.google_available {
                             "Sign in with your Google account"
                         } else {
-                            "Google sign-in is unavailable in this build."
+                            "This build of GoonCave cannot sign in to Google. The released app can."
                         },
                     ),
                     ("WebDAV folder", "Nextcloud or your own server"),
@@ -157,9 +169,24 @@ impl Gallery {
                 .into_iter()
                 .enumerate()
                 {
+                    let released = index == 0 && !target.google_available;
+                    let text_width = width - 58.;
+                    let hint_lines = if released {
+                        crate::app::chrome::notice_lines(hint, text_width, |line| {
+                            crate::app::tags::measure(cx, &mut self.empty_label, line)
+                        })
+                        .len() as f64
+                    } else {
+                        1.
+                    };
+                    let height = if released {
+                        77. + hint_lines * 18.
+                    } else {
+                        60.
+                    };
                     let row = Rect {
                         pos: at,
-                        size: dvec2(width, 60.),
+                        size: dvec2(width, height),
                     };
                     self.draw_segment_with_state(cx, row, Face::stacked(index, 2), false, false);
                     let icon = if index == 0 {
@@ -176,14 +203,38 @@ impl Gallery {
                     );
                     self.bar_text.color = Vec4f::from_u32(colors.foreground);
                     self.bar_text.draw_abs(cx, at + dvec2(44., 11.), title);
-                    self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
-                    self.info_value.draw_abs(cx, at + dvec2(44., 33.), hint);
+                    if released {
+                        let end = self.settings_paragraph(
+                            cx,
+                            at.x + 44.,
+                            at.y + 33.,
+                            text_width,
+                            hint,
+                            colors.muted_foreground,
+                        );
+                        let button = self.sync_button(
+                            cx,
+                            at + dvec2(44., 33. + end + 4.),
+                            "Get the released app",
+                            true,
+                        );
+                        controls.push((button, Action::ReleasedApp));
+                    } else {
+                        self.settings_paragraph(
+                            cx,
+                            at.x + 44.,
+                            at.y + 33.,
+                            text_width,
+                            hint,
+                            colors.muted_foreground,
+                        );
+                    }
                     if index == 1 {
                         controls.push((row, Action::Webdav));
                     } else if target.google_available {
                         controls.push((row, Action::Google));
                     }
-                    at.y += 62.;
+                    at.y += height + 2.;
                 }
                 if target.connected() {
                     let button =
@@ -209,15 +260,7 @@ impl Gallery {
                     address.push_str(user);
                 }
                 let status = &snapshot.status;
-                let label = if let Some(error) = &status.error {
-                    error.clone()
-                } else if status.state == "syncing" {
-                    "Syncing…".into()
-                } else if let Some(when) = &status.last_sync_at {
-                    format!("Last synced {}", crate::app::info::local_date_time(when))
-                } else {
-                    "Connected".into()
-                };
+                let label = status_line(status, chrono::Local::now());
                 let shared = "Your devices share tags, stars, favorites, read marks, sources and settings. Passwords and keys stay on each device. The folder also keeps the last 14 daily backups.";
                 let mut wrap = |text| {
                     crate::app::chrome::notice_lines(text, available, |line| {
@@ -306,7 +349,20 @@ impl Gallery {
             );
         }
         if let Some(error) = &state.error {
-            at.y += self.settings_paragraph(cx, at.x, at.y, width, error, colors.destructive);
+            if state.data.is_none() {
+                let text = format!("Sync settings could not be loaded: {error}");
+                at.y += self.settings_paragraph(cx, at.x, at.y, width, &text, colors.destructive);
+                let button = self.sync_button(
+                    cx,
+                    at + dvec2(0., 4.),
+                    "Load sync settings again",
+                    !state.busy,
+                );
+                controls.push((button, Action::Reload));
+                at.y += 40.;
+            } else {
+                at.y += self.settings_paragraph(cx, at.x, at.y, width, error, colors.destructive);
+            }
         }
         self.settings.device_sync = state;
         (at.y + 20., controls)
@@ -331,5 +387,96 @@ impl Gallery {
             },
         );
         button
+    }
+}
+
+fn status_line(status: &Status, now: chrono::DateTime<chrono::Local>) -> String {
+    if status.state == "syncing" {
+        return "Syncing with the folder…".into();
+    }
+    if status.state == "error" {
+        return "The last sync did not finish. GoonCave tries again every minute.".into();
+    }
+    let Some(when) = status
+        .last_sync_at
+        .as_deref()
+        .and_then(|raw| chrono::DateTime::parse_from_rfc3339(raw).ok())
+    else {
+        return "Waiting for the first sync.".into();
+    };
+    let when = when.with_timezone(&chrono::Local);
+    if when.date_naive() == now.date_naive() {
+        format!("Synced today, {}", when.format("%-I:%M %p"))
+    } else {
+        format!("Synced {}", when.format("%b %-d, %Y, %-I:%M %p"))
+    }
+}
+
+fn google_waiting_text(in_browser: bool, connected: bool) -> String {
+    let mut text = if in_browser {
+        "Finish the sign-in in your browser, then come back here."
+    } else {
+        "Finish the sign-in on Google's page."
+    }
+    .to_owned();
+    if connected {
+        text.push_str(" Your current folder stays connected until then.");
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn status(state: &str, last_sync_at: Option<&str>) -> Status {
+        Status {
+            state: state.into(),
+            last_sync_at: last_sync_at.map(Into::into),
+            error: None,
+        }
+    }
+
+    #[test]
+    fn status_line_matches_the_react_wording() {
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-29T12:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Local);
+        assert_eq!(
+            status_line(&status("syncing", None), now),
+            "Syncing with the folder…"
+        );
+        assert_eq!(
+            status_line(&status("error", None), now),
+            "The last sync did not finish. GoonCave tries again every minute."
+        );
+        assert_eq!(
+            status_line(&status("idle", None), now),
+            "Waiting for the first sync."
+        );
+        let today = status_line(&status("idle", Some("2026-12-29T12:00:00Z")), now);
+        assert!(today.starts_with("Synced today, "), "{today}");
+        let earlier = status_line(&status("idle", Some("2026-12-28T12:00:00Z")), now);
+        assert!(earlier.starts_with("Synced Dec 28, 2026, "), "{earlier}");
+    }
+
+    #[test]
+    fn folder_change_and_google_waiting_text_match_the_react_wording() {
+        assert_eq!(
+            folder_change_message(1, true),
+            "1 file is only in the folder you use now. If you connect another folder, it leaves the Gallery. To keep it, turn on Keep every file on this device first and wait for the download."
+        );
+        assert_eq!(
+            folder_change_message(3, false),
+            "3 files are only in the folder you used last. If you connect another folder, they leave the Gallery. To keep them, turn on Keep every file on this device first and wait for the download."
+        );
+        assert_eq!(
+            google_waiting_text(true, true),
+            "Finish the sign-in in your browser, then come back here. Your current folder stays connected until then."
+        );
+        assert_eq!(
+            google_waiting_text(false, false),
+            "Finish the sign-in on Google's page."
+        );
     }
 }

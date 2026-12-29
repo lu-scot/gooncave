@@ -10,6 +10,10 @@ pub(super) enum Action {
 }
 
 impl Action {
+    fn key(self) -> u64 {
+        live_id!(library_empty_action).0.wrapping_add(self as u64)
+    }
+
     fn label(self) -> &'static str {
         match self {
             Self::ShowMedia => "Show photos and videos",
@@ -39,20 +43,25 @@ impl Action {
 enum Empty<'a> {
     Disabled,
     Loading,
+    Offline,
     Error(&'a str),
     NoMatch,
     Welcome,
 }
 
 impl<'a> Empty<'a> {
-    fn state(query: &Query, loading: bool, error: Option<&'a str>) -> Self {
+    fn state(query: &Query, loading: bool, error: Option<&'a str>, offline: bool) -> Self {
+        let narrowed =
+            filters(query, offline).any(|(_, f)| !matches!(f, None | Some(Filter::Order)));
         if !query.photos && !query.videos {
             Self::Disabled
-        } else if let Some(message) = error {
-            Self::Error(message)
         } else if loading {
             Self::Loading
-        } else if filters(query).any(|(_, f)| !matches!(f, None | Some(Filter::Order))) {
+        } else if offline && !narrowed {
+            Self::Offline
+        } else if let Some(message) = error {
+            Self::Error(message)
+        } else if narrowed {
             Self::NoMatch
         } else {
             Self::Welcome
@@ -85,7 +94,81 @@ fn wave_position(elapsed: Option<f64>) -> (f64, f64) {
     )
 }
 
+pub(super) fn visible_bounds(bounds: Rect, viewport: Rect) -> Option<Rect> {
+    let pos = dvec2(
+        bounds.pos.x.max(viewport.pos.x),
+        bounds.pos.y.max(viewport.pos.y),
+    );
+    let end = bounds.pos + bounds.size;
+    let limit = viewport.pos + viewport.size;
+    let size = dvec2(end.x.min(limit.x), end.y.min(limit.y)) - pos;
+    (size.x > 0. && size.y > 0.).then_some(Rect { pos, size })
+}
+
 impl Gallery {
+    fn library_empty_controls(&self) -> impl Iterator<Item = (Rect, Action)> + '_ {
+        let visible = self.main_page()
+            && !self.settings.open
+            && !self.settings.update.notes_open()
+            && !self.chrome.drawer
+            && !self.chrome.filters
+            && !self.chrome.add
+            && self.files.is_empty();
+        self.chrome
+            .empty
+            .iter()
+            .filter_map(move |&(bounds, action)| {
+                if !visible {
+                    return None;
+                }
+                visible_bounds(bounds, self.viewport).map(|bounds| (bounds, action))
+            })
+    }
+
+    pub(in crate::app) fn library_empty_semantics(
+        &self,
+        out: &mut Vec<(u64, Option<u64>, makepad_platform::a11y_tree::Node)>,
+    ) {
+        use makepad_platform::{
+            a11y,
+            a11y_tree::{Actions, Node, Role, States},
+        };
+        for (bounds, action) in self.library_empty_controls() {
+            out.push((
+                action.key(),
+                None,
+                Node {
+                    role: Role::Button,
+                    name: action.label().into(),
+                    bounds: a11y::semantic_rect(bounds),
+                    states: States::FOCUSABLE,
+                    actions: Actions::PRESS,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+
+    pub(in crate::app) fn library_empty_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &makepad_platform::a11y_tree::ActionRequest,
+    ) -> makepad_platform::a11y_tree::ActionResult {
+        use makepad_platform::a11y_tree::{ActionResult, Actions};
+        if request.action == Actions::PRESS {
+            let key = cx.a11y.action_part_key(request.node);
+            let bounds = self
+                .library_empty_controls()
+                .find_map(|(bounds, action)| (Some(action.key()) == key).then_some(bounds));
+            if let Some(bounds) = bounds {
+                self.tap_empty(cx, bounds.pos + bounds.size * 0.5);
+                self.area.redraw(cx);
+                return ActionResult::Handled;
+            }
+        }
+        ActionResult::Unhandled
+    }
+
     pub(in crate::app) fn draw_wave(&mut self, cx: &mut Cx2d, center: f64, y: f64, width: f64) {
         let elapsed = if tween::tween_ticker_ref(cx).reduced_motion {
             None
@@ -148,6 +231,112 @@ impl Gallery {
         true
     }
 
+    pub(in crate::app) fn offline_prompt_keys(&mut self, cx: &mut Cx, event: &KeyEvent) -> bool {
+        if self.explore_grid_active() {
+            self.offline_action_focused = false;
+            return false;
+        }
+        if self.offline_action.is_none()
+            || self.chrome.drawer
+            || self.explore.editing
+            || event.modifiers.control
+            || event.modifiers.logo
+            || event.modifiers.alt
+        {
+            return false;
+        }
+        match event.key_code {
+            KeyCode::Tab if !event.is_repeat => {
+                self.offline_action_focused = !self.offline_action_focused;
+                if self.offline_action_focused {
+                    cx.set_key_focus(self.area);
+                }
+                self.area.redraw(cx);
+                self.offline_action_focused
+            }
+            KeyCode::ReturnKey | KeyCode::NumpadEnter | KeyCode::Space
+                if self.offline_action_focused && !event.is_repeat =>
+            {
+                self.close_explore(cx);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub(in crate::app) fn draw_offline_prompt(
+        &mut self,
+        cx: &mut Cx2d,
+        rect: Rect,
+        focused: bool,
+    ) -> Rect {
+        let colors = self.palette();
+        let width = rect.size.x.clamp(1., 480.);
+        let middle = rect.pos.x + rect.size.x * 0.5;
+        let y = rect.pos.y + 20.;
+        let text = "No signal in the cave. Nothing here is saved on this device yet, so it comes back when you reconnect.";
+        let align = Align { x: 0.5, y: 0. };
+        let old_color = self.empty_text.color;
+        self.empty_text.color = Vec4f::from_u32(colors.muted_foreground);
+        let layout = self
+            .empty_text
+            .layout(cx, 0., 0., Some(width as f32), true, align, text);
+        self.empty_text.draw_walk_laidout(
+            cx,
+            Walk {
+                abs_pos: Some(dvec2(middle - width * 0.5, y)),
+                width: Size::Fixed(width),
+                height: Size::fit(),
+                ..Default::default()
+            },
+            &layout,
+        );
+        self.empty_text.color = old_color;
+
+        let label = "Show downloaded files";
+        let button_width =
+            (crate::app::tags::measure(cx, &mut self.empty_label, label) + 24.).min(width);
+        let button = super::rect(
+            dvec2(
+                middle - button_width * 0.5,
+                y + f64::from(layout.size_in_lpxs.height) + 8.,
+            ),
+            button_width,
+            32.,
+        );
+        self.pill(cx, button, colors.outline);
+        self.pill(
+            cx,
+            super::rect(button.pos + dvec2(1., 1.), button_width - 2., 30.),
+            colors.background,
+        );
+        let old_color = self.empty_label.color;
+        self.empty_label.color = Vec4f::from_u32(colors.foreground);
+        self.empty_label.draw_walk(
+            cx,
+            Walk {
+                abs_pos: Some(button.pos + dvec2(0., 6.)),
+                width: Size::Fixed(button_width),
+                height: Size::fit(),
+                ..Default::default()
+            },
+            align,
+            label,
+        );
+        self.empty_label.color = old_color;
+        if focused {
+            let mut bounds = button;
+            bounds.pos -= dvec2(4., 4.);
+            bounds.size += dvec2(8., 8.);
+            let old = self.focus_box.color;
+            self.focus_box.color = Vec4f::from_u32(colors.ring);
+            self.focus_box.draw_abs(cx, bounds);
+            self.focus_box.color = old;
+        }
+        self.offline_action = Some(button);
+        button
+    }
+
     pub(in crate::app) fn draw_collection_empty(&mut self, cx: &mut Cx2d, rect: Rect, frame: Rect) {
         let colors = self.palette();
         let width = rect.size.x.clamp(1., 384.);
@@ -155,7 +344,7 @@ impl Gallery {
         let mut y = rect.pos.y + frame.size.y * 0.1;
         let scale = (width / 144.).min(1.);
         let logos = super::rect(dvec2(center - 72. * scale, y), 144. * scale, 40. * scale);
-        let (title, description, button) = if self.explore.open && self.explore.subscriptions() {
+        let (title, description) = if self.explore.open && self.explore.subscriptions() {
             super::glyph(
                 cx,
                 &mut self.rss_icon,
@@ -167,7 +356,6 @@ impl Gallery {
             (
                 "Your subscriptions",
                 "Follow searches, artists and pools to see their latest posts here.",
-                "Configure subscriptions",
             )
         } else if self.explore.open && self.explore.history() {
             super::glyph(
@@ -181,7 +369,6 @@ impl Gallery {
             (
                 "History is off",
                 "Turn on History to find posts you’ve seen and files you’ve opened.",
-                "Turn on History in Extra",
             )
         } else {
             let texture = self.explore_logos.get_or_insert_with(|| {
@@ -221,7 +408,12 @@ impl Gallery {
                     "Keep your favorites from different sites together in one gallery.",
                 )
             };
-            (title, description, Action::Connect.label())
+            (title, description)
+        };
+        let button = if self.explore.open {
+            self.explore_connect_label()
+        } else {
+            Action::Connect.label()
         };
         let align = Align { x: 0.5, y: 0. };
         let row = |y, width| Walk {
@@ -294,6 +486,7 @@ impl Gallery {
             &self.query,
             self.loading || !self.ready || self.scanning,
             self.error.as_deref(),
+            self.offline,
         );
         if state != Empty::Loading {
             self.chrome.wave_start = None;
@@ -311,6 +504,9 @@ impl Gallery {
                 self.draw_wave(cx, center, y, width);
                 y += 32.;
                 "Loading files…"
+            }
+            Empty::Offline => {
+                "No signal in the cave, and nothing downloaded to keep you company. Everything else comes back when you reconnect."
             }
             Empty::Error(e) => {
                 error = format!("Could not load the library. {e}");
@@ -374,6 +570,25 @@ mod tests {
     use crate::query::Order;
 
     #[test]
+    fn empty_controls_have_distinct_keys_and_only_expose_visible_bounds() {
+        let actions = [
+            Action::ShowMedia,
+            Action::ClearFilters,
+            Action::Connect,
+            Action::Add,
+        ];
+        let keys: std::collections::HashSet<_> = actions.into_iter().map(Action::key).collect();
+        assert_eq!(keys.len(), actions.len());
+
+        let viewport = super::super::rect(dvec2(10., 20.), 100., 80.);
+        let bounds = super::super::rect(dvec2(5., 90.), 30., 20.);
+        let clipped = visible_bounds(bounds, viewport).unwrap();
+        assert_eq!(clipped.pos, dvec2(10., 90.));
+        assert_eq!(clipped.size, dvec2(25., 10.));
+        assert!(visible_bounds(super::super::rect(dvec2(10., 100.), 30., 20.), viewport).is_none());
+    }
+
+    #[test]
     fn wave_traverses_the_track_and_stays_centered_with_reduced_motion() {
         assert_eq!(wave_position(None), (84., 0.));
         assert_eq!(wave_position(Some(0.)), (-84., 0.));
@@ -391,7 +606,7 @@ mod tests {
             order: Order::Oldest,
             downloaded: true,
         };
-        let state = Empty::state(&q, true, None);
+        let state = Empty::state(&q, true, None, false);
         assert_eq!(state, Empty::Disabled);
         let restored = state.action().unwrap().query(&q).unwrap();
         assert_eq!(
@@ -402,7 +617,7 @@ mod tests {
                 ..q
             }
         );
-        let state = Empty::state(&restored, false, None);
+        let state = Empty::state(&restored, false, None, false);
         assert_eq!(state, Empty::NoMatch);
         let cleared = state.action().unwrap().query(&restored).unwrap();
         assert_eq!(
@@ -413,8 +628,30 @@ mod tests {
             }
         );
         assert_eq!(
-            Empty::state(&cleared, false, None).action(),
+            Empty::state(&cleared, false, None, false).action(),
             Some(Action::Connect)
+        );
+    }
+
+    #[test]
+    fn offline_empty_library_explains_offline_unless_filters_narrow_it() {
+        let empty = Query::default();
+        assert_eq!(Empty::state(&empty, false, None, true), Empty::Offline);
+        assert_eq!(Empty::state(&empty, false, None, true).action(), None);
+        assert_eq!(Empty::state(&empty, false, None, false), Empty::Welcome);
+        let narrowed = Query {
+            tags: "cat".into(),
+            ..Query::default()
+        };
+        assert_eq!(Empty::state(&narrowed, false, None, true), Empty::NoMatch);
+    }
+
+    #[test]
+    fn loading_wins_over_an_error_as_in_the_web_gallery() {
+        let q = Query::default();
+        assert_eq!(
+            Empty::state(&q, true, Some("read failed"), false),
+            Empty::Loading
         );
     }
 
@@ -424,11 +661,14 @@ mod tests {
             tags: "cat".into(),
             ..Query::default()
         };
-        assert_eq!(Empty::state(&q, true, None), Empty::Loading);
+        assert_eq!(Empty::state(&q, true, None, false), Empty::Loading);
         assert_eq!(
-            Empty::state(&q, false, Some("read failed")),
+            Empty::state(&q, false, Some("read failed"), false),
             Empty::Error("read failed")
         );
-        assert_eq!(Empty::state(&q, false, Some("read failed")).action(), None);
+        assert_eq!(
+            Empty::state(&q, false, Some("read failed"), false).action(),
+            None
+        );
     }
 }

@@ -11,6 +11,14 @@ pub(super) async fn search(
 }
 
 pub(super) async fn search_page(db: &Database, q: QueryMap) -> Result<(Value, Vec<String>)> {
+    search_page_with(db, q, Keep::Fallback).await
+}
+
+pub(super) async fn search_page_with(
+    db: &Database,
+    q: QueryMap,
+    keep: Keep,
+) -> Result<(Value, Vec<String>)> {
     let s = options(&q)?;
     let sites = searched_sites(db, &q, &s).await?;
     let ids: Vec<_> = sites.iter().map(|s| s.id.clone()).collect();
@@ -22,7 +30,7 @@ pub(super) async fn search_page(db: &Database, q: QueryMap) -> Result<(Value, Ve
         let db = db.clone();
         jobs.spawn(async move {
             let _slot = slots.acquire().await.expect("owned semaphore");
-            let result = cached_search(&db, &Transport::default(), &site, &s, Keep::Fallback).await;
+            let result = cached_search(&db, &Transport::default(), &site, &s, keep).await;
             (site, result)
         });
     }
@@ -101,36 +109,49 @@ pub(super) async fn totals(
     State(db): State<Database>,
     Query(q): Query<QueryMap>,
 ) -> Result<Json<Value>> {
-    let s = options(&q)?;
+    let totals = search_totals(&db, &q, Keep::Revalidate(cache::HOUR)).await?;
+    Ok(Json(json!({ "totals": totals })))
+}
+
+pub(super) async fn search_totals(
+    db: &Database,
+    q: &QueryMap,
+    keep: Keep,
+) -> Result<HashMap<String, Option<u64>>> {
+    let s = options(q)?;
     let mut jobs = JoinSet::new();
     let slots = Arc::new(Semaphore::new(4));
-    for site in searched_sites(&db, &q, &s).await? {
+    for site in searched_sites(db, q, &s).await? {
         let (s, slots, db) = (s.clone(), slots.clone(), db.clone());
         jobs.spawn(async move {
             let _slot = slots.acquire().await.expect("owned semaphore");
             let key = format!("total:{}:{s:?}", site.id);
             let (t, held) = (Transport::default(), site.clone());
-            let found = cache::remember(
-                &db,
-                &key,
-                Keep::Revalidate(cache::HOUR),
-                move || async move { Ok(json!(booru_engines::total(&t, &held, &s).await?)) },
-            )
+            let found = cache::remember(&db, &key, keep, move || async move {
+                Ok(json!(booru_engines::total(&t, &held, &s).await?))
+            })
             .await;
             (site, found)
         });
     }
-    let mut totals = serde_json::Map::new();
+    let mut totals = HashMap::new();
     while let Some(job) = jobs.join_next().await {
         let (site, found) =
             job.map_err(|_| booru_http::remote("The count was interrupted. Try again."))?;
-        let total = found.unwrap_or_else(|e| {
-            eprintln!("[developer] {} could not count the search: {e}", site.name);
-            Value::Null
-        });
+        let total = match found {
+            Ok(value) => value.as_u64(),
+            Err(Error::Unavailable(_)) if matches!(keep, Keep::Saved) => None,
+            Err(error) => {
+                eprintln!(
+                    "[developer] {} could not count the search: {error}",
+                    site.name
+                );
+                None
+            }
+        };
         totals.insert(site.id, total);
     }
-    Ok(Json(json!({ "totals": totals })))
+    Ok(totals)
 }
 pub(super) async fn single(
     State(db): State<Database>,

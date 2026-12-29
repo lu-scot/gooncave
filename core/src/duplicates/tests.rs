@@ -2,6 +2,39 @@ use super::*;
 use crate::{db::OWNER_ID, library::NOW};
 
 #[tokio::test]
+async fn local_scan_shares_status_and_marks_a_result_stale_after_library_changes() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    assert_eq!(duplicate_scan_status(&db).await.unwrap()["status"], "idle");
+    assert!(start_duplicate_scan(&db, json!({"maxComparisons": 0})).await.is_err());
+    assert_eq!(start_duplicate_scan(&db, json!({"maxComparisons": 100_000})).await.unwrap()["status"], "started");
+    let done = tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        loop {
+            let state = duplicate_scan_status(&db).await.unwrap();
+            if state["status"] != "running" {
+                break state;
+            }
+            tokio::task::yield_now().await;
+        }
+    }).await.unwrap();
+    assert_eq!(done["status"], "done", "{done}");
+    assert_eq!(done["result"]["groups"], json!([]));
+    assert_eq!(done["stale"], false);
+    db.call(|c| {
+        c.execute("INSERT INTO folders (id,user_id,path,type,status,created_at,updated_at)
+            VALUES ('folder','device-owner','/fixture','LOCAL','ACTIVE','now','now')", [])?;
+        c.execute("INSERT INTO active_library_folders (id) VALUES ('folder')", [])?;
+        c.execute("INSERT INTO files
+            (id,folder_id,path,size_bytes,mtime,sha256,media_type,location_type,width,height,created_at,updated_at)
+            VALUES ('file','folder','/fixture/a.jpg',1,'now','hash','IMAGE','LOCAL',1,1,'now','now')", [])?;
+        Ok(())
+    }).await.unwrap();
+    let stale = duplicate_scan_status(&db).await.unwrap();
+    assert_eq!(stale["stale"], true);
+    assert_eq!(stale["result"], done["result"]);
+}
+
+#[tokio::test]
 async fn copies_at_another_resolution_are_one_group_and_another_picture_is_not() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();

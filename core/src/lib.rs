@@ -22,7 +22,7 @@ mod booru_engines;
 mod booru_favorites;
 mod booru_http;
 mod booru_votes;
-pub use booru_votes::vote_explore_post;
+pub use booru_votes::{vote_explore_post, vote_explore_post_at};
 mod boorus;
 pub use boorus::{
     account_catalog, account_create, account_detect, account_removal, account_remove,
@@ -35,6 +35,7 @@ pub use cache::{used as cache_usage_bytes, LIMITS_GB as CACHE_LIMITS_GB};
 pub mod credentials;
 pub mod db;
 pub mod decoder;
+pub mod device_preferences;
 mod drive;
 mod duplicate_policy;
 pub use duplicate_policy::{
@@ -43,14 +44,18 @@ pub use duplicate_policy::{
     MatchingProvider, MatchingResult, MatchingStatus,
 };
 mod duplicates;
+pub use duplicates::{duplicate_scan_status, start_duplicate_scan};
 mod explore;
 pub use explore::{
-    explore_image, explore_pool_page, explore_post, explore_post_comments, explore_post_pools,
-    explore_post_relations, explore_post_tags, explore_post_text, explore_search, explore_sites,
-    explore_video, ExploreComment, ExplorePage, ExplorePoolNavigator, ExplorePoolPage,
-    ExplorePoolPost, ExplorePost, ExplorePostTags, ExplorePostText, ExploreQuery,
-    ExploreReadPreferences, ExploreRelatedPost, ExploreSite, ExploreSiteError, ExploreSort,
-    ExploreTag, ExploreWindow,
+    explore_image, explore_motion, explore_pool_page, explore_pool_saved_page, explore_post,
+    explore_post_comments, explore_post_comments_saved, explore_post_pools,
+    explore_post_pools_saved, explore_post_relations, explore_post_relations_saved,
+    explore_post_tags, explore_post_tags_saved, explore_post_text, explore_post_text_saved,
+    explore_saved_image, explore_saved_post, explore_saved_video, explore_search,
+    explore_search_saved, explore_sites, explore_totals, explore_video, saved_post_text,
+    ExploreComment, ExplorePage, ExplorePoolNavigator, ExplorePoolPage, ExplorePoolPost,
+    ExplorePost, ExplorePostTags, ExplorePostText, ExploreQuery, ExploreReadPreferences,
+    ExploreRelatedPost, ExploreSite, ExploreSiteError, ExploreSort, ExploreTag, ExploreWindow,
 };
 mod explore_copies;
 pub use explore_copies::ExploreCopyHistory;
@@ -59,10 +64,10 @@ mod favorite_links;
 mod favorites;
 pub use favorites::{
     cancel_favorites_sync, favorite_explore_post, favorite_imports_need_reconciliation,
-    favorites_sync_status, resume_explore_favorites, run_favorites_sync, start_favorites_sync,
-    unfavorite_explore_post, wait_for_favorites_start, ExploreFavorite, ExploreUnfavorite,
-    FavoritesSyncPhase, FavoritesSyncProgress, FavoritesSyncProvider, FavoritesSyncStage,
-    FavoritesSyncStart, FavoritesSyncStatus,
+    favorites_sync_status, resume_explore_favorites, run_android_favorites_sync,
+    run_favorites_sync, start_favorites_sync, unfavorite_explore_post, wait_for_favorites_start,
+    ExploreFavorite, ExploreUnfavorite, FavoritesSyncPhase, FavoritesSyncProgress,
+    FavoritesSyncProvider, FavoritesSyncStage, FavoritesSyncStart, FavoritesSyncStatus,
 };
 pub mod files;
 mod gallery_matches;
@@ -74,6 +79,7 @@ mod library_move;
 pub mod media;
 pub mod native_share;
 mod originals;
+pub mod post_link;
 pub use originals::{
     delete_checked, empty_trash, file_keep, keeps_every_file, preview_orig_settings,
     read_orig_settings, release_original, restore_file, save_orig_settings, set_file_keep,
@@ -106,8 +112,8 @@ mod source_matches;
 pub use source_jobs::{run as run_file_provider, watch as watch_file_sources};
 pub use source_matches::source_threshold;
 pub use source_routes::{
-    file_providers, read_file_sources, read_source_credentials, retry_file_sources,
-    save_file_source_settings, save_source_credential,
+    automatic_file_sources, file_providers, read_file_sources, read_source_credentials,
+    retry_file_sources, save_file_source_settings, save_source_credential,
 };
 mod source_remote;
 mod source_routes;

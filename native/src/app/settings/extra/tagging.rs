@@ -49,6 +49,7 @@ impl State {
             Some(s) if !s.available => "Unavailable",
             Some(s) if s.enabled => "Stop tagging",
             Some(_) => "Enable tagging",
+            None if matches!(self.status, Some(Err(_))) => "Check tagging again",
             None => "Check again",
         }
     }
@@ -126,7 +127,7 @@ impl Status {
             format_bytes(self.model_bytes)
         )];
         if !self.available {
-            lines.push("This device cannot run the tagging model. Use Android, iPhone or a Linux computer with AVX2, or add tags in Library.".into());
+            lines.push("This device cannot run the tagging model. Use Android, iPhone or a Linux computer with AVX2.".into());
             return lines;
         }
         let status = match self.state.as_str() {
@@ -186,6 +187,8 @@ pub(super) struct Layout {
     pub height: f64,
     lines: Vec<(f64, String)>,
     bar: Option<(f64, u64, u64)>,
+    /// Offset of the "Open the Library" link line, shown when this device cannot tag.
+    link: Option<f64>,
     error: bool,
 }
 
@@ -212,6 +215,10 @@ impl Layout {
                 layout.height += DESCRIPTION_HEIGHT;
             }
         }
+        if matches!(&state.status, Some(Ok(status)) if !status.available) {
+            layout.link = Some(layout.height);
+            layout.height += DESCRIPTION_HEIGHT;
+        }
         if let Some((done, total)) = state
             .current()
             .and_then(|s| s.progress(debug))
@@ -223,7 +230,14 @@ impl Layout {
         layout.height += 12.;
         layout
     }
-    pub(super) fn draw(&self, gallery: &mut Gallery, cx: &mut Cx2d, bounds: Rect) {
+    pub(super) fn draw(
+        &self,
+        gallery: &mut Gallery,
+        cx: &mut Cx2d,
+        bounds: Rect,
+        actions: &mut Vec<(Rect, Action)>,
+        focus: Option<usize>,
+    ) {
         let colors = gallery.palette();
         let at = bounds.pos + dvec2(52., bounds.size.y);
         gallery.empty_label.color = Vec4f::from_u32(if self.error {
@@ -233,6 +247,26 @@ impl Layout {
         });
         for (y, line) in &self.lines {
             gallery.empty_label.draw_abs(cx, at + dvec2(0., *y), line);
+        }
+        if let Some(y) = self.link {
+            let label = "Open the Library to add tags by hand.";
+            let link_at = at + dvec2(0., y);
+            let hit = rect(
+                link_at,
+                measure(cx, &mut gallery.empty_label, label),
+                DESCRIPTION_HEIGHT,
+            );
+            gallery.empty_label.color = Vec4f::from_u32(colors.primary);
+            gallery.empty_label.draw_abs(cx, link_at, label);
+            gallery.pill(
+                cx,
+                rect(link_at + dvec2(0., DESCRIPTION_HEIGHT - 1.), hit.size.x, 1.),
+                colors.primary,
+            );
+            if focus == Some(actions.len()) {
+                gallery.focus_pill.draw_abs(cx, hit);
+            }
+            actions.push((hit, Action::Navigate(0)));
         }
         if let Some((y, done, total)) = self.bar {
             let width = (bounds.size.x - 72.).max(1.);

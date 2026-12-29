@@ -459,7 +459,8 @@ impl Gallery {
         let width = body.size.x;
         let start = body.pos.y - panel.scroll;
         let mut y = start;
-        let header = rect(x, frame.pos.y, width, frame.size.y);
+        let edge = self.edge_frame(frame);
+        let header = rect(x, edge.pos.y, width, edge.size.y);
         cx.begin_turtle(
             Walk {
                 abs_pos: Some(header.pos),

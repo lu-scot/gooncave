@@ -108,6 +108,16 @@ pub async fn run_favorites_sync(db: Database) {
     let Ok(_runner) = db.favorites.runner.try_lock() else {
         return;
     };
+    drive_favorites(&db).await;
+}
+
+/// The Android window takes over the queue when a cold wake already started processing it.
+pub async fn run_android_favorites_sync(db: Database) {
+    let _runner = db.favorites.runner.lock().await;
+    drive_favorites(&db).await;
+}
+
+async fn drive_favorites(db: &Database) {
     tokio::select! {
         () = queue(db.clone()) => {},
         () = schedule(db.clone()) => {},

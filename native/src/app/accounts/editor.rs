@@ -42,21 +42,18 @@ impl Setting {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum HelpTopic {
-    RefreshTags,
-    Credential(Field),
-    Setting(Setting),
-}
-
 #[derive(Default)]
 pub(in crate::app) struct Editor {
     viewport: Rect,
     fields: Vec<(Field, Rect)>,
     engine: Option<Rect>,
     targets: Vec<(Rect, Action)>,
+    pub(super) controls: Vec<(Rect, Action, String, Option<bool>)>,
     content_height: f64,
-    help: Option<HelpTopic>,
+    help: Option<Action>,
+    hover_help: Option<Action>,
+    pub(super) help_targets: Vec<(Rect, Action, &'static str)>,
+    help_panel: Option<Rect>,
 }
 
 impl Editor {
@@ -83,20 +80,54 @@ impl Editor {
         self.content_height
     }
 
-    pub(in crate::app) fn toggle_help(&mut self, field: Field) {
-        self.toggle_topic(HelpTopic::Credential(field));
+    pub(super) fn toggle_help(&mut self, action: Action) {
+        self.help = (self.help != Some(action)).then_some(action);
     }
 
-    pub(in crate::app) fn toggle_option_help(&mut self, setting: Setting) {
-        self.toggle_topic(HelpTopic::Setting(setting));
+    pub(super) fn dismiss_help(&mut self) -> bool {
+        let open = self.help.take().is_some() || self.hover_help.is_some();
+        self.hover_help = None;
+        self.help_panel = None;
+        open
     }
 
-    pub(in crate::app) fn toggle_refresh_help(&mut self) {
-        self.toggle_topic(HelpTopic::RefreshTags);
+    pub(super) fn hover_help(&mut self, pos: Option<Vec2d>) -> (bool, bool) {
+        let hovered = pos.and_then(|pos| self.help_at(pos));
+        let changed = std::mem::replace(&mut self.hover_help, hovered) != hovered;
+        (hovered.is_some(), changed)
     }
 
-    fn toggle_topic(&mut self, topic: HelpTopic) {
-        self.help = (self.help != Some(topic)).then_some(topic);
+    pub(super) fn help_at(&self, pos: Vec2d) -> Option<Action> {
+        self.viewport.contains(pos).then_some(())?;
+        self.help_targets
+            .iter()
+            .find_map(|(bounds, action, _)| bounds.contains(pos).then_some(*action))
+    }
+
+    pub(super) fn help_consumes_tap(&mut self, point: Vec2d, start: Vec2d) -> bool {
+        if self.help.is_none() {
+            return false;
+        }
+        if self
+            .help_at(point)
+            .is_some_and(|action| self.help_at(start) == Some(action))
+        {
+            return false;
+        }
+        if !self.help_panel.is_some_and(|panel| panel.contains(point)) {
+            self.dismiss_help();
+        }
+        true
+    }
+
+    fn add_help(&mut self, bounds: Rect, action: Action, text: &'static str) {
+        self.targets.push((bounds, action));
+        self.help_targets.push((bounds, action, text));
+    }
+
+    fn add_control(&mut self, bounds: Rect, action: Action, label: &str, checked: Option<bool>) {
+        self.targets.push((bounds, action));
+        self.controls.push((bounds, action, label.into(), checked));
     }
 
     fn set_field(&mut self, field: Field, r: Rect) {
@@ -345,17 +376,19 @@ impl Gallery {
         let mut editor = Editor {
             viewport,
             help: self.accounts.editor.help,
+            hover_help: self.accounts.editor.hover_help,
             ..Default::default()
         };
         let x = viewport.pos.x;
         let start = viewport.pos.y - scroll;
         let w = viewport.size.x;
         let mut row = rect(x, start, w, 36.);
+        let edge = self.edge_frame(viewport);
         cx.begin_turtle(
             Walk {
                 abs_pos: Some(viewport.pos),
                 width: Size::Fixed(w),
-                height: Size::Fixed(viewport.size.y),
+                height: Size::Fixed((edge.pos.y + edge.size.y - viewport.pos.y).max(0.)),
                 ..Default::default()
             },
             Layout::default(),
@@ -415,11 +448,11 @@ impl Gallery {
                 }
                 let (suggestions, end) = self.draw_account_suggestions(cx, row);
                 if !busy {
-                    editor.targets.extend(
-                        suggestions
-                            .into_iter()
-                            .map(|(r, index)| (r, Action::Preset(index))),
-                    );
+                    for (bounds, index) in suggestions {
+                        if let Some(preset) = self.accounts.catalog.as_ref().and_then(|c| c.presets.get(index)) {
+                            editor.add_control(bounds, Action::Preset(index), &crate::accounts::form::preset_name(preset), None);
+                        }
+                    }
                 }
                 end
             }
@@ -465,9 +498,53 @@ impl Gallery {
                 self.account_edit_body(cx, &mut editor, row, &site, &credentials, sign_in, busy)
             }
         };
+        self.draw_account_help(cx, &mut editor);
         cx.end_turtle();
         editor.content_height = (end - start + 16.).max(0.);
         self.accounts.editor = editor;
+    }
+
+    fn draw_account_help(&mut self, cx: &mut Cx2d, editor: &mut Editor) {
+        let Some(active) = editor.help.or(editor.hover_help) else {
+            return;
+        };
+        let viewport = editor.viewport;
+        let Some(&(anchor, _, text)) = editor.help_targets.iter().find(|(anchor, action, _)| {
+            *action == active && viewport.contains(anchor.pos + anchor.size * 0.5)
+        }) else {
+            return;
+        };
+        let padding = if editor.help.is_some() { 16. } else { 8. };
+        let width: f64 = if editor.help.is_some() { 256. } else { 320. };
+        let width = width.min(viewport.size.x);
+        let lines = chrome::notice_lines(text, (width - 2. * padding).max(1.), |text| {
+            measure(cx, &mut self.counter, text)
+        });
+        let height = (2. * padding + 20. * lines.len() as f64).min(viewport.size.y);
+        let x = (anchor.pos.x + (anchor.size.x - width) * 0.5)
+            .clamp(viewport.pos.x, viewport.pos.x + viewport.size.x - width);
+        let bottom = viewport.pos.y + viewport.size.y;
+        let below = anchor.pos.y + anchor.size.y + 4.;
+        let y = if below + height <= bottom {
+            below
+        } else {
+            anchor.pos.y - 4. - height
+        }
+        .clamp(viewport.pos.y, bottom - height);
+        let bounds = rect(x, y, width, height);
+        editor.help_panel = Some(bounds);
+        let colors = self.palette();
+        self.suggestion_surface.color = Vec4f::from_u32(colors.popover);
+        self.suggestion_surface.draw_abs(cx, bounds);
+        for (i, text) in lines.into_iter().enumerate() {
+            line(
+                cx,
+                &mut self.counter,
+                dvec2(x + padding, y + padding + 20. * i as f64),
+                colors.foreground,
+                text,
+            );
+        }
     }
 
     fn account_surface(&mut self, cx: &mut Cx2d, bounds: Rect, color: u32) {
@@ -533,7 +610,7 @@ impl Gallery {
             label,
         );
         if enabled {
-            editor.targets.push((bounds, action));
+            editor.add_control(bounds, action, label, None);
         }
     }
 
@@ -641,7 +718,7 @@ impl Gallery {
             },
         );
         if !busy {
-            editor.targets.push((test, Action::Test));
+            editor.add_control(test, Action::Test, "Check site access", None);
         }
         let title_height = wrapped(
             cx,
@@ -812,9 +889,11 @@ impl Gallery {
             colors.primary_foreground,
             "?",
         );
-        editor
-            .targets
-            .push((rect(dot.pos.x - 3., y, 21., 32.), Action::RefreshHelp));
+        editor.add_help(
+            rect(dot.pos.x - 3., y, 21., 32.),
+            Action::RefreshHelp,
+            REFRESH_HELP,
+        );
 
         let delete_width = 100.0_f64.min(w);
         let delete_x = if refresh_width + 8. + delete_width <= w {
@@ -832,17 +911,6 @@ impl Gallery {
             !busy,
         );
         y += 32.;
-        if editor.help == Some(HelpTopic::RefreshTags) {
-            y += 8.;
-            y += wrapped(
-                cx,
-                &mut self.counter,
-                dvec2(x, y),
-                w,
-                colors.muted_foreground,
-                REFRESH_HELP,
-            );
-        }
         if let Some((message, running)) = progress {
             y += 8.;
             let stop_width = 64.;
@@ -926,19 +994,7 @@ impl Gallery {
             let text_height = lines.len() as f64 * 20.;
             let control_height = text_height.max(32.);
             let height = control_height + 26.;
-            let help_lines = help
-                .filter(|setting| editor.help == Some(HelpTopic::Setting(*setting)))
-                .map_or_else(Vec::new, |setting| {
-                    chrome::notice_lines(setting.help(), text_width, |text| {
-                        measure(cx, &mut self.counter, text)
-                    })
-                });
-            let extra = if help_lines.is_empty() {
-                0.
-            } else {
-                4. + help_lines.len() as f64 * 20.
-            };
-            let row = rect(x, y, rows.size.x, height + extra);
+            let row = rect(x, y, rows.size.x, height);
             self.draw_account_segment(cx, row, Face::stacked(index, options.len()));
             let track = rect(x + 17., y + 13. + (control_height - 32.) / 2., 52., 32.);
             let track_ink = if busy {
@@ -981,9 +1037,7 @@ impl Gallery {
                 );
             }
             if !busy {
-                editor
-                    .targets
-                    .push((rect(x, y, row.size.x, height), action));
+                editor.add_control(rect(x, y, row.size.x, height), action, label, Some(checked));
             }
             if let Some(setting) = help {
                 let last = lines.last().copied().unwrap_or_default();
@@ -998,21 +1052,13 @@ impl Gallery {
                     colors.primary_foreground,
                     "?",
                 );
-                editor.targets.push((
+                editor.add_help(
                     rect(dot_x - 3., dot_y - 4., 21., 23.),
                     Action::OptionHelp(setting),
-                ));
-            }
-            for (i, message) in help_lines.into_iter().enumerate() {
-                line(
-                    cx,
-                    &mut self.counter,
-                    dvec2(text_x, y + height - 7. + 20. * i as f64),
-                    colors.muted_foreground,
-                    message,
+                    setting.help(),
                 );
             }
-            y += height + extra + if index + 1 < options.len() { 2. } else { 0. };
+            y += height + if index + 1 < options.len() { 2. } else { 0. };
         }
         y
     }
@@ -1060,7 +1106,7 @@ impl Gallery {
                 "clear",
             );
             if !busy {
-                editor.targets.push((reset, Action::Clear(field.field)));
+                editor.add_control(reset, Action::Clear(field.field), &format!("Clear {}", field.label), None);
             }
             right += reset.size.x + 4.;
         }
@@ -1068,7 +1114,7 @@ impl Gallery {
             right = 0.;
             y += 20.;
         }
-        if field.help.is_some() {
+        if let Some(text) = field.help {
             let help = rect(x + right, y - 1., 20., 20.);
             self.account_surface(
                 cx,
@@ -1082,7 +1128,7 @@ impl Gallery {
                 colors.primary_foreground,
                 "?",
             );
-            editor.targets.push((help, Action::Help(field.field)));
+            editor.add_help(help, Action::Help(field.field), text);
         }
         y += 24.;
         self.account_field(cx, editor, rect(x, y, w, 32.), field.field);
@@ -1097,19 +1143,6 @@ impl Gallery {
                     colors.muted_foreground,
                     field.hint,
                 );
-        }
-        if editor.help == Some(HelpTopic::Credential(field.field)) {
-            if let Some(text) = field.help {
-                y += 4.
-                    + wrapped(
-                        cx,
-                        &mut self.counter,
-                        dvec2(x, y + 4.),
-                        w,
-                        colors.muted_foreground,
-                        text,
-                    );
-            }
         }
         y + 8.
     }
@@ -1148,25 +1181,34 @@ mod tests {
         let help = rect(193., 116., 21., 23.);
         let mut editor = Editor {
             viewport: bounds,
-            targets: vec![
-                (row, Action::ToggleAutomatic),
-                (help, Action::OptionHelp(Setting::Automatic)),
-            ],
+            targets: vec![(row, Action::ToggleAutomatic)],
             ..Default::default()
         };
+        let automatic = Action::OptionHelp(Setting::Automatic);
+        editor.add_help(help, automatic, Setting::Automatic.help());
         assert_eq!(editor.tap(dvec2(164., 125.)), Some(Action::ToggleAutomatic));
-        assert_eq!(
-            editor.tap(dvec2(200., 125.)),
-            Some(Action::OptionHelp(Setting::Automatic))
-        );
-        editor.toggle_help(Field::Username);
-        editor.toggle_option_help(Setting::Automatic);
-        assert!(editor.help == Some(HelpTopic::Setting(Setting::Automatic)));
-        editor.toggle_option_help(Setting::Reverse);
-        assert!(editor.help == Some(HelpTopic::Setting(Setting::Reverse)));
-        editor.toggle_refresh_help();
-        assert!(editor.help == Some(HelpTopic::RefreshTags));
-        editor.toggle_refresh_help();
-        assert!(editor.help.is_none());
+        let on_help = dvec2(200., 125.);
+        assert_eq!(editor.tap(on_help), Some(automatic));
+        assert_eq!(editor.hover_help(Some(on_help)), (true, true));
+        assert_eq!(editor.hover_help, Some(automatic));
+        assert_eq!(editor.hover_help(Some(on_help)), (true, false));
+        assert_eq!(editor.hover_help(None), (false, true));
+
+        editor.toggle_help(automatic);
+        editor.help_panel = Some(rect(100., 145., 256., 60.));
+        assert!(!editor.help_consumes_tap(on_help, on_help));
+        let inside = dvec2(130., 170.);
+        assert!(editor.help_consumes_tap(inside, inside));
+        assert_eq!(editor.help, Some(automatic));
+        let outside = dvec2(45., 125.);
+        assert!(editor.help_consumes_tap(outside, outside));
+        assert_eq!(editor.help, None);
+        assert!(!editor.help_consumes_tap(outside, outside));
+
+        editor.toggle_help(Action::Help(Field::Username));
+        editor.toggle_help(Action::RefreshHelp);
+        assert_eq!(editor.help, Some(Action::RefreshHelp));
+        editor.toggle_help(Action::RefreshHelp);
+        assert_eq!(editor.help, None);
     }
 }

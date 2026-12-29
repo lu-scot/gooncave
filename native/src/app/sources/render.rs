@@ -95,12 +95,10 @@ impl Gallery {
         cx.push_clip_rect(dialog.strip);
         self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
         if cards.is_empty() {
-            let empty = if dialog.busy {
-                "Loading…"
-            } else if report.is_some_and(|r| !r.has_runs) {
-                "No scan results yet."
-            } else {
-                "No high-confidence matches yet."
+            let empty = match report.and_then(|r| r.has_runs) {
+                Some(true) => "No high-confidence matches yet.",
+                Some(false) => "No scan results yet.",
+                None => "—",
             };
             self.info_value.draw_abs(cx, dvec2(x, y + 78.), empty);
         }

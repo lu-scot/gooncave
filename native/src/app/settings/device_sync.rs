@@ -118,7 +118,11 @@ impl Job {
         }
         .map_err(|error| error.to_string())?;
         let target = serde_json::from_value(settings).map_err(|error| error.to_string())?;
-        let status = serde_json::from_value(sync_status(db)).map_err(|error| error.to_string())?;
+        let status: Status =
+            serde_json::from_value(sync_status(db)).map_err(|error| error.to_string())?;
+        if let Some(error) = &status.error {
+            eprintln!("[developer] Sync did not finish: {error}");
+        }
         let google = serde_json::from_value(gooncave_core::google_sign_in_state(db))
             .map_err(|error| error.to_string())?;
         Ok(Outcome::State(Snapshot {
@@ -153,6 +157,21 @@ pub(super) enum Action {
     Sync,
     Disconnect,
     Submit,
+    Reload,
+    ReleasedApp,
+}
+
+const RELEASES: &str = "https://github.com/lu-scot/gooncave/releases/latest";
+
+/// Pure so the wording can be tested without a window.
+pub(super) fn folder_change_message(count: u64, connected: bool) -> String {
+    let location = if connected { "use now" } else { "used last" };
+    let (files, leave, keep) = if count == 1 {
+        ("1 file is".to_owned(), "it leaves", "it")
+    } else {
+        (format!("{count} files are"), "they leave", "them")
+    };
+    format!("{files} only in the folder you {location}. If you connect another folder, {leave} the Gallery. To keep {keep}, turn on Keep every file on this device first and wait for the download.")
 }
 
 impl DeviceSync {
@@ -162,17 +181,8 @@ impl DeviceSync {
 
     pub(super) fn confirmation(&self) -> Option<String> {
         let (_, count) = self.confirm.as_ref()?;
-        let location = if self.data.as_ref().is_some_and(|s| s.target.connected()) {
-            "use now"
-        } else {
-            "used last"
-        };
-        let (files, leave) = if *count == 1 {
-            ("1 file is".into(), "it leaves")
-        } else {
-            (format!("{count} files are"), "they leave")
-        };
-        Some(format!("{files} only in the folder you {location}. If you connect another folder, {leave} the Gallery. To keep these files, turn on Keep every file on this device first and wait for the download."))
+        let connected = self.data.as_ref().is_some_and(|s| s.target.connected());
+        Some(folder_change_message(*count, connected))
     }
 }
 
@@ -380,6 +390,8 @@ impl Gallery {
                 state.choosing = true;
             }
             Action::Keep => state.choosing = false,
+            Action::Reload => self.sync_request(cx, Job::Read),
+            Action::ReleasedApp => cx.open_url(RELEASES, makepad_widgets::makepad_platform::OpenUrlInPlace::No),
             Action::Sync => self.sync_request(cx, Job::Sync),
             Action::Disconnect => self.sync_request(cx, Job::Disconnect),
             Action::Submit => {

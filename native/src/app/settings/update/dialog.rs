@@ -51,6 +51,10 @@ fn activate_focused(key: KeyCode, repeat: bool, focus: Option<Action>) -> Option
     }
 }
 
+fn back_action(event: &Event) -> Option<Action> {
+    event.back_pressed().then_some(Action::Back)
+}
+
 fn release_line(raw: &str) -> (String, bool) {
     let line = raw.trim().replace('`', "");
     let list = line.starts_with("- ") || line.starts_with("* ");
@@ -387,7 +391,7 @@ impl Gallery {
         }
         let action = match event {
             Event::KeyDown(e) if matches!(e.key_code, KeyCode::Escape) => Some(Action::Back),
-            Event::BackPressed { .. } => Some(Action::Back),
+            Event::BackPressed { .. } => back_action(event),
             Event::KeyDown(e) if e.key_code == KeyCode::Tab => {
                 if let Some(action) =
                     next_focus(&panel.dialog_targets, panel.dialog_focus, e.modifiers.shift)
@@ -518,6 +522,16 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn back_closes_the_update_dialog_once() {
+        let event = Event::BackPressed {
+            handled: Default::default(),
+        };
+        assert_eq!(back_action(&event), Some(Action::Back));
+        assert_eq!(back_action(&event), None);
+        assert!(!event.back_pressed());
+    }
 
     #[test]
     fn equal_urls_are_separate_links_but_wrapped_fragments_share_focus() {

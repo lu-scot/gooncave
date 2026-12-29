@@ -183,6 +183,27 @@ fn kinds_follow_the_reference_extensions() {
     assert!(!is_strip(None, Some(1000)));
 }
 
+/// Without a limit FFmpeg starts one decoder per processor, and a scan of 4K clips takes gigabytes.
+#[test]
+fn ffmpeg_decodes_its_input_with_limited_threads() {
+    let arguments = |program| {
+        let command = tool(program, &["-i".as_ref(), "clip.mp4".as_ref()]);
+        let arguments: Vec<String> = command
+            .as_std()
+            .get_args()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect();
+        arguments
+    };
+    let limited = arguments("ffmpeg");
+    let input = limited.iter().position(|a| a == "-i").unwrap();
+    let threads = limited.iter().position(|a| a == "-threads").unwrap();
+    // After the input the option would limit the encoder instead.
+    assert!(threads < input, "{limited:?}");
+    assert_eq!(limited[threads + 1], DECODE_THREADS);
+    assert_eq!(arguments("ffprobe"), ["-i", "clip.mp4"]);
+}
+
 /// Runs ffmpeg with `arguments`, writing `path`.
 fn ffmpeg(arguments: &[&str], path: &Path) {
     let status = std::process::Command::new("ffmpeg")

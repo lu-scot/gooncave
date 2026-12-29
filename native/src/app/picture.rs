@@ -72,6 +72,11 @@ impl gooncave_core::decoder::Decoder for Pictures {
         }
         Ok(image.thumbnail(max, max).into_rgb8())
     }
+
+    #[cfg(target_os = "android")]
+    fn sound(&self, path: &Path, start: f64, seconds: f64, rate: u32) -> Result<Vec<i16>, String> {
+        super::android_runtime::sound(path, start, seconds, rate)
+    }
 }
 
 #[cfg(test)]

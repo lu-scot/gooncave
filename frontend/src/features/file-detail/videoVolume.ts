@@ -2,6 +2,35 @@ const volumeKey = 'imagesearch.videoVolume';
 const mutedKey = 'imagesearch.videoMuted';
 
 export type VideoSound = { volume: number; muted: boolean };
+export type SavedVideoSound = Partial<VideoSound>;
+
+const listeners = new Set<(sound: VideoSound) => void>();
+
+const savedVolume = (raw: string | null): number | undefined => {
+  if (raw === null || raw.trim() === '') return undefined;
+  const volume = Number(raw);
+  return Number.isFinite(volume) && volume >= 0 && volume <= 1 ? volume : undefined;
+};
+
+export const subscribeVideoSound = (listener: (sound: VideoSound) => void) => {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+};
+
+export const readSavedVideoSound = (): SavedVideoSound | undefined => {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const rawVolume = window.localStorage.getItem(volumeKey);
+    const rawMuted = window.localStorage.getItem(mutedKey);
+    const volume = savedVolume(rawVolume);
+    const sound: SavedVideoSound = {};
+    if (volume !== undefined) sound.volume = volume;
+    if (rawMuted === '1' || rawMuted === '0') sound.muted = rawMuted === '1';
+    return Object.keys(sound).length ? sound : undefined;
+  } catch {
+    return undefined;
+  }
+};
 
 const fullVolume: VideoSound = { volume: 1, muted: false };
 
@@ -9,18 +38,12 @@ const fullVolume: VideoSound = { volume: 1, muted: false };
  * `Number(null)` and `Number('')` are both 0, so an absent key would read as
  * "muted" rather than "never set". Reject those before parsing.
  */
-export const parseVideoVolume = (raw: string | null): number => {
-  if (raw === null || raw.trim() === '') return 1;
-  const value = Number(raw);
-  if (!Number.isFinite(value) || value < 0 || value > 1) return 1;
-  return value;
-};
+export const parseVideoVolume = (raw: string | null): number => savedVolume(raw) ?? 1;
 
 /**
  * Volume and mute are stored together because they are one setting to the
- * person using the player: dragging the volume slider to the bottom sets
- * `muted`, not `volume: 0`, so persisting the level alone brings the sound
- * back on the next video.
+ * person using the player. A zero slider value and an explicit mute both
+ * silence playback, and the next video should preserve the same controls.
  *
  * Both sides swallow storage failures. Reading `window.localStorage` throws
  * SecurityError when the browser is set to block site data, and `setItem`
@@ -46,8 +69,9 @@ export const writeVideoSound = ({ volume, muted }: VideoSound): boolean => {
   try {
     window.localStorage.setItem(volumeKey, String(volume));
     window.localStorage.setItem(mutedKey, muted ? '1' : '0');
-    return true;
   } catch {
     return false;
   }
+  listeners.forEach((listener) => listener({ volume, muted }));
+  return true;
 };

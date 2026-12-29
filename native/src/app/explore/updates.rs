@@ -40,6 +40,9 @@ impl Updates {
 
 impl Gallery {
     pub(in crate::app) fn subscription_event(&mut self, cx: &mut Cx, event: &Event) {
+        if self.explore_progress_event(cx, event) {
+            return;
+        }
         let s = &mut self.explore;
         if !s.open || !s.subscriptions() {
             return;

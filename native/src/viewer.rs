@@ -34,6 +34,7 @@ struct PullMotion {
 pub(crate) struct FullscreenPull {
     drag: PullDrag,
     motion: Option<PullMotion>,
+    last_picture: Option<(bool, Rect)>,
     frame: NextFrame,
 }
 
@@ -83,6 +84,7 @@ impl FullscreenPull {
         let committed =
             !cancelled && (fullscreen || dy > 0.) && travel_commits(dy, seconds, height);
         if let Some(picture) = picture {
+            self.last_picture = None;
             self.motion = Some(PullMotion {
                 from: pulled_picture(picture, fullscreen, dy, height),
                 started: Instant::now(),
@@ -105,8 +107,38 @@ impl FullscreenPull {
         fullscreen: bool,
         height: f64,
     ) -> (Rect, bool) {
+        let (picture, moving) = self.picture_at(
+            fitted,
+            fullscreen,
+            height,
+            Instant::now(),
+            tween::tween_ticker_ref(cx).reduced_motion,
+        );
+        if self.motion.is_some() {
+            self.frame = cx.new_next_frame();
+        }
+        (picture, moving)
+    }
+
+    fn picture_at(
+        &mut self,
+        fitted: Rect,
+        fullscreen: bool,
+        height: f64,
+        now: Instant,
+        reduced: bool,
+    ) -> (Rect, bool) {
         if let PullDrag::Vertical(dy) = self.drag {
             return (pulled_picture(fitted, fullscreen, dy, height), true);
+        }
+        if let Some((was_fullscreen, from)) = self.last_picture.replace((fullscreen, fitted)) {
+            if was_fullscreen != fullscreen && from != fitted && !reduced {
+                self.motion = Some(PullMotion {
+                    from,
+                    started: now,
+                    committed: true,
+                });
+            }
         }
         if let Some(motion) = &self.motion {
             let (duration, easing) = if motion.committed {
@@ -130,17 +162,15 @@ impl FullscreenPull {
                     },
                 )
             };
-            let elapsed = motion.started.elapsed().as_secs_f64();
-            if elapsed < duration && !tween::tween_ticker_ref(cx).reduced_motion {
+            let elapsed = now.saturating_duration_since(motion.started).as_secs_f64();
+            if elapsed < duration && !reduced {
                 let t = easing.map(elapsed / duration);
-                self.frame = cx.new_next_frame();
-                return (
-                    Rect {
-                        pos: motion.from.pos + (fitted.pos - motion.from.pos) * t,
-                        size: motion.from.size + (fitted.size - motion.from.size) * t,
-                    },
-                    true,
-                );
+                let picture = Rect {
+                    pos: motion.from.pos + (fitted.pos - motion.from.pos) * t,
+                    size: motion.from.size + (fitted.size - motion.from.size) * t,
+                };
+                self.last_picture = Some((fullscreen, picture));
+                return (picture, true);
             }
             self.motion = None;
         }
@@ -372,6 +402,86 @@ mod tests {
         zoom.double_tap(&mut full, DoubleTap::Exit, at, size);
         assert!(!full);
     }
+    #[test]
+    fn fullscreen_changes_animate_from_the_last_visible_picture_and_respect_reduced_motion() {
+        use std::time::Duration;
+        let mut pull = FullscreenPull::default();
+        let start = Instant::now();
+        let small = Rect {
+            pos: dvec2(20., 60.),
+            size: dvec2(200., 100.),
+        };
+        let large = Rect {
+            pos: dvec2(0., 200.),
+            size: dvec2(400., 200.),
+        };
+        assert_eq!(
+            pull.picture_at(small, false, 600., start, false),
+            (small, false)
+        );
+        assert_eq!(
+            pull.picture_at(large, true, 600., start, false),
+            (small, true)
+        );
+        let mid = start + Duration::from_millis(100);
+        let (picture, moving) = pull.picture_at(large, true, 600., mid, false);
+        assert!(moving && picture.size.x > 200. && picture.size.x < 400.);
+        assert_eq!(picture.size.x, 2. * picture.size.y);
+        assert_eq!(
+            pull.picture_at(small, false, 600., mid, false),
+            (picture, true)
+        );
+        assert_eq!(
+            pull.picture_at(small, false, 600., mid + Duration::from_millis(250), false),
+            (small, false)
+        );
+        assert_eq!(
+            pull.picture_at(large, true, 600., mid, true),
+            (large, false)
+        );
+    }
+
+    #[test]
+    fn video_slot_reaches_each_resting_layout_without_animating_resize() {
+        let mut pull = FullscreenPull::default();
+        let start = Instant::now();
+        let slot = Rect {
+            pos: dvec2(16., 92.),
+            size: dvec2(358., 201.),
+        };
+        let screen = Rect {
+            pos: dvec2(0., 0.),
+            size: dvec2(390., 844.),
+        };
+        let end = start + std::time::Duration::from_millis(250);
+        pull.picture_at(slot, false, 844., start, false);
+        assert_eq!(
+            pull.picture_at(screen, true, 844., start, false),
+            (slot, true)
+        );
+        assert_eq!(
+            pull.picture_at(screen, true, 844., end, false),
+            (screen, false)
+        );
+        assert_eq!(
+            pull.picture_at(slot, false, 844., end, false),
+            (screen, true)
+        );
+        let done = end + std::time::Duration::from_millis(250);
+        assert_eq!(
+            pull.picture_at(slot, false, 844., done, false),
+            (slot, false)
+        );
+        let resized = Rect {
+            size: dvec2(700., 394.),
+            ..slot
+        };
+        assert_eq!(
+            pull.picture_at(resized, false, 844., done, false),
+            (resized, false)
+        );
+    }
+
     #[test]
     fn pull_locks_vertical_travel_but_leaves_sideways_and_upward_entry() {
         let mut pull = FullscreenPull::default();

@@ -3,6 +3,25 @@ use super::*;
 pub(super) const HEIGHT: f64 = 116.;
 
 impl Gallery {
+    pub(in crate::app) fn draw_notice_card(
+        &mut self,
+        cx: &mut Cx2d,
+        bounds: Rect,
+        colors: crate::appearance::Palette,
+    ) {
+        self.sheet.color = Vec4f::from_u32(colors.outline);
+        self.sheet.draw_abs(cx, bounds);
+        self.sheet.color = Vec4f::from_u32(colors.background);
+        self.sheet.draw_abs(
+            cx,
+            rect(
+                bounds.pos + dvec2(1., 1.),
+                bounds.size.x - 2.,
+                bounds.size.y - 2.,
+            ),
+        );
+    }
+
     pub(in crate::app) fn draw_update_dot(&mut self, cx: &mut Cx2d, pos: Vec2d, color: u32) {
         if self.settings.update.offer().is_some() {
             self.pill(cx, rect(pos, 8., 8.), color);
@@ -22,17 +41,7 @@ impl Gallery {
             .map(|u| format!("You have {}", u.current))
             .unwrap_or_default();
         let colors = self.palette();
-        self.sheet.color = Vec4f::from_u32(colors.outline);
-        self.sheet.draw_abs(cx, bounds);
-        self.sheet.color = Vec4f::from_u32(colors.background);
-        self.sheet.draw_abs(
-            cx,
-            rect(
-                bounds.pos + dvec2(1., 1.),
-                bounds.size.x - 2.,
-                bounds.size.y - 2.,
-            ),
-        );
+        self.draw_notice_card(cx, bounds, colors);
         self.bar_text.color = Vec4f::from_u32(colors.foreground);
         self.bar_text
             .draw_abs(cx, bounds.pos + dvec2(16., 12.), &title);

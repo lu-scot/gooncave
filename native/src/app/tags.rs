@@ -386,9 +386,9 @@ pub(super) fn draw(
                         tag.clone(),
                         category == "artist",
                     ));
-                    value.draw_abs(cx, origin + dvec2(9., 5.), "×");
+                    value.draw_abs(cx, origin + dvec2(9., 3.), "×");
                 }
-                value.draw_abs(cx, origin + dvec2(8. + inset, 5.), part);
+                value.draw_abs(cx, origin + dvec2(8. + inset, 3.), part);
                 x += w + 8.;
             }
         }
@@ -508,8 +508,13 @@ impl Form {
 }
 
 impl Detail {
+    pub(super) fn tag_form(&self, mut media: Rect) -> Form {
+        media.pos.y += self.sections.height + self.source_text_height;
+        Form::new(media)
+    }
+
     pub(super) fn tap_tags(&mut self, media: Rect, point: Vec2d) {
-        let form = Form::new(media);
+        let form = self.tag_form(media);
         if form.add.contains(point) {
             self.editor.submit = true;
         } else if form.refresh().contains(point) && !self.editor.pending {
@@ -626,12 +631,11 @@ impl App {
                     && !g.settings.open
                     && !g.trash.busy()
                     && !d.fullscreen
-                    && d.video.is_none()
                     && d.editor.remove.is_none()
                     && d.tag_menu.is_none()
                     && d.sources.is_none()
             })
-            .map(|d| Form::new(d.layout(frame, &g.files[d.index]).media));
+            .map(|d| d.tag_form(d.layout(frame, &g.files[d.index]).media));
         if self.manual_rect != form {
             self.manual_rect = form;
             for (bar, r) in [

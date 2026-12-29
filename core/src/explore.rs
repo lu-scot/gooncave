@@ -36,6 +36,7 @@ use media::*;
 pub(crate) use {groups::*, scraping::*};
 
 mod cached;
+pub use cached::saved_post_text;
 mod query;
 mod signing;
 use query::*;
@@ -44,15 +45,19 @@ pub(crate) use {cached::*, signing::*};
 mod decorate;
 mod handlers;
 mod native;
-pub(crate) use native::sign_native_files;
 pub use native::{
-    explore_image, explore_pool_page, explore_post, explore_post_comments, explore_post_pools,
-    explore_post_relations, explore_post_tags, explore_post_text, explore_search, explore_sites,
-    explore_video, ExploreComment, ExplorePage, ExplorePoolNavigator, ExplorePoolPage,
-    ExplorePoolPost, ExplorePost, ExplorePostTags, ExplorePostText, ExploreQuery,
-    ExploreReadPreferences, ExploreRelatedPost, ExploreSite, ExploreSiteError, ExploreSort,
-    ExploreTag, ExploreWindow,
+    explore_image, explore_motion, explore_pool_page, explore_pool_saved_page, explore_post,
+    explore_post_comments, explore_post_comments_saved, explore_post_pools,
+    explore_post_pools_saved, explore_post_relations, explore_post_relations_saved,
+    explore_post_tags, explore_post_tags_saved, explore_post_text, explore_post_text_saved,
+    explore_saved_image, explore_saved_post, explore_saved_video, explore_search,
+    explore_search_saved, explore_sites, explore_totals, explore_video, ExploreComment,
+    ExplorePage, ExplorePoolNavigator, ExplorePoolPage, ExplorePoolPost, ExplorePost,
+    ExplorePostTags, ExplorePostText, ExploreQuery, ExploreReadPreferences, ExploreRelatedPost,
+    ExploreSite, ExploreSiteError, ExploreSort, ExploreTag, ExploreWindow,
 };
+pub(crate) use native::{native_pool_navigators, native_related_posts};
+pub(crate) use native::{sign_native_files, UNREAD_ONLY};
 pub(crate) use {decorate::*, handlers::*};
 const MAX_POOLS: usize = 20;
 const MAX_POOL_POSTS: usize = 100_000;

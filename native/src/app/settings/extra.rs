@@ -85,6 +85,8 @@ pub(super) enum Action {
     Change(Change),
     Unavailable(&'static str),
     Select(Select),
+    #[cfg(target_os = "android")]
+    Lock(crate::app::app_lock::Setting),
 }
 
 #[derive(Clone, Copy)]
@@ -123,6 +125,17 @@ impl Row {
     }
 
     fn checked(self, gallery: &Gallery) -> Option<(bool, Action)> {
+        #[cfg(target_os = "android")]
+        if let Action::Lock(setting) = self.action {
+            let options = gallery.android_lock_options?;
+            return Some((
+                match setting {
+                    crate::app::app_lock::Setting::Code => options.code,
+                    crate::app::app_lock::Setting::Biometric => options.face,
+                },
+                self.action,
+            ));
+        }
         let action = match self.action {
             Action::Change(Change::PullFullscreen(_)) => {
                 Change::PullFullscreen(!gallery.settings.pull_fullscreen)
@@ -236,11 +249,27 @@ const GROUPS: &[(&str, &[Row])] = &[
     ),
     (
         "PRIVACY",
-        &[Row::live(
-            "Usage statistics",
-            "Share daily usage statistics from this device.",
-            Change::Statistics(false),
-        )],
+        &[
+            Row::live(
+                "Usage statistics",
+                "Share daily usage statistics from this device.",
+                Change::Statistics(false),
+            ),
+            #[cfg(target_os = "android")]
+            Row {
+                label: "Biometrics",
+                description: "Asks for Biometrics when GoonCave opens, or after 5 minutes away.",
+                control: Control::Switch,
+                action: Action::Lock(crate::app::app_lock::Setting::Biometric),
+            },
+            #[cfg(target_os = "android")]
+            Row {
+                label: "Code",
+                description: "Asks for your code when GoonCave opens, or after 5 minutes away.",
+                control: Control::Switch,
+                action: Action::Lock(crate::app::app_lock::Setting::Code),
+            },
+        ],
     ),
     (
         "DATA",
@@ -607,7 +636,8 @@ impl Gallery {
         let original_font_size = self.empty_label.text_style.font_size;
         self.empty_label.text_style.font_size *= 0.98;
         let mut y = body.pos.y - state.scroll;
-        let header = rect(dvec2(body.pos.x, frame.pos.y), body.size.x, frame.size.y);
+        let edge = self.edge_frame(frame);
+        let header = rect(dvec2(body.pos.x, edge.pos.y), body.size.x, edge.size.y);
         cx.begin_turtle(
             Walk {
                 abs_pos: Some(header.pos),
@@ -646,6 +676,16 @@ impl Gallery {
             let group_y = y;
             let mut geometry = Vec::new();
             for &row in rows {
+                #[cfg(target_os = "android")]
+                if matches!(
+                    row.action,
+                    Action::Lock(crate::app::app_lock::Setting::Biometric)
+                ) && !self
+                    .android_lock_options
+                    .is_some_and(|options| options.biometry || options.face)
+                {
+                    continue;
+                }
                 if !cfg!(target_os = "ios")
                     && matches!(row.action, Action::Change(Change::DeleteAddedPhotos(_)))
                 {
@@ -680,7 +720,12 @@ impl Gallery {
                     .as_ref()
                     .filter(|_| matches!(row.action, Action::Change(Change::KeepBestQuality(_))));
                 geometry.push((row, bounds, icon, labels, descriptions, panel));
-                if !matches!(row.action, Action::Change(Change::DeleteAddedPhotos(_))) {
+                #[cfg(target_os = "android")]
+                let lock_row = matches!(row.action, Action::Lock(_));
+                #[cfg(not(target_os = "android"))]
+                let lock_row = false;
+                if !lock_row && !matches!(row.action, Action::Change(Change::DeleteAddedPhotos(_)))
+                {
                     icon += 1;
                 }
                 y += row_height
@@ -741,7 +786,7 @@ impl Gallery {
                     } else {
                         0.
                     };
-                if bounds.pos.y + end < frame.pos.y || bounds.pos.y > frame.pos.y + frame.size.y {
+                if bounds.pos.y + end < edge.pos.y || bounds.pos.y > edge.pos.y + edge.size.y {
                     continue;
                 }
                 self.draw_extra_row(
@@ -757,7 +802,7 @@ impl Gallery {
                     state.tagging.button(),
                 );
                 if matches!(row.control, Control::Tagging) {
-                    tagging.draw(self, cx, bounds);
+                    tagging.draw(self, cx, bounds, &mut state.actions, state.focus);
                 }
                 if action == Action::Cache {
                     let position = state
@@ -867,6 +912,22 @@ impl Gallery {
     ) {
         let colors = self.palette();
         let glyph = match icon {
+            #[cfg(target_os = "android")]
+            _ if matches!(
+                row.action,
+                Action::Lock(crate::app::app_lock::Setting::Code)
+            ) =>
+            {
+                &mut self.lock_key_icon
+            }
+            #[cfg(target_os = "android")]
+            _ if matches!(
+                row.action,
+                Action::Lock(crate::app::app_lock::Setting::Biometric)
+            ) =>
+            {
+                &mut self.lock_biometric_icon
+            }
             _ if matches!(row.action, Action::Change(Change::DeleteAddedPhotos(_))) => {
                 &mut self.extra_delete_photo_icon
             }

@@ -85,6 +85,9 @@ pub async fn explore_history(
     }
     let mut page: ExploreHistoryPage = serde_json::from_value(value)
         .map_err(|error| Error::Storage(format!("Invalid Explore history response: {error}")))?;
+    for entry in &mut page.entries {
+        entry.post.library_location.clone_from(&entry.library_location);
+    }
     explore::sign_native_files(db, page.entries.iter_mut().map(|entry| &mut entry.post)).await?;
     Ok(page)
 }

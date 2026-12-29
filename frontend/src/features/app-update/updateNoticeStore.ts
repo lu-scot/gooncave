@@ -2,7 +2,7 @@ import { create } from 'zustand';
 
 const STORAGE_KEY = 'gooncave:update-notice-closed';
 
-const readClosed = (): string | null => {
+export const readClosedUpdateNotice = (): string | null => {
   try {
     return window.localStorage.getItem(STORAGE_KEY);
   } catch (error) {
@@ -20,7 +20,7 @@ export const useUpdateNoticeStore = create<{
   notesOpen: boolean;
   setNotesOpen: (open: boolean) => void;
 }>((set) => ({
-  closedVersion: readClosed(),
+  closedVersion: readClosedUpdateNotice(),
   close: (version) => {
     set({ closedVersion: version });
     try {

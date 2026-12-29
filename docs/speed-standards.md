@@ -91,6 +91,14 @@ renames something the scenarios look for), the job says so and compares nothing.
 It still fails when the pull request cannot complete one, or when the base fails
 after completing its first. The log then shows the end of the core's log.
 
+## Native Flatpak startup
+
+Use the release profile and an isolated copy of the same indexed test library
+for each client. Measure window appearance and visible thumbnail loading
+separately. Record the graphics backend and measure fresh and reused driver
+caches separately. Software OpenGL can spend seconds compiling shaders when
+its cache is empty. Linux uses Vulkan by default when the driver supports it.
+
 ## Finding the cause
 
 `npm run speed:profile` measures a release build of your checkout, then runs the

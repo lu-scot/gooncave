@@ -5,13 +5,71 @@ use super::viewer_actions::{vote, StarFields};
 use super::{App, Gallery, Request};
 use gooncave_core::{add_manual_tag, db::Database, suppress_file_tags};
 use makepad_widgets::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum ExploreAction {
+    Favorite(bool),
+    Vote(i8),
+}
+
+#[derive(Clone)]
+pub(super) struct ExploreTarget {
+    pub post: crate::explore::Post,
+    pub site: crate::explore::Site,
+}
+
+pub(super) struct ExploreBatch {
+    pub action: ExploreAction,
+    pub pending: VecDeque<ExploreTarget>,
+    pub active: Option<ExploreTarget>,
+    pub failed: Vec<ExploreTarget>,
+    pub first_error: Option<String>,
+    pub total: usize,
+    pub generation: Option<usize>,
+}
+
+impl ExploreBatch {
+    pub(super) fn new(
+        action: ExploreAction,
+        targets: Vec<ExploreTarget>,
+        generation: Option<usize>,
+    ) -> Self {
+        Self {
+            action,
+            total: targets.len(),
+            pending: targets.into(),
+            active: None,
+            failed: Vec::new(),
+            first_error: None,
+            generation,
+        }
+    }
+
+    pub(super) fn fail(&mut self, target: ExploreTarget, error: String) {
+        self.failed.push(target);
+        self.first_error.get_or_insert(error);
+    }
+
+    pub(super) fn verb(&self) -> &'static str {
+        match self.action {
+            ExploreAction::Favorite(true) => "Favorited",
+            ExploreAction::Favorite(false) => "Unfavorited",
+            ExploreAction::Vote(1) => "Voted up",
+            ExploreAction::Vote(_) => "Voted down",
+        }
+    }
+}
 
 #[derive(Debug)]
 pub enum Edit {
     Add(String),
     Remove(String),
     Star,
+    Delete {
+        hashes: HashMap<String, String>,
+        enabled: bool,
+    },
 }
 
 #[derive(Debug)]
@@ -54,19 +112,55 @@ impl Edit {
                 }
                 true
             }
+            Edit::Delete { hashes, enabled } => {
+                let hash = hashes.get(id).ok_or("File not found")?;
+                gooncave_core::delete_checked(db, id, Some((hash.clone(), *enabled)))
+                    .await
+                    .map_err(|error| error.to_string())?
+            }
         };
         found.then_some(()).ok_or_else(|| "File not found".into())
     }
 }
 
+pub(super) struct BatchResult {
+    pub notice: Notice,
+    pub votes: HashMap<String, StarFields>,
+    pub deleted: HashSet<String>,
+}
+
 impl Batch {
-    pub async fn run(self, db: &Database) -> (Notice, HashMap<String, StarFields>) {
+    pub(super) fn delete(files: Vec<(String, String)>, enabled: bool) -> Self {
+        let ids = files.iter().map(|(id, _)| id.clone()).collect();
+        Self {
+            ids,
+            edit: Edit::Delete {
+                hashes: files.into_iter().collect(),
+                enabled,
+            },
+        }
+    }
+
+    pub async fn run(self, db: &Database) -> BatchResult {
         let mut votes = HashMap::new();
         let total = self.ids.len();
         let mut failed = Vec::new();
         let mut first = None;
+        let mut deleted: HashMap<String, Result<(), String>> = HashMap::new();
         for id in self.ids {
-            if let Err(message) = self.edit.apply(db, &id, &mut votes).await {
+            let result = if let Edit::Delete { hashes, .. } = &self.edit {
+                let hash = &hashes[&id];
+                if let Some(result) = deleted.get(hash) {
+                    result.clone()
+                } else {
+                    let result = self.edit.apply(db, &id, &mut votes).await;
+                    deleted.insert(hash.clone(), result.clone());
+                    result
+                }
+            } else {
+                self.edit.apply(db, &id, &mut votes).await
+            };
+            if let Err(message) = result {
                 first.get_or_insert(message);
                 failed.push(id);
             }
@@ -75,6 +169,7 @@ impl Batch {
             Edit::Star => "Starred",
             Edit::Add(_) => "Tagged",
             Edit::Remove(_) => "Untagged",
+            Edit::Delete { .. } => "Deleted",
         };
         let message = if let Some(reason) = first {
             format!(
@@ -99,7 +194,14 @@ impl Batch {
                 },
             )
         };
-        (notice, votes)
+        BatchResult {
+            notice,
+            votes,
+            deleted: deleted
+                .into_iter()
+                .filter_map(|(hash, result)| result.ok().map(|()| hash))
+                .collect(),
+        }
     }
 }
 
@@ -110,6 +212,7 @@ pub(super) struct Bulk {
     pub can_submit: bool,
     field: Option<Rect>,
     pub running: bool,
+    pub(super) explore: Option<ExploreBatch>,
 }
 
 impl Gallery {
@@ -228,6 +331,58 @@ mod tests {
     use crate::library::page;
 
     #[tokio::test]
+    async fn delete_retries_only_failed_files_and_checks_the_confirmed_setting() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Database::open(&root.path().join("data"), &root.path().join("library")).unwrap();
+        let first = db.library().root.join("first.png");
+        ::image::RgbImage::new(32, 64).save(&first).unwrap();
+        std::fs::copy(&first, db.library().root.join("copy.png")).unwrap();
+        ::image::RgbImage::new(64, 32)
+            .save(db.library().root.join("second.png"))
+            .unwrap();
+        gooncave_core::library::scan(&db).await.unwrap();
+        let files = page(&db, Default::default(), 0).await.unwrap().files;
+        let a = files
+            .iter()
+            .find(|f| f.path.ends_with("first.png"))
+            .unwrap();
+        let copy = files.iter().find(|f| f.path.ends_with("copy.png")).unwrap();
+        let b = files
+            .iter()
+            .find(|f| f.path.ends_with("second.png"))
+            .unwrap();
+        let batch = Batch::delete(
+            vec![
+                (a.id.clone(), a.sha256.clone()),
+                (copy.id.clone(), copy.sha256.clone()),
+                (b.id.clone(), "changed".into()),
+            ],
+            true,
+        );
+        let result = batch.run(&db).await;
+        assert_eq!(result.deleted, HashSet::from([a.sha256.clone()]));
+        let Notice::Retry(message, mut retry) = result.notice else {
+            panic!("missing retry")
+        };
+        assert!(message.contains("Deleted 2 of 3"));
+        assert_eq!(retry.ids, [b.id.clone()]);
+        let blocked = Batch::delete(vec![(b.id.clone(), b.sha256.clone())], false)
+            .run(&db)
+            .await;
+        assert!(matches!(blocked.notice, Notice::Retry(_, _)));
+        assert!(blocked.deleted.is_empty());
+        assert_eq!(page(&db, Default::default(), 0).await.unwrap().total, 1);
+        if let Edit::Delete { hashes, .. } = &mut retry.edit {
+            hashes.insert(b.id.clone(), b.sha256.clone());
+        }
+        let result = retry.run(&db).await;
+        assert!(matches!(result.notice, Notice::Success(_)));
+        assert_eq!(result.deleted, HashSet::from([b.sha256.clone()]));
+        assert_eq!(page(&db, Default::default(), 0).await.unwrap().total, 0);
+        assert_eq!(crate::app::trash::page(&db, 0).await.unwrap().total, 2);
+    }
+
+    #[tokio::test]
     async fn mixed_edits_retry_only_failed_files_and_respect_cooldown() {
         let root = tempfile::tempdir().unwrap();
         let db = Database::open(&root.path().join("data"), &root.path().join("library")).unwrap();
@@ -245,7 +400,11 @@ mod tests {
             ids: vec!["missing".into(), id.clone()],
             edit: Edit::Add("circle   blue".into()),
         };
-        let (report, votes) = batch.run(&db).await;
+        let BatchResult {
+            notice: report,
+            votes,
+            ..
+        } = batch.run(&db).await;
         assert!(votes.is_empty());
         assert_eq!(report.duration(), 10.);
         let Notice::Retry(message, batch) = report else {
@@ -268,7 +427,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(count().await.unwrap(), 0);
-        let (success, votes) = Batch {
+        let BatchResult {
+            notice: success,
+            votes,
+            ..
+        } = Batch {
             ids: vec![id.clone()],
             edit: Edit::Star,
         }
@@ -286,7 +449,11 @@ mod tests {
         votes[&id].apply(&mut file);
         assert_eq!(file.stars, Some(1));
         assert_eq!(file.next_star_at.as_ref(), Some(&deadline));
-        let (retry, refused) = Batch {
+        let BatchResult {
+            notice: retry,
+            votes: refused,
+            ..
+        } = Batch {
             ids: vec![id.clone(), "missing".into()],
             edit: Edit::Star,
         }

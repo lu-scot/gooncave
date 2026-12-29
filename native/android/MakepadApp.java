@@ -5,10 +5,14 @@ import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.UriPermission;
-import android.net.ConnectivityManager;
-import android.net.Network;
-import android.net.NetworkCapabilities;
+import android.content.res.Configuration;
 import android.net.Uri;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.view.SurfaceView;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.provider.DocumentsContract;
 import android.util.Log;
 import android.webkit.MimeTypeMap;
@@ -19,14 +23,118 @@ import java.nio.file.Files;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 import java.util.Objects;
+import app.gooncave.android.AppLock;
 import dev.makepad.android.MakepadActivity;
 
 public final class MakepadApp extends MakepadActivity {
-    public String credential(boolean seal, String value) throws java.security.GeneralSecurityException, java.io.IOException {
-        return app.gooncave.android.CredentialVault.transform(seal, value);
+    private View lockCover;
+    private View lockRoot;
+    private SurfaceView drawingSurface;
+    private int orientation;
+    private int rootAccessibility;
+    private volatile boolean resumed;
+    private volatile long lockGeneration;
+
+    private void secureWindow() {
+        if (AppLock.enabled(this)) getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
-    private static native void networkChanged(boolean unmetered);
+    private void coverLock() {
+        if (lockCover == null) {
+            ViewGroup content = findViewById(android.R.id.content);
+            lockRoot = content.getChildAt(0);
+            lockCover = new View(this);
+            lockCover.setVisibility(View.GONE);
+            lockCover.setBackgroundColor(Color.BLACK);
+            lockCover.setClickable(true);
+            lockCover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+            lockCover.setContentDescription("GoonCave locked");
+            addContentView(lockCover, new ViewGroup.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        if (lockRoot != null && lockCover.getVisibility() != View.VISIBLE) {
+            rootAccessibility = lockRoot.getImportantForAccessibility();
+            lockRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        }
+        lockCover.setVisibility(View.VISIBLE);
+    }
+
+    @Override
+    public void onCreate(Bundle state) {
+        secureWindow();
+        super.onCreate(state);
+        drawingSurface = findDrawingSurface(findViewById(android.R.id.content));
+        orientation = getResources().getConfiguration().orientation;
+        SyncJob.schedule(this);
+        if (AppLock.locked(this)) coverLock();
+    }
+
+    private static SurfaceView findDrawingSurface(View view) {
+        if (view instanceof SurfaceView surface) return surface;
+        if (view instanceof ViewGroup group) {
+            for (int index = 0; index < group.getChildCount(); index++) {
+                SurfaceView surface = findDrawingSurface(group.getChildAt(index));
+                if (surface != null) return surface;
+            }
+        }
+        return null;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        if (configuration.orientation == orientation) return;
+        orientation = configuration.orientation;
+        if (drawingSurface == null || !drawingSurface.isShown()) return;
+
+        // The resized activity can still composite the previous orientation's surface buffers.
+        // Recreate the surface without restarting the activity or losing the open viewer.
+        drawingSurface.setVisibility(View.INVISIBLE);
+        drawingSurface.postOnAnimation(() -> drawingSurface.setVisibility(View.VISIBLE));
+    }
+
+    @Override
+    protected void onResume() {
+        AppLock.onResume(this);
+        secureWindow();
+        if (AppLock.locked(this)) coverLock();
+        super.onResume();
+        lockGeneration++;
+        resumed = true;
+    }
+
+    @Override
+    protected void onPause() {
+        resumed = false;
+        lockGeneration++;
+        if (AppLock.enabled(this)) coverLock();
+        AppLock.onPause();
+        super.onPause();
+    }
+
+    public String appLock(String request) {
+        String result = AppLock.call(this, request);
+        runOnUiThread(this::secureWindow);
+        return result;
+    }
+
+    static boolean canReveal(boolean resumed, long requested, long current, boolean lockFrame, boolean locked) {
+        return resumed && requested == current && (lockFrame || !locked);
+    }
+
+    public void revealLockCover(boolean lockFrame) {
+        long generation = lockGeneration;
+        if (!resumed) return;
+        runOnUiThread(() -> {
+            if (canReveal(resumed, generation, lockGeneration, lockFrame, AppLock.locked(this))
+                    && lockCover != null && lockCover.getVisibility() == View.VISIBLE) {
+                lockCover.setVisibility(View.GONE);
+                if (lockRoot != null) lockRoot.setImportantForAccessibility(rootAccessibility);
+            }
+        });
+    }
+
     private static native void sharedFilesReady();
 
     @Override
@@ -35,39 +143,6 @@ public final class MakepadApp extends MakepadActivity {
         if ("app.gooncave.nativepreview.IMPORT_SHARED".equals(intent.getAction())) {
             sharedFilesReady();
         }
-    }
-
-    private ConnectivityManager.NetworkCallback networkCallback;
-
-    @Override
-    protected void onStart() {
-        super.onStart();
-        networkChanged(false);
-        ConnectivityManager manager = getSystemService(ConnectivityManager.class);
-        networkCallback = new ConnectivityManager.NetworkCallback() {
-            @Override
-            public void onCapabilitiesChanged(Network network, NetworkCapabilities caps) {
-                if (networkCallback == this) {
-                    networkChanged(caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED));
-                }
-            }
-
-            @Override
-            public void onLost(Network network) {
-                if (networkCallback == this) networkChanged(false);
-            }
-        };
-        manager.registerDefaultNetworkCallback(networkCallback, new android.os.Handler(getMainLooper()));
-    }
-
-    @Override
-    protected void onStop() {
-        if (networkCallback != null) {
-            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(networkCallback);
-            networkCallback = null;
-        }
-        networkChanged(false);
-        super.onStop();
     }
 
     private int mediaRequest = -1;

@@ -22,6 +22,7 @@ pub(crate) async fn route(
         body["siteId"].as_str(),
         &body["remoteId"],
         body["score"].as_i64(),
+        None,
     )
     .await?;
     Ok(Json(json!({"ok":true})))
@@ -34,7 +35,32 @@ pub async fn vote_explore_post(
     remote_id: &str,
     score: i8,
 ) -> Result<()> {
-    vote(db, Some(site_id), &json!(remote_id), Some(i64::from(score))).await
+    vote(
+        db,
+        Some(site_id),
+        &json!(remote_id),
+        Some(i64::from(score)),
+        None,
+    )
+    .await
+}
+
+/// Sets a vote only for the account that supplied the Explore result.
+pub async fn vote_explore_post_at(
+    db: &Database,
+    site_id: &str,
+    remote_id: &str,
+    score: i8,
+    revision: &str,
+) -> Result<()> {
+    vote(
+        db,
+        Some(site_id),
+        &json!(remote_id),
+        Some(i64::from(score)),
+        Some(revision),
+    )
+    .await
 }
 
 async fn vote(
@@ -42,6 +68,7 @@ async fn vote(
     site_id: Option<&str>,
     remote_id: &Value,
     score: Option<i64>,
+    revision: Option<&str>,
 ) -> Result<()> {
     let site_id = site_id
         .filter(|s| !s.is_empty() && s.len() <= 100)
@@ -52,9 +79,14 @@ async fn vote(
         .filter(|s| (-1..=1).contains(s))
         .ok_or_else(|| Error::Invalid("Choose an up vote, down vote or remove vote.".into()))?;
     let _guard = db.favorites.writes.lock().await;
-    let site = boorus::site(db, site_id.into())
+    let (site, current) = boorus::site_with_favorite_revision(db, site_id.into())
         .await?
         .ok_or_else(|| Error::Invalid("This site is no longer configured.".into()))?;
+    if revision.is_some_and(|revision| revision != current) {
+        return Err(Error::Invalid(
+            "This account changed since you opened Explore. Open it again before voting.".into(),
+        ));
+    }
     set(&Transport::default(), &site, &id, score).await
 }
 

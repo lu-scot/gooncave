@@ -9,6 +9,27 @@ pub(crate) fn has_groups(site: &Site) -> bool {
         "e621" | "danbooru" | "gelbooru" | "moebooru" | "sankaku"
     )
 }
+fn group_key(site: &str, id: &str, root: &str, own_children: bool) -> String {
+    format!("relations:{site}:{id}:{root}:{own_children}")
+}
+
+pub(crate) async fn saved_group(
+    db: &Database,
+    site: &Site,
+    id: &str,
+    parent: Option<String>,
+    children: bool,
+) -> Result<Vec<Value>> {
+    let own_children = parent.is_some() && children;
+    let root = parent.as_deref().unwrap_or(id);
+    let Some(entry) = cache::get(db, &group_key(&site.id, id, root, own_children)).await? else {
+        return Ok(Vec::new());
+    };
+    let posts = serde_json::from_slice(&entry.bytes)
+        .map_err(|_| Error::Storage("A cached post group is damaged.".into()))?;
+    decorate_group(db, site, id, root, posts).await
+}
+
 /// The posts filed under `parent` (or under `id` when it has none), the parent first.
 /// Empty when the site has no such groups or the group would hold fewer than two posts.
 pub(crate) async fn group(
@@ -33,7 +54,7 @@ pub(crate) async fn group(
     let (t, held, held_id, held_root) = (t.clone(), site.clone(), id.to_owned(), root.clone());
     let posts = cache::remember(
         db,
-        &format!("relations:{}:{id}:{root}:{own_children}", site.id),
+        &group_key(&site.id, id, &root, own_children),
         Keep::Revalidate(cache::DAY),
         move || async move {
             Ok(json!(
@@ -44,6 +65,16 @@ pub(crate) async fn group(
     .await?;
     let posts: Vec<Value> = serde_json::from_value(posts)
         .map_err(|_| Error::Storage("A cached post group is damaged.".into()))?;
+    decorate_group(db, site, id, &root, posts).await
+}
+
+async fn decorate_group(
+    db: &Database,
+    site: &Site,
+    id: &str,
+    root: &str,
+    posts: Vec<Value>,
+) -> Result<Vec<Value>> {
     let key = media_key(db).await?;
     let mut posts = decorate(db, site, posts, &key).await?;
     for p in &mut posts {
@@ -253,6 +284,16 @@ pub(super) async fn pool_page_data(
     id: &str,
     page: usize,
 ) -> Result<Option<Value>> {
+    pool_page_with(db, site, id, page, Keep::Fallback).await
+}
+
+pub(super) async fn pool_page_with(
+    db: &Database,
+    site: &Site,
+    id: &str,
+    page: usize,
+    keep: Keep,
+) -> Result<Option<Value>> {
     if !matches!(site.engine.as_str(), "e621" | "danbooru") {
         return Ok(None);
     }
@@ -260,7 +301,7 @@ pub(super) async fn pool_page_data(
     let answer = cache::remember(
         db,
         &format!("pool:{}:{id}:{page}", site.id),
-        Keep::Fallback,
+        keep,
         move || async move {
             let pool = read_pool(&t, &held, &held_id).await?;
             let ids: Vec<_> = pool
@@ -286,7 +327,12 @@ pub(super) async fn pool_page_data(
     let key = media_key(db).await?;
     let mut posts = decorate(db, site, posts, &key).await?;
     for p in &mut posts {
-        p["position"] = json!(pool.ids.iter().position(|id| p["remoteId"] == *id).unwrap() + 1);
+        let index = pool
+            .ids
+            .iter()
+            .position(|id| p["remoteId"] == *id)
+            .ok_or_else(damaged)?;
+        p["position"] = json!(index + 1);
     }
     Ok(Some(
         json!({"poolId":pool.id,"siteId":site.id,"siteName":site.name,"name":pool.name,"postCount":pool.ids.len(),"page":page,"pageSize":POOL_PAGE_SIZE,"posts":posts,"postIds":pool.ids}),

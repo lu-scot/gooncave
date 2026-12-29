@@ -1288,6 +1288,28 @@ async fn the_favorites_runner_starts_only_once_for_clones_of_a_database() {
 }
 
 #[tokio::test]
+async fn the_android_window_takes_over_the_queue_after_the_cold_owner_finishes() {
+    use std::{
+        future::Future,
+        task::{Context, Waker},
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let cold = db.favorites.runner.lock().await;
+    let mut window = Box::pin(run_android_favorites_sync(db.clone()));
+    let mut context = Context::from_waker(Waker::noop());
+
+    assert!(window.as_mut().poll(&mut context).is_pending());
+    drop(cold);
+    assert!(window.as_mut().poll(&mut context).is_pending());
+    assert!(db.favorites.runner.try_lock().is_err());
+
+    drop(window);
+    assert!(db.favorites.runner.try_lock().is_ok());
+}
+
+#[tokio::test]
 async fn native_favorite_actions_preserve_pending_intent() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();

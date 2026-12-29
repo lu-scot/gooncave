@@ -13,10 +13,19 @@ const isGallerySort = (value: string | null): value is GallerySort =>
   value === 'mtime_asc' ||
   value === 'random';
 
+export const readSavedGallerySort = (): GallerySort | undefined => {
+  if (typeof window === 'undefined') return undefined;
+  try {
+    const stored = window.localStorage.getItem(gallerySortStorageKey);
+    return isGallerySort(stored) ? stored : undefined;
+  } catch {
+    return undefined;
+  }
+};
+
 const resolveInitialSort = (): GallerySort => {
   if (typeof window === 'undefined') return 'mtime_desc';
-  const stored = window.localStorage.getItem(gallerySortStorageKey);
-  return isGallerySort(stored) ? stored : 'mtime_desc';
+  return readSavedGallerySort() ?? 'mtime_desc';
 };
 
 type GalleryFilters = {

@@ -8,7 +8,7 @@ import java.io.File
 
 @Keep
 object Media {
-    @JvmStatic fun sound(path: String, start: Long, length: Long, rate: Int) = Audio.samples(path, start, length, rate)
+    @JvmStatic fun sound(path: String, start: Long, length: Long, rate: Int) = AudioSamples.samples(path, start, length, rate)
 
     @JvmStatic fun call(request: String): String = Device.call(request)
 

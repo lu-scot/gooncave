@@ -28,6 +28,8 @@ pub struct Preferences {
     pub has_sites: bool,
     #[serde(skip)]
     pub keep_all: bool,
+    #[serde(skip)]
+    pub(crate) trash_enabled: bool,
 }
 
 #[derive(Clone, Deserialize, Default)]
@@ -97,6 +99,9 @@ impl Preferences {
         settings.statistics = statistics;
         settings.has_sites = has_sites;
         settings.keep_all = keep_all;
+        settings.trash_enabled = gooncave_core::trash_enabled(db)
+            .await
+            .map_err(|e| e.to_string())?;
         settings.order = match order.as_str() {
             "mtime_desc" => Order::Newest,
             "mtime_asc" => Order::Oldest,
@@ -135,12 +140,13 @@ impl Order {
             Self::Random(_) => "random",
         }
     }
+    /// Position in the Order by row, which lists the options in the web gallery's order.
     pub fn index(self) -> usize {
         match self {
-            Self::Newest => 0,
-            Self::Oldest => 1,
-            Self::Random(_) => 2,
-            Self::Stars => 3,
+            Self::Stars => 0,
+            Self::Newest => 1,
+            Self::Oldest => 2,
+            Self::Random(_) => 3,
         }
     }
 }
@@ -188,6 +194,10 @@ pub(crate) fn effective_blacklist<'a>(
 }
 
 impl Query {
+    pub(crate) fn downloaded_only(&self, offline: bool) -> bool {
+        self.downloaded || offline
+    }
+
     pub(crate) fn append_tag(&mut self, tag: &str) {
         let name = normalize_tag(tag);
         self.tags = self
@@ -204,7 +214,7 @@ impl Query {
             .filter(move |term| !term.is_empty() && seen.insert(*term))
     }
 
-    pub fn filters(&self) -> Option<HashMap<String, String>> {
+    pub fn filters(&self, offline: bool) -> Option<HashMap<String, String>> {
         let mut args = HashMap::new();
         match (self.photos, self.videos) {
             (false, false) => return None,
@@ -216,7 +226,7 @@ impl Query {
                 );
             }
         }
-        if self.downloaded {
+        if self.downloaded_only(offline) {
             args.insert("location".into(), "LOCAL".into());
         }
         if let Order::Random(seed) = self.order {
@@ -299,10 +309,18 @@ mod tests {
         let blocked = ["cat".into(), "dog".into(), "fish".into(), "bird".into()];
         let excludes: Vec<_> = effective_blacklist(&blocked, &q.tags).collect();
         assert_eq!(excludes, [String::from("bird")].iter().collect::<Vec<_>>());
-        let filters = q.filters().unwrap();
+        let filters = q.filters(false).unwrap();
         assert_eq!(filters["tags"], "~Cat,dog -fish");
         assert_eq!(filters["sort"], "mtime_desc");
         assert!(!filters.contains_key("mediaType"));
+    }
+
+    #[test]
+    fn offline_limits_library_results_to_local_files_without_changing_user_filters() {
+        let q = Query::default();
+        assert!(!q.filters(false).unwrap().contains_key("location"));
+        assert_eq!(q.filters(true).unwrap()["location"], "LOCAL");
+        assert!(!q.filters(false).unwrap().contains_key("location"));
     }
 
     #[test]
@@ -313,16 +331,16 @@ mod tests {
             order: Order::Random(17),
             ..Default::default()
         };
-        let f = q.filters().unwrap();
+        let f = q.filters(false).unwrap();
         assert_eq!(f["mediaType"], "VIDEO");
         assert_eq!(f["location"], "LOCAL");
         assert_eq!(f["seed"], "17");
-        assert_eq!(f, q.filters().unwrap());
+        assert_eq!(f, q.filters(false).unwrap());
         q.videos = false;
-        assert!(q.filters().is_none());
+        assert!(q.filters(false).is_none());
         q.photos = true;
         q.order = Order::Oldest;
-        let f = q.filters().unwrap();
+        let f = q.filters(false).unwrap();
         assert_eq!(f["mediaType"], "IMAGE");
         assert_eq!(f["sort"], "mtime_asc");
         assert!(!f.contains_key("seed"));

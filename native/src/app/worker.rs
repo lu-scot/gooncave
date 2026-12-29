@@ -7,7 +7,7 @@ use crate::{
     completion::{suggest, Suggestion},
     query::{Order, Preferences, Query},
 };
-use gooncave_core::{db::Database, eprintln};
+use gooncave_core::{db::Database, device_preferences::VideoSound, eprintln};
 use makepad_widgets::{image_cache::ImageBuffer, makepad_platform::thread::SignalToUI};
 use std::{
     collections::{HashMap, HashSet},
@@ -18,16 +18,48 @@ use std::{
         Arc,
     },
 };
-use tokio::{sync::Semaphore, task::JoinHandle};
+use tokio::{
+    sync::Semaphore,
+    task::{JoinHandle, JoinSet},
+};
 
 pub(super) const EXPLORE_THUMB_LIMIT: usize = 4;
+pub(super) const OFFLINE_ORIGINAL: &str =
+    "This file is not on this device. It opens when you reconnect.";
+
+pub(super) enum LibraryRead {
+    SourceText(String, bool),
+    SiteInfo(String),
+    Comments(String, bool),
+    Pools(String, bool),
+    Related(String, bool),
+    Thumbnail(usize, String),
+    Post(String, String, bool),
+    File(usize, String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) enum GridMotionSource {
+    Library(String),
+    Explore(String),
+}
+
+pub(super) enum GridMotionMedia {
+    CachedVideo(PathBuf),
+    TemporaryVideo(tempfile::TempPath),
+    Gif { first: Frame, next: Sender<()> },
+}
 
 pub enum Request {
+    SetupSources,
+    SetupAccountTip(u64, super::setup_hint::Tip),
+    DismissSetupHint(super::setup_hint::Tip),
     IssueReport(u64, super::settings::report::Job),
     Shortcuts(u64, super::settings::shortcuts::Job),
     FileSources(u64, super::settings::file_sources::Job),
     Backup(super::settings::backup::Job),
     ReloadBackupPreferences,
+    SaveVideoSound(VideoSound),
     StopLibrarySync,
     UpdateCheck,
     UpdateInstall,
@@ -56,6 +88,7 @@ pub enum Request {
     TrashPage(usize, usize),
     Batch(super::bulk::Batch),
     Import(Vec<PathBuf>),
+    ImportClipboardImage(makepad_widgets::makepad_platform::clipboard_read::ClipboardImage),
     #[cfg(any(target_os = "ios", target_os = "android"))]
     ImportShared,
     #[cfg(target_os = "ios")]
@@ -66,8 +99,10 @@ pub enum Request {
     ExploreRead(Vec<explore::Post>),
     RemoveHistory(usize, Vec<String>),
     OpenHistoryFile(usize, usize, String),
+    SearchPostLink(usize, String, bool),
     ExploreSites(usize),
     SubscriptionCount(usize, Vec<String>, i64, bool),
+    SubscriptionProgress(usize),
     ExploreSearch(usize, Box<explore::Stream>),
     ExploreGalleryFavorites(usize, usize, Vec<explore::Post>),
     ExploreThumb(usize, usize, String, bool),
@@ -79,6 +114,10 @@ pub enum Request {
     ExploreMetadata(usize, usize, String, String, bool, bool),
     ExploreComments(usize, usize, String, String),
     ExploreDetailMedia(usize, usize, String, MediaKind),
+    ExploreTileVideo(usize, u64, String),
+    CancelExploreTileVideo(usize, u64),
+    GridMotion(u64, GridMotionSource),
+    CancelGridMotion(u64),
     CloseExploreDetail,
     CloseExplore,
     Blacklist(String, bool),
@@ -98,14 +137,19 @@ pub enum Request {
     MatchingImages(usize, gooncave_core::MatchingAction),
     Recent(Option<String>),
     SaveUnread(bool),
-    Page(usize, Query, usize),
-    ResolveOriginal(usize, String),
+    Page(usize, Query, usize, bool),
+    LibraryDuplicateGroups(usize),
+    ResolveOriginal(OriginalTarget, String, bool),
+    LibraryRead(usize, LibraryRead),
     Original(usize, std::path::PathBuf),
     Advance(usize),
-    ReleaseOriginal(String),
-    Thumb(usize, usize, String),
+    ReleaseOriginal(OriginalTarget, String),
+    Thumb(usize, String),
 }
 pub enum Reply {
+    SetupHints(super::setup_hint::Saved),
+    SetupSources(Result<bool, String>),
+    SetupAccountTip(u64, super::setup_hint::Tip, Result<bool, String>),
     IssueReport(u64, Result<super::settings::report::Report, String>),
     Shortcuts(u64, Result<super::settings::shortcuts::Bindings, String>),
     FileSources(u64, Result<super::settings::file_sources::Outcome, String>),
@@ -137,17 +181,16 @@ pub enum Reply {
     Following(usize, Box<Result<super::following::Outcome, String>>),
     FollowingCover(usize, String, Result<ImageBuffer, String>),
     Accounts(usize, Box<Result<super::accounts::Outcome, String>>),
+    AccountSites(Vec<crate::accounts::Site>),
+    LibraryDuplicateGroups(
+        usize,
+        Result<Vec<crate::library_stacks::DuplicateGroup>, String>,
+    ),
     Appearance(Result<crate::appearance::Appearance, String>),
     Saved(Result<super::settings::Change, String>),
-    TrashSetting(Result<bool, String>),
     TrashChanged(Result<String, String>),
     TrashPurged,
-    Edited(
-        (
-            super::imports::Notice,
-            std::collections::HashMap<String, super::viewer_actions::StarFields>,
-        ),
-    ),
+    Edited(super::bulk::BatchResult),
     Imported(Result<(bool, Vec<super::imports::Notice>), String>),
     #[cfg(any(target_os = "ios", target_os = "android"))]
     SharedImported(Result<(bool, Vec<super::imports::Notice>), String>),
@@ -159,12 +202,15 @@ pub enum Reply {
     Notice(String),
     HistoryRemoved(usize, Vec<String>, Option<String>),
     HistoryFile(usize, usize, Result<crate::library::File, String>),
+    SearchPostLink(usize, Result<Option<Box<explore::Post>>, String>),
     SubscriptionCount(usize, Result<usize, String>),
+    SubscriptionProgress(usize, gooncave_core::ExploreSubscriptionsProgress),
     ExploreSites(
         usize,
         Result<(Vec<explore::Site>, gooncave_core::ExploreReadPreferences), String>,
     ),
     ExplorePage(usize, Box<explore::Stream>, Result<explore::Load, String>),
+    ExploreTotals(usize, Result<HashMap<String, Option<u64>>, String>),
     ExploreGalleryFavorites(usize, usize, Result<Vec<String>, String>),
     ExploreThumb(usize, usize, Result<ImageBuffer, String>),
     Pool(usize, usize, collection::Response),
@@ -182,6 +228,9 @@ pub enum Reply {
         Result<Vec<gooncave_core::ExploreComment>, String>,
     ),
     ExploreDetailMedia(usize, usize, Result<Media, String>),
+    ExploreTileVideo(usize, u64, Result<tempfile::TempPath, String>),
+    GridMotion(u64, Result<Option<GridMotionMedia>, String>),
+    GridMotionFrame(u64, Result<Option<Frame>, String>),
     Blacklist(Vec<String>, bool, Option<String>),
     Subscriptions(HashSet<String>, HashSet<String>, Option<String>),
     ViewerStar(String, Result<super::viewer_actions::Vote, String>),
@@ -189,16 +238,42 @@ pub enum Reply {
     Indexed,
     ScanDone(bool),
     Preferences(Preferences),
+    VideoSound(VideoSound),
     TagChanged(usize, Result<super::tags::Panel, String>),
     TagAdded(usize, String, Result<(), String>),
     Tags(usize, Result<super::tags::Panel, String>),
     Suggestions(usize, Result<Vec<Suggestion>, String>),
     Page(usize, Result<Page, String>),
     Video(usize, PathBuf),
-    OriginalPath(usize, Result<std::path::PathBuf, String>),
+    OriginalPath(OriginalTarget, String, Result<std::path::PathBuf, String>),
+    SourceText(
+        usize,
+        bool,
+        Result<Vec<gooncave_core::files::FileSourceText>, String>,
+    ),
+    LibraryComments(
+        usize,
+        bool,
+        Result<gooncave_core::files::FileComments, String>,
+    ),
+    LibrarySiteInfo(
+        usize,
+        Result<Option<gooncave_core::files::FileSiteInfo>, String>,
+    ),
+    LibraryPools(
+        usize,
+        Result<Vec<gooncave_core::ExplorePoolNavigator>, String>,
+    ),
+    LibraryRelated(
+        usize,
+        Result<Vec<gooncave_core::ExploreRelatedPost>, String>,
+    ),
+    LibraryRelatedThumb(usize, usize, Result<ImageBuffer, String>),
+    LibraryPost(usize, Result<Box<explore::Post>, String>),
+    LibraryAsideFile(usize, usize, Result<crate::library::File, String>),
     Original(usize, Result<ImageBuffer, String>),
     Motion(usize, Result<Option<Frame>, String>),
-    Thumb(usize, usize, Result<ImageBuffer, String>),
+    Thumb(usize, String, Result<ImageBuffer, String>),
     Error(String),
 }
 pub struct Worker {
@@ -217,6 +292,70 @@ fn decode_file(path: &Path) -> Result<ImageBuffer, String> {
     let pixels = super::picture::read(path)?.into_rgba8();
     ImageBuffer::new(&pixels, pixels.width() as usize, pixels.height() as usize)
         .map_err(|e| format!("{e:?}"))
+}
+
+async fn load_grid_motion(
+    db: &Database,
+    source: GridMotionSource,
+) -> Result<Option<(PathBuf, Option<tempfile::TempPath>)>, String> {
+    let online = super::network::online();
+    match source {
+        GridMotionSource::Library(name) => {
+            gooncave_core::files::thumbnail_motion(db, &name, online)
+                .await
+                .map(|path| path.map(|path| (path, None)))
+                .map_err(|error| error.to_string())
+        }
+        GridMotionSource::Explore(link) if online => gooncave_core::explore_motion(db, &link)
+            .await
+            .map(|path| Some((path.to_path_buf(), Some(path))))
+            .map_err(|error| error.to_string()),
+        GridMotionSource::Explore(_) => Ok(None),
+    }
+}
+
+fn grid_motion_reply(updates: &Sender<Reply>, reply: Reply) -> bool {
+    if updates.send(reply).is_err() {
+        return false;
+    }
+    SignalToUI::set_ui_signal();
+    true
+}
+
+fn play_grid_gif(
+    token: u64,
+    path: &Path,
+    _temporary: Option<tempfile::TempPath>,
+    updates: &Sender<Reply>,
+) {
+    let start = || {
+        let mut animation = Animation::open(path)?.ok_or("Expected an animated thumbnail")?;
+        let first = animation
+            .advance()?
+            .ok_or("Animated thumbnail has no frames")?;
+        Ok::<_, String>((animation, first))
+    };
+    let (mut animation, first) = match start() {
+        Ok(result) => result,
+        Err(error) => {
+            grid_motion_reply(updates, Reply::GridMotion(token, Err(error)));
+            return;
+        }
+    };
+    let (next, requests) = channel();
+    if !grid_motion_reply(
+        updates,
+        Reply::GridMotion(token, Ok(Some(GridMotionMedia::Gif { first, next }))),
+    ) {
+        return;
+    }
+    for () in requests {
+        let result = animation.advance();
+        let ended = !matches!(&result, Ok(Some(_)));
+        if !grid_motion_reply(updates, Reply::GridMotionFrame(token, result)) || ended {
+            break;
+        }
+    }
 }
 
 fn explore_picture(bytes: Vec<u8>, detail: bool) -> Result<ImageBuffer, String> {
@@ -255,9 +394,12 @@ pub(super) async fn load_explore_picture(
         .acquire_owned()
         .await
         .map_err(|error| error.to_string())?;
-    let bytes = explore::image(db, url)
-        .await
-        .map_err(|error| error.to_string())?;
+    let bytes = if super::network::online() {
+        explore::image(db, url).await
+    } else {
+        gooncave_core::explore_saved_image(db, url).await
+    }
+    .map_err(|error| error.to_string())?;
     tokio::task::spawn_blocking(move || {
         // Keep the slot while decoding even if this search is cancelled.
         let _permit = permit;
@@ -272,12 +414,14 @@ struct ExploreJobs {
     generation: Option<usize>,
     sites: Option<JoinHandle<()>>,
     search: Option<JoinHandle<()>>,
+    totals: Option<JoinHandle<()>>,
     gallery_matches: Option<JoinHandle<()>>,
     detail: Option<JoinHandle<()>>,
     metadata: tokio::task::JoinSet<()>,
     pool: tokio::task::JoinSet<()>,
     comments: Option<JoinHandle<()>>,
     thumbs: HashMap<usize, JoinHandle<()>>,
+    tile_videos: HashMap<u64, JoinHandle<()>>,
 }
 
 impl ExploreJobs {
@@ -300,7 +444,13 @@ impl ExploreJobs {
         if let Some(task) = self.search.take() {
             task.abort();
         }
+        if let Some(task) = self.totals.take() {
+            task.abort();
+        }
         for (_, task) in self.thumbs.drain() {
+            task.abort();
+        }
+        for (_, task) in self.tile_videos.drain() {
             task.abort();
         }
         self.generation = generation;
@@ -331,18 +481,60 @@ async fn subscription_reply(
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum OriginalTarget {
+    Viewer(usize),
+    Tile(u64),
+}
+
 #[derive(Default)]
-struct OriginalTasks(HashMap<String, JoinHandle<()>>);
+struct OriginalOwners {
+    viewer: Option<usize>,
+    tile: Option<u64>,
+}
+
+#[derive(Default)]
+struct OriginalTasks {
+    tasks: HashMap<String, JoinHandle<()>>,
+    owners: HashMap<String, OriginalOwners>,
+}
 
 impl OriginalTasks {
+    fn retain(&mut self, id: &str, target: OriginalTarget) {
+        let owner = self.owners.entry(id.to_owned()).or_default();
+        match target {
+            OriginalTarget::Viewer(generation) => owner.viewer = Some(generation),
+            OriginalTarget::Tile(generation) => owner.tile = Some(generation),
+        }
+    }
+
+    fn release(&mut self, id: &str, target: OriginalTarget) -> bool {
+        let Some(owner) = self.owners.get_mut(id) else {
+            return matches!(target, OriginalTarget::Viewer(_));
+        };
+        match target {
+            OriginalTarget::Viewer(generation) if owner.viewer == Some(generation) => {
+                owner.viewer = None
+            }
+            OriginalTarget::Tile(generation) if owner.tile == Some(generation) => owner.tile = None,
+            _ => return false,
+        }
+        // The core can remove an on-demand download when the last view closes.
+        if owner.viewer.is_none() && owner.tile.is_none() {
+            self.owners.remove(id);
+            return true;
+        }
+        false
+    }
+
     fn spawn(
         &mut self,
         rt: &tokio::runtime::Runtime,
         id: String,
         work: impl std::future::Future<Output = ()> + Send + 'static,
     ) {
-        self.0.retain(|_, task| !task.is_finished());
-        let previous = self.0.remove(&id);
+        self.tasks.retain(|_, task| !task.is_finished());
+        let previous = self.tasks.remove(&id);
         let next = rt.spawn(async move {
             if let Some(task) = previous {
                 if let Err(error) = task.await {
@@ -353,7 +545,25 @@ impl OriginalTasks {
             }
             work.await;
         });
-        self.0.insert(id, next);
+        self.tasks.insert(id, next);
+    }
+}
+
+async fn finish_library_sync(
+    writes: JoinHandle<()>,
+    common: Option<gooncave_core::background::CommonWorkers>,
+    shutdown: tokio::sync::oneshot::Sender<()>,
+    task: JoinHandle<()>,
+) {
+    if let Err(error) = writes.await {
+        eprintln!("[developer] A library write ended unexpectedly during shutdown: {error}");
+    }
+    if let Some(common) = common {
+        common.shutdown().await;
+    }
+    let _ = shutdown.send(());
+    if let Err(error) = task.await {
+        eprintln!("[developer] Library sync stopped unexpectedly: {error}");
     }
 }
 
@@ -379,29 +589,13 @@ fn check_update(rt: &tokio::runtime::Runtime, db: &Database, responses: &Sender<
     });
 }
 
-fn run(
-    root: PathBuf,
+pub(super) fn open_database(
+    root: &std::path::Path,
     system_cache: Option<PathBuf>,
-    requests: Receiver<Request>,
-    responses: &Sender<Reply>,
-) -> Result<(), String> {
-    let _library_lock = gooncave_core::library::lock_library(&root)?;
-    #[cfg(target_os = "ios")]
-    {
-        gooncave_core::decoder::register(Box::new(crate::media::Native));
-        crate::ios_browser::start();
-    }
-    #[cfg(target_os = "android")]
-    {
-        super::android_runtime::initialize_tls()?;
-        gooncave_core::credentials::register(super::android_runtime::credential);
-        gooncave_core::decoder::register(Box::new(super::picture::Pictures));
-    }
-    #[cfg(target_os = "linux")]
-    crate::browser::register(root.join("data").join("browser"));
-    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
-    let _guard = rt.enter();
+) -> Result<Database, String> {
     let data = root.join("data");
+    #[cfg(target_os = "linux")]
+    let data = linux_database_directory(root, data)?;
     let system_cache = system_cache
         .filter(|directory| directory.is_absolute())
         .map(|directory| {
@@ -420,6 +614,59 @@ fn run(
     if let Err(error) = system_cache {
         eprintln!("[developer] Site cache unavailable in the system cache directory: {error}");
     }
+    Ok(db)
+}
+
+#[cfg(target_os = "linux")]
+fn linux_database_directory(root: &std::path::Path, native: PathBuf) -> Result<PathBuf, String> {
+    let database_exists = |directory: &std::path::Path| {
+        let path = directory.join("library.sqlite");
+        match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => Ok(true),
+            Ok(_) => Err(format!(
+                "{} is not a library database file.",
+                path.display()
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!("Cannot inspect {}: {error}", path.display())),
+        }
+    };
+    match (database_exists(root)?, database_exists(&native)?) {
+        (true, false) => Ok(root.into()),
+        (true, true) => Err(format!(
+            "Two library databases were found in {}. Open a directory with a single library database.",
+            root.display()
+        )),
+        (false, _) => Ok(native),
+    }
+}
+
+fn run(
+    root: PathBuf,
+    system_cache: Option<PathBuf>,
+    requests: Receiver<Request>,
+    responses: &Sender<Reply>,
+) -> Result<(), String> {
+    #[cfg(not(target_os = "android"))]
+    let _library_lock = gooncave_core::library::lock_library(&root)?;
+    #[cfg(target_os = "ios")]
+    {
+        gooncave_core::decoder::register(Box::new(crate::media::Native));
+        crate::ios_browser::start();
+    }
+    #[cfg(target_os = "android")]
+    let library = {
+        super::android_runtime::initialize_activity()?;
+        super::android_background::library(&root, system_cache)?
+    };
+    #[cfg(target_os = "linux")]
+    crate::browser::register(root.join("data").join("browser"));
+    let rt = tokio::runtime::Runtime::new().map_err(|e| e.to_string())?;
+    let _guard = rt.enter();
+    #[cfg(target_os = "android")]
+    let db = library.db.clone();
+    #[cfg(not(target_os = "android"))]
+    let db = open_database(&root, system_cache)?;
     #[cfg(target_os = "ios")]
     {
         crate::ios_background::attach(&db);
@@ -427,16 +674,19 @@ fn run(
     }
     let mut animation: Option<Animation> = None;
     let mut original_tasks = OriginalTasks::default();
-    if responses
-        .send(Reply::TrashSetting(
-            rt.block_on(gooncave_core::trash_enabled(&db))
-                .map_err(|e| e.to_string()),
-        ))
-        .is_err()
-    {
-        return Ok(());
-    }
+    let mut library_metadata = JoinSet::new();
     let data = root.join("data");
+    match rt.block_on(gooncave_core::device_preferences::inherit(&db)) {
+        Ok(Some(transition)) => {
+            if let Err(error) = super::device_transition::inherit(&data, &transition) {
+                eprintln!("[developer] Could not restore device display preferences: {error}");
+            }
+        }
+        Ok(None) => {}
+        Err(error) => {
+            eprintln!("[developer] Could not read the previous device preferences: {error}")
+        }
+    }
     if responses
         .send(Reply::Appearance(
             crate::appearance::Appearance::load(&data).map_err(|e| e.to_string()),
@@ -445,10 +695,42 @@ fn run(
     {
         return Ok(());
     }
+    let mut setup_hints = super::setup_hint::Saved::load(&data).unwrap_or_else(|error| {
+        eprintln!("[developer] Could not load setup suggestions: {error}");
+        super::setup_hint::Saved::session()
+    });
+    if responses
+        .send(Reply::SetupHints(setup_hints.clone()))
+        .is_err()
+    {
+        return Ok(());
+    }
+    let video_sound = rt
+        .block_on(db.call(|connection| VideoSound::load(connection)))
+        .unwrap_or_else(|error| {
+            eprintln!("[developer] Could not load video sound: {error}");
+            VideoSound::default()
+        });
+    if responses.send(Reply::VideoSound(video_sound)).is_err() {
+        return Ok(());
+    }
     let preferences = rt.block_on(Preferences::load(&db))?;
     let mut blacklist = preferences.blacklist.clone();
+    let has_sites = preferences.has_sites;
     if responses.send(Reply::Preferences(preferences)).is_err() {
         return Ok(());
+    }
+    if has_sites {
+        match rt.block_on(crate::accounts::list(&db)) {
+            Ok(sites) => {
+                if responses.send(Reply::AccountSites(sites)).is_err() {
+                    return Ok(());
+                }
+            }
+            Err(error) => {
+                eprintln!("[developer] Could not load Library source sites: {error}");
+            }
+        }
     }
     check_update(&rt, &db, responses);
     let subscriptions = match rt.block_on(gooncave_core::subscription_tags(&db)) {
@@ -527,6 +809,9 @@ fn run(
             SignalToUI::set_ui_signal();
         }
     }));
+    #[cfg(target_os = "android")]
+    rt.spawn(gooncave_core::run_android_favorites_sync(db.clone()));
+    #[cfg(not(target_os = "android"))]
     rt.spawn(gooncave_core::run_favorites_sync(db.clone()));
     rt.spawn(gooncave_core::run_matching_images(db.clone()));
     rt.spawn(gooncave_core::watch_best_quality(db.clone()));
@@ -551,7 +836,11 @@ fn run(
         rt.spawn(gooncave_core::watch_library_sync(db.clone(), sync_close)),
     ));
     let mut explore_jobs = ExploreJobs::default();
+    let mut search_post_link: Option<tokio::task::JoinHandle<()>> = None;
     let detail_slot = Arc::new(Semaphore::new(1));
+    let tile_video_slots = Arc::new(Semaphore::new(2));
+    let grid_motion_slots = Arc::new(Semaphore::new(2));
+    let mut grid_motion_jobs: HashMap<u64, JoinHandle<()>> = HashMap::new();
     let preview_slots = Arc::new(Semaphore::new(EXPLORE_THUMB_LIMIT));
     let mut account_probe: Option<JoinHandle<()>> = None;
     let mut following_covers = tokio::task::JoinSet::new();
@@ -568,7 +857,59 @@ fn run(
                 eprintln!("[developer] A subscription cover task stopped unexpectedly");
             }
         }
+        while let Some(joined) = library_metadata.try_join_next() {
+            if joined.is_err_and(|error| error.is_panic()) {
+                eprintln!("[developer] A Library detail task stopped unexpectedly");
+            }
+        }
         let reply = match request {
+            Request::GridMotion(token, source) => {
+                grid_motion_jobs.retain(|_, task| !task.is_finished());
+                let db = db.clone();
+                let slots = grid_motion_slots.clone();
+                let updates = responses.clone();
+                let task = rt.spawn(async move {
+                    let result = {
+                        let Ok(_permit) = slots.acquire().await else {
+                            return;
+                        };
+                        load_grid_motion(&db, source).await
+                    };
+                    let media = match result {
+                        Ok(Some((path, temporary)))
+                            if path.extension().is_some_and(|ext| ext == "gif") =>
+                        {
+                            if let Err(error) = tokio::task::spawn_blocking(move || {
+                                play_grid_gif(token, &path, temporary, &updates);
+                            })
+                            .await
+                            {
+                                eprintln!(
+                                    "[developer] Thumbnail decoder stopped unexpectedly: {error}"
+                                );
+                            }
+                            return;
+                        }
+                        Ok(Some((path, temporary))) => Ok(Some(temporary.map_or(
+                            GridMotionMedia::CachedVideo(path),
+                            GridMotionMedia::TemporaryVideo,
+                        ))),
+                        Ok(None) => Ok(None),
+                        Err(error) => Err(error),
+                    };
+                    grid_motion_reply(&updates, Reply::GridMotion(token, media));
+                });
+                if let Some(previous) = grid_motion_jobs.insert(token, task) {
+                    previous.abort();
+                }
+                continue;
+            }
+            Request::CancelGridMotion(token) => {
+                if let Some(task) = grid_motion_jobs.remove(&token) {
+                    task.abort();
+                }
+                continue;
+            }
             Request::BeginPool(id) => {
                 explore_jobs.close();
                 explore_jobs.reset(Some(id));
@@ -587,7 +928,7 @@ fn run(
                 let updates = responses.clone();
                 let kind = read.scope();
                 let task = async move {
-                    let result = read.run(&library, slots).await;
+                    let result = read.run(&library, slots, !super::network::online()).await;
                     if updates.send(Reply::Pool(generation, token, result)).is_ok() {
                         SignalToUI::set_ui_signal();
                     }
@@ -774,6 +1115,7 @@ fn run(
             }
             job @ (Request::Batch(_)
             | Request::Import(_)
+            | Request::ImportClipboardImage(_)
             | Request::ChangeTrash(_)
             | Request::ViewerDelete(_, _)) => {
                 let library = db.clone();
@@ -796,14 +1138,19 @@ fn run(
                         ),
                         Request::Batch(batch) => Reply::Edited(match ready {
                             Ok(()) => batch.run(&library).await,
-                            Err(message) => (
-                                super::imports::Notice::Retry(message, batch),
-                                Default::default(),
-                            ),
+                            Err(message) => super::bulk::BatchResult {
+                                notice: super::imports::Notice::Retry(message, batch),
+                                votes: Default::default(),
+                                deleted: Default::default(),
+                            },
                         }),
                         Request::Import(paths) => Reply::Imported(match ready {
                             Ok(()) => super::imports::add(&library, paths).await,
                             Err(e) => Err(e),
+                        }),
+                        Request::ImportClipboardImage(image) => Reply::Imported(match ready {
+                            Ok(()) => super::imports::add_clipboard_image(&library, image).await,
+                            Err(error) => Err(error),
                         }),
                         _ => unreachable!(),
                     };
@@ -884,24 +1231,9 @@ fn run(
                 if let Some((shutdown, task)) = sync_task.take() {
                     let updates = responses.clone();
                     let common = common.take();
-                    #[cfg(target_os = "linux")]
-                    let pending = super::RESTART_AFTER_UPDATE
-                        .load(std::sync::atomic::Ordering::Relaxed)
-                        .then(|| std::mem::replace(&mut writes, rt.spawn(async {})));
+                    let pending = std::mem::replace(&mut writes, rt.spawn(async {}));
                     rt.spawn(async move {
-                        #[cfg(target_os = "linux")]
-                        if let Some(pending) = pending {
-                            if let Err(error) = pending.await {
-                                eprintln!("[developer] A library write ended unexpectedly before the update restart: {error}");
-                            }
-                        }
-                        if let Some(common) = common {
-                            common.shutdown().await;
-                        }
-                        let _ = shutdown.send(());
-                        if let Err(error) = task.await {
-                            eprintln!("[developer] Library sync stopped unexpectedly: {error}");
-                        }
+                        finish_library_sync(pending, common, shutdown, task).await;
                         if updates.send(Reply::LibrarySyncStopped).is_ok() {
                             SignalToUI::set_ui_signal();
                         }
@@ -929,6 +1261,59 @@ fn run(
                         SignalToUI::set_ui_signal();
                     }
                 });
+                continue;
+            }
+            Request::SetupSources => {
+                let db = db.clone();
+                let responses = responses.clone();
+                rt.spawn(async move {
+                    let result = gooncave_core::automatic_file_sources(&db)
+                        .await
+                        .map_err(|error| error.to_string());
+                    if responses.send(Reply::SetupSources(result)).is_ok() {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::SetupAccountTip(token, tip) => {
+                let db = db.clone();
+                let responses = responses.clone();
+                rt.spawn(async move {
+                    use super::setup_hint::Tip;
+                    let result = match tip {
+                        Tip::Backup => {
+                            gooncave_core::read_sync_settings(&db)
+                                .await
+                                .map(|settings| {
+                                    settings["url"].as_str().is_none_or(str::is_empty)
+                                        && settings["googleAccount"]
+                                            .as_str()
+                                            .is_none_or(str::is_empty)
+                                })
+                        }
+                        Tip::Matching => gooncave_core::matching_images(&db)
+                            .await
+                            .map(|settings| settings.choice == gooncave_core::MatchingChoice::Off),
+                        _ => Ok(false),
+                    };
+                    if responses
+                        .send(Reply::SetupAccountTip(
+                            token,
+                            tip,
+                            result.map_err(|error| error.to_string()),
+                        ))
+                        .is_ok()
+                    {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                continue;
+            }
+            Request::DismissSetupHint(tip) => {
+                if let Err(error) = setup_hints.dismiss(tip, &data) {
+                    eprintln!("[developer] Could not save the setup suggestion dismissal: {error}");
+                }
                 continue;
             }
             Request::FileSources(token, job) => {
@@ -1051,6 +1436,38 @@ fn run(
                     .map_err(|e| e.to_string()),
                 )
             }
+            Request::SubscriptionProgress(generation) => Reply::SubscriptionProgress(
+                generation,
+                gooncave_core::explore_subscriptions_progress(&db),
+            ),
+            Request::SearchPostLink(revision, text, offline) => {
+                if let Some(task) = search_post_link.take() {
+                    task.abort();
+                }
+                let library = db.clone();
+                let updates = responses.clone();
+                search_post_link = Some(rt.spawn(async move {
+                    let result = async {
+                        let sites = explore::sites(&library).await.map_err(|e| e.to_string())?;
+                        let Some((site, id)) =
+                            gooncave_core::post_link::post_link_target(&text, &sites)
+                        else {
+                            return Ok(None);
+                        };
+                        collection::read_post(&library, &site, &id, offline)
+                            .await
+                            .map(Some)
+                    }
+                    .await;
+                    if updates
+                        .send(Reply::SearchPostLink(revision, result))
+                        .is_ok()
+                    {
+                        SignalToUI::set_ui_signal();
+                    }
+                }));
+                continue;
+            }
             Request::ExploreSites(generation) => {
                 explore_jobs.close();
                 let library = db.clone();
@@ -1077,6 +1494,25 @@ fn run(
             Request::ExploreSearch(generation, mut stream) => {
                 if explore_jobs.generation != Some(generation) {
                     explore_jobs.reset(Some(generation));
+                    if let Some(query) = stream.count_query() {
+                        let library = db.clone();
+                        let updates = responses.clone();
+                        explore_jobs.totals = Some(rt.spawn(async move {
+                            let result = gooncave_core::explore_totals(
+                                &library,
+                                &query,
+                                !super::network::online(),
+                            )
+                            .await
+                            .map_err(|error| error.to_string());
+                            if updates
+                                .send(Reply::ExploreTotals(generation, result))
+                                .is_ok()
+                            {
+                                SignalToUI::set_ui_signal();
+                            }
+                        }));
+                    }
                 } else if let Some(task) = explore_jobs.search.take() {
                     task.abort();
                 }
@@ -1084,7 +1520,7 @@ fn run(
                 let updates = responses.clone();
                 explore_jobs.search = Some(rt.spawn(async move {
                     let result = stream
-                        .load(&library)
+                        .load(&library, !super::network::online())
                         .await
                         .map_err(|error| error.to_string());
                     if updates
@@ -1172,9 +1608,12 @@ fn run(
                 let updates = responses.clone();
                 explore_jobs.metadata.spawn_on(
                     async move {
-                        let result = gooncave_core::explore_post_relations(&library, &post)
-                            .await
-                            .map_err(|error| error.to_string());
+                        let result = if super::network::online() {
+                            gooncave_core::explore_post_relations(&library, &post).await
+                        } else {
+                            gooncave_core::explore_post_relations_saved(&library, &post).await
+                        }
+                        .map_err(|error| error.to_string());
                         if updates
                             .send(Reply::ExploreRelations(generation, token, result))
                             .is_ok()
@@ -1215,10 +1654,15 @@ fn run(
                 let updates = responses.clone();
                 explore_jobs.metadata.spawn_on(
                     async move {
+                        let online = super::network::online();
                         if tags {
-                            let result = gooncave_core::explore_post_tags(&library, &site, &remote)
-                                .await
-                                .map_err(|error| error.to_string());
+                            let result = if online {
+                                gooncave_core::explore_post_tags(&library, &site, &remote).await
+                            } else {
+                                gooncave_core::explore_post_tags_saved(&library, &site, &remote)
+                                    .await
+                            }
+                            .map_err(|error| error.to_string());
                             let includes_text =
                                 result.as_ref().is_ok_and(|data| data.text.is_some());
                             if updates
@@ -1233,14 +1677,20 @@ fn run(
                             }
                         }
                         if text {
-                            let load =
-                                || gooncave_core::explore_post_text(&library, &site, &remote);
+                            let load = || async {
+                                if online {
+                                    gooncave_core::explore_post_text(&library, &site, &remote).await
+                                } else {
+                                    gooncave_core::explore_post_text_saved(&library, &site, &remote)
+                                        .await
+                                }
+                            };
                             let result = match load().await {
-                                Ok(data) => Ok(data),
-                                Err(_) => {
+                                Err(_) if online => {
                                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                                     load().await.map_err(|error| error.to_string())
                                 }
+                                result => result.map_err(|error| error.to_string()),
                             };
                             if updates
                                 .send(Reply::ExploreText(generation, token, result))
@@ -1264,14 +1714,22 @@ fn run(
                 let library = db.clone();
                 let updates = responses.clone();
                 explore_jobs.comments = Some(rt.spawn(async move {
-                    let load = || gooncave_core::explore_post_comments(&library, &site, &remote);
+                    let online = super::network::online();
+                    let load = || async {
+                        if online {
+                            gooncave_core::explore_post_comments(&library, &site, &remote).await
+                        } else {
+                            gooncave_core::explore_post_comments_saved(&library, &site, &remote)
+                                .await
+                        }
+                    };
                     let result = match load().await {
-                        Ok(comments) => Ok(comments),
-                        Err(_) => {
+                        Err(_) if online => {
                             // The web query client retries a failed core response once.
                             tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                             load().await.map_err(|error| error.to_string())
                         }
+                        result => result.map_err(|error| error.to_string()),
                     };
                     if updates
                         .send(Reply::ExploreComments(generation, token, result))
@@ -1297,10 +1755,13 @@ fn run(
                         MediaKind::Image => load_explore_picture(true, &library, &url, slots)
                             .await
                             .map(Media::Image),
-                        MediaKind::Video => gooncave_core::explore_video(&library, &url)
-                            .await
-                            .map(Media::Video)
-                            .map_err(|e| e.to_string()),
+                        MediaKind::Video => if super::network::online() {
+                            gooncave_core::explore_video(&library, &url).await
+                        } else {
+                            gooncave_core::explore_saved_video(&library, &url).await
+                        }
+                        .map(Media::Video)
+                        .map_err(|e| e.to_string()),
                     };
                     if updates
                         .send(Reply::ExploreDetailMedia(generation, token, result))
@@ -1309,6 +1770,47 @@ fn run(
                         SignalToUI::set_ui_signal();
                     }
                 }));
+                continue;
+            }
+            Request::ExploreTileVideo(generation, token, url) => {
+                if explore_jobs.generation != Some(generation) {
+                    continue;
+                }
+                explore_jobs
+                    .tile_videos
+                    .retain(|_, task| !task.is_finished());
+                let library = db.clone();
+                let slots = tile_video_slots.clone();
+                let updates = responses.clone();
+                let task = rt.spawn(async move {
+                    let Ok(_permit) = slots.acquire().await else {
+                        return;
+                    };
+                    let result = if super::network::online() {
+                        gooncave_core::explore_video(&library, &url).await
+                    } else {
+                        Err(gooncave_core::Error::Remote("No connection.".into()))
+                    };
+                    if updates
+                        .send(Reply::ExploreTileVideo(
+                            generation,
+                            token,
+                            result.map_err(|error| error.to_string()),
+                        ))
+                        .is_ok()
+                    {
+                        SignalToUI::set_ui_signal();
+                    }
+                });
+                explore_jobs.tile_videos.insert(token, task);
+                continue;
+            }
+            Request::CancelExploreTileVideo(generation, token) => {
+                if explore_jobs.generation == Some(generation) {
+                    if let Some(task) = explore_jobs.tile_videos.remove(&token) {
+                        task.abort();
+                    }
+                }
                 continue;
             }
             Request::CloseExplore => {
@@ -1443,6 +1945,12 @@ fn run(
                     }
                 }
             }
+            Request::SaveVideoSound(sound) => {
+                match rt.block_on(db.call(move |connection| sound.save(connection))) {
+                    Ok(()) => continue,
+                    Err(error) => Reply::Notice(format!("Could not save video sound: {error}")),
+                }
+            }
             Request::SaveUnread(value) => {
                 match rt.block_on(db.call(move |conn| {
                     gooncave_core::ExploreReadPreferences::save_unread(conn, value)
@@ -1461,8 +1969,14 @@ fn run(
                     Err(e) => Reply::Error(format!("Cannot save Library order: {e}")),
                 }
             }
-            Request::ReleaseOriginal(id) => {
-                animation = None;
+            Request::ReleaseOriginal(target, id) => {
+                if matches!(target, OriginalTarget::Viewer(_)) {
+                    animation = None;
+                    library_metadata.abort_all();
+                }
+                if !original_tasks.release(&id, target) {
+                    continue;
+                }
                 let library = db.clone();
                 original_tasks.spawn(&rt, id.clone(), async move {
                     if let Err(error) = gooncave_core::release_original(&library, &id).await {
@@ -1481,18 +1995,108 @@ fn run(
                 }
                 Reply::Motion(generation, frame)
             }
-            Request::ResolveOriginal(generation, id) => {
+            Request::LibraryRead(generation, read) => {
                 let library = db.clone();
                 let updates = responses.clone();
+                let slots = preview_slots.clone();
+                library_metadata.spawn_on(
+                    async move {
+                        let reply = match read {
+                            LibraryRead::SourceText(id, offline) => {
+                                let result = if offline {
+                                    gooncave_core::files::saved_source_text(&library, id).await
+                                } else {
+                                    gooncave_core::files::load_source_text(&library, id).await
+                                }
+                                .map(Option::unwrap_or_default)
+                                .map_err(|error| error.to_string());
+                                Reply::SourceText(generation, offline, result)
+                            }
+                            LibraryRead::Comments(id, offline) => {
+                                let result =
+                                    gooncave_core::files::load_file_comments(&library, id, offline)
+                                        .await
+                                        .map(Option::unwrap_or_default)
+                                        .map_err(|error| error.to_string());
+                                Reply::LibraryComments(generation, offline, result)
+                            }
+                            LibraryRead::SiteInfo(id) => Reply::LibrarySiteInfo(
+                                generation,
+                                gooncave_core::files::load_file_site_info(&library, id)
+                                    .await
+                                    .map_err(|error| error.to_string()),
+                            ),
+                            LibraryRead::Pools(id, offline) => Reply::LibraryPools(
+                                generation,
+                                gooncave_core::files::load_file_pools(&library, id, offline)
+                                    .await
+                                    .map_err(|error| error.to_string()),
+                            ),
+                            LibraryRead::Related(id, offline) => Reply::LibraryRelated(
+                                generation,
+                                gooncave_core::files::load_file_relations(&library, id, offline)
+                                    .await
+                                    .map_err(|error| error.to_string()),
+                            ),
+                            LibraryRead::Thumbnail(index, url) => Reply::LibraryRelatedThumb(
+                                generation,
+                                index,
+                                load_explore_picture(false, &library, &url, slots).await,
+                            ),
+                            LibraryRead::Post(site, id, offline) => {
+                                let result = if offline {
+                                    gooncave_core::explore_saved_post(&library, &site, &id)
+                                        .await
+                                        .and_then(|post| {
+                                            post.ok_or_else(|| {
+                                                gooncave_core::Error::Gone(
+                                                    OFFLINE_ORIGINAL.to_owned(),
+                                                )
+                                            })
+                                        })
+                                } else {
+                                    gooncave_core::explore_post(&library, &site, &id).await
+                                }
+                                .map(Box::new)
+                                .map_err(|error| error.to_string());
+                                Reply::LibraryPost(generation, result)
+                            }
+                            LibraryRead::File(token, id) => Reply::LibraryAsideFile(
+                                generation,
+                                token,
+                                super::explore::local_history::lookup(&library, id).await,
+                            ),
+                        };
+                        if updates.send(reply).is_ok() {
+                            SignalToUI::set_ui_signal();
+                        }
+                    },
+                    rt.handle(),
+                );
+                continue;
+            }
+            Request::ResolveOriginal(target, id, offline) => {
+                let library = db.clone();
+                let updates = responses.clone();
+                original_tasks.retain(&id, target);
                 original_tasks.spawn(&rt, id.clone(), async move {
-                    let result = gooncave_core::files::open_original(&library, id)
-                        .await
-                        .map_err(|error| error.to_string())
-                        .and_then(|path| {
-                            path.ok_or_else(|| "The original is unavailable.".to_owned())
-                        });
+                    let result = if offline {
+                        gooncave_core::files::local_path(&library, id.clone()).await
+                    } else {
+                        gooncave_core::files::open_original(&library, id.clone()).await
+                    }
+                    .map_err(|error| error.to_string())
+                    .and_then(|path| {
+                        path.ok_or_else(|| {
+                            if offline {
+                                OFFLINE_ORIGINAL.to_owned()
+                            } else {
+                                "The original is unavailable.".to_owned()
+                            }
+                        })
+                    });
                     if updates
-                        .send(Reply::OriginalPath(generation, result))
+                        .send(Reply::OriginalPath(target, id, result))
                         .is_ok()
                     {
                         SignalToUI::set_ui_signal();
@@ -1521,8 +2125,8 @@ fn run(
                     }
                 }
             }
-            Request::Page(revision, query, offset) => {
-                let result = match query.filters() {
+            Request::Page(revision, query, offset, offline) => {
+                let result = match query.filters(offline) {
                     Some(filters) => {
                         let blocked =
                             crate::query::effective_blacklist(blacklist.gallery(), &query.tags)
@@ -1537,14 +2141,22 @@ fn run(
                 };
                 Reply::Page(revision, result)
             }
-            Request::Thumb(revision, index, name) => {
-                Reply::Thumb(revision, index, decode(&db.library().thumbnails, &name))
+            Request::LibraryDuplicateGroups(revision) => {
+                let result = rt.block_on(library_duplicate_groups(&db));
+                Reply::LibraryDuplicateGroups(revision, result)
+            }
+            Request::Thumb(revision, name) => {
+                let result = decode(&db.library().thumbnails, &name);
+                Reply::Thumb(revision, name, result)
             }
         };
         if responses.send(reply).is_err() {
             break;
         }
         SignalToUI::set_ui_signal();
+    }
+    if let Err(error) = rt.block_on(writes) {
+        eprintln!("[developer] A library write ended unexpectedly during shutdown: {error}");
     }
     if let Some(common) = common {
         rt.block_on(common.shutdown());
@@ -1558,7 +2170,40 @@ fn run(
     Ok(())
 }
 
-fn private_root(directory: Option<String>) -> Option<PathBuf> {
+async fn library_duplicate_groups(
+    db: &Database,
+) -> Result<Vec<crate::library_stacks::DuplicateGroup>, String> {
+    const MAX_COMPARISONS: u64 = 100_000;
+    let status = gooncave_core::duplicate_scan_status(db)
+        .await
+        .map_err(|error| error.to_string())?;
+    let stale = status["stale"].as_bool().unwrap_or(false);
+    if status["status"] != "running" && (status["status"] != "done" || stale) {
+        gooncave_core::start_duplicate_scan(
+            db,
+            serde_json::json!({
+                "intent":"automatic", "mediaType":"ALL", "maxComparisons":MAX_COMPARISONS
+            }),
+        )
+        .await
+        .map_err(|error| error.to_string())?;
+    }
+    if status["result"]["stats"]["comparisons"]
+        .as_u64()
+        .unwrap_or(0)
+        >= MAX_COMPARISONS
+    {
+        eprintln!(
+            "[developer] Duplicate comparison limit reached. Some copies may remain separate."
+        );
+    }
+    match status["result"].get("groups") {
+        Some(groups) => serde_json::from_value(groups.clone()).map_err(|error| error.to_string()),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub(super) fn private_root(directory: Option<String>) -> Option<PathBuf> {
     directory
         .map(PathBuf::from)
         .filter(|path| path.is_absolute())
@@ -1569,6 +2214,7 @@ impl Worker {
     pub fn next_reply(&self, revision: usize) -> Option<Reply> {
         self.recv.try_iter().find(|reply| match reply {
             Reply::Page(id, _) | Reply::Thumb(id, _, _) => *id == revision,
+            Reply::LibraryDuplicateGroups(id, _) => *id == revision,
             _ => true,
         })
     }
@@ -1613,6 +2259,102 @@ impl Worker {
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn ordinary_quit_waits_for_queued_library_writes_before_stopping_sync() {
+        let (release, blocked) = tokio::sync::oneshot::channel();
+        let writes = tokio::spawn(async move { blocked.await.unwrap() });
+        let (shutdown, mut stopped) = tokio::sync::oneshot::channel();
+        let task = tokio::spawn(async {});
+        let finishing = finish_library_sync(writes, None, shutdown, task);
+        tokio::pin!(finishing);
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        assert!(std::future::Future::poll(finishing.as_mut(), &mut context).is_pending());
+        assert!(matches!(
+            stopped.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Empty)
+        ));
+        release.send(()).unwrap();
+        finishing.await;
+        assert!(stopped.try_recv().is_ok());
+    }
+
+    #[test]
+    fn grid_gif_decodes_on_demand_and_stops_when_the_tile_releases_it() {
+        use image::{codecs::gif::GifEncoder, Rgba, RgbaImage};
+        use std::time::Duration;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let path = fixture.path().join("preview.gif");
+        {
+            let mut gif = GifEncoder::new(std::fs::File::create(&path).unwrap());
+            for red in [64, 224] {
+                gif.encode_frame(image::Frame::new(RgbaImage::from_pixel(
+                    2,
+                    2,
+                    Rgba([red, 0, 0, 255]),
+                )))
+                .unwrap();
+            }
+        }
+        let (updates, replies) = channel();
+        let task = std::thread::spawn(move || play_grid_gif(1, &path, None, &updates));
+        let Reply::GridMotion(1, Ok(Some(GridMotionMedia::Gif { first, next }))) =
+            replies.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("The thumbnail must supply its first frame and a request channel");
+        };
+        assert!(replies.try_recv().is_err());
+        next.send(()).unwrap();
+        let Reply::GridMotionFrame(1, Ok(Some(second))) =
+            replies.recv_timeout(Duration::from_secs(2)).unwrap()
+        else {
+            panic!("A frame request must supply the next frame");
+        };
+        assert_ne!(first.pixels.data, second.pixels.data);
+        drop(next);
+        task.join().unwrap();
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn opens_existing_desktop_database_without_creating_a_second_library() {
+        let profile = tempfile::tempdir().unwrap();
+        let root = profile.path();
+        let desktop = Database::open(root, &root.join("library")).unwrap();
+        desktop
+            .call(|conn| {
+                conn.execute(
+                    "INSERT INTO user_settings VALUES (?1, 'profile.fixture', 'true')",
+                    [gooncave_core::db::OWNER_ID],
+                )?;
+                Ok(())
+            })
+            .await
+            .unwrap();
+        drop(desktop);
+        let native = open_database(root, None).unwrap();
+        let marker = native
+            .call(|conn| {
+                Ok(conn.query_row(
+                    "SELECT value FROM user_settings WHERE user_id = ?1 AND key = 'profile.fixture'",
+                    [gooncave_core::db::OWNER_ID],
+                    |row| row.get::<_, String>(0),
+                )?)
+            })
+            .await
+            .unwrap();
+        assert_eq!(marker, "true");
+        assert_eq!(native.library().thumbnails, root.join("thumbnails"));
+        assert!(!root.join("data/library.sqlite").exists());
+        drop(native);
+        std::fs::create_dir(root.join("data")).unwrap();
+        std::fs::write(root.join("data/library.sqlite"), []).unwrap();
+        assert!(open_database(root, None)
+            .err()
+            .unwrap()
+            .contains("Two library databases"));
+    }
+
     #[test]
     fn private_storage_never_falls_back_to_the_working_directory() {
         for dir in [None, Some(String::new()), Some("files".into())] {
@@ -1625,6 +2367,24 @@ mod tests {
         );
     }
     use std::collections::HashMap;
+
+    #[test]
+    fn an_original_is_released_only_after_both_views_finish() {
+        let mut jobs = OriginalTasks::default();
+        let viewer = OriginalTarget::Viewer(1);
+        let old_tile = OriginalTarget::Tile(2);
+        let new_tile = OriginalTarget::Tile(3);
+        jobs.retain("same-file", viewer);
+        jobs.retain("same-file", old_tile);
+        jobs.retain("same-file", new_tile);
+        jobs.retain("other-file", old_tile);
+
+        assert!(!jobs.release("same-file", old_tile));
+        assert!(jobs.release("other-file", old_tile));
+        assert!(!jobs.release("same-file", viewer));
+        assert!(jobs.release("same-file", new_tile));
+        assert!(!jobs.release("same-file", new_tile));
+    }
 
     #[test]
     fn original_operations_serialize_by_file_without_blocking_other_files() {
@@ -1666,8 +2426,12 @@ mod tests {
         let worker = Worker { send, recv };
         tx.send(Reply::Page(1, Err("previous search".into())))
             .unwrap();
-        tx.send(Reply::Thumb(1, 0, Err("old thumbnail".into())))
-            .unwrap();
+        tx.send(Reply::Thumb(
+            1,
+            "old.jpg".into(),
+            Err("old thumbnail".into()),
+        ))
+        .unwrap();
         tx.send(Reply::Preferences(Preferences {
             max_grid_columns: 3,
             video_skip_seconds: 15,

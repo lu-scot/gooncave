@@ -205,8 +205,9 @@ impl Gallery {
 
         let mut background = layout.bounds;
         if !wide {
+            let edge = self.edge_frame(frame);
             self.surface.color = Vec4f::from_u32(0x00000080);
-            self.surface.draw_abs(cx, frame);
+            self.surface.draw_abs(cx, edge);
             background.size.y += 28.;
         }
         self.sheet.color = Vec4f::from_u32(colors.outline);
@@ -292,7 +293,7 @@ impl Gallery {
         }
         self.counter.color = Vec4f::from_u32(colors.muted_foreground);
         self.counter
-            .draw_abs(cx, layout.input.pos - dvec2(0., LABEL_ROW), "Search");
+            .draw_abs(cx, layout.input.pos - dvec2(0., LABEL_ROW), "Filter subscriptions");
         self.pill(cx, layout.input, colors.muted);
         if has_text {
             chrome::glyph(

@@ -1,4 +1,88 @@
 use super::*;
+
+#[tokio::test]
+async fn saved_pool_page_preserves_positions_without_fetching_missing_pages() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|c| {
+        c.execute(
+            "INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at) VALUES ('site-a','device-owner','Fixture','e621','http://127.0.0.1:0',0,1,0,'now','now')",
+            [],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let cached = json!({
+        "id":"3", "name":"Fixture pool", "ids":["90", "30", "7", "22"],
+        "posts":[{"remoteId":"30", "tags":[]}, {"remoteId":"7", "tags":[]}]
+    });
+    cache::put(
+        &db,
+        "pool:site-a:3:1",
+        "pool",
+        "application/json",
+        cached.to_string().as_bytes(),
+    )
+    .await
+    .unwrap();
+
+    let page = explore_pool_saved_page(&db, "site-a", "3", 1).await.unwrap();
+    assert_eq!(page.post_ids, ["90", "30", "7", "22"]);
+    assert_eq!(
+        page.posts
+            .iter()
+            .map(|p| (p.post.remote_id.as_str(), p.position))
+            .collect::<Vec<_>>(),
+        [("30", 2), ("7", 3)]
+    );
+    assert!(matches!(
+        explore_pool_saved_page(&db, "site-a", "3", 2).await,
+        Err(Error::Unavailable("No saved answer on this device."))
+    ));
+
+    let mut damaged = cached;
+    damaged["posts"][0]["remoteId"] = json!("40");
+    cache::put(
+        &db,
+        "pool:site-a:3:3",
+        "pool",
+        "application/json",
+        damaged.to_string().as_bytes(),
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        explore_pool_saved_page(&db, "site-a", "3", 3).await,
+        Err(Error::Storage(message)) if message == "A cached pool page is damaged."
+    ));
+}
+
+#[tokio::test]
+async fn saved_media_requires_a_valid_signature_and_never_fetches_a_missing_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|c| {
+        c.execute(
+            "INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at) VALUES ('site-a','device-owner','Test','e621','https://e621.net',0,1,0,'now','now')",
+            [],
+        )?;
+        Ok(())
+    }).await.unwrap();
+    let raw = "https://cdn.example.com/a.jpg";
+    let key = media_key(&db).await.unwrap();
+    let link = signed(&key, "site-a", &json!(raw));
+    let url = Url::parse(&format!("http://localhost{}", link.as_str().unwrap())).unwrap();
+    let query: QueryMap = url.query_pairs().into_owned().collect();
+    assert!(matches!(load_saved_response(&db, query.clone()).await, Err(Error::Unavailable(_))));
+    cache::put(&db, &format!("media:site-a:{raw}"), "media", "image/jpeg", b"saved picture")
+        .await.unwrap();
+    assert_eq!(load_saved_response(&db, query.clone()).await.unwrap().status(), StatusCode::OK);
+    let mut invalid = query;
+    invalid.insert("s".into(), "0".repeat(64));
+    assert_eq!(load_saved_response(&db, invalid).await.unwrap().status(), StatusCode::FORBIDDEN);
+}
+
 #[test]
 fn signed_media_links_preserve_video_extension_and_bind_site_and_address() {
     let key = b"fake-test-key";

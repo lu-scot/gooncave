@@ -19,40 +19,40 @@ pub(crate) async fn decorate(
             Ok(posts)
         })
         .await?;
-    let keys: Vec<String> = posts
+    let ids = posts
         .iter()
-        .map(|p| format!("{}:{}", site.id, p["remoteId"].as_str().unwrap()))
-        .collect();
+        .map(|post| {
+            post["remoteId"]
+                .as_str()
+                .filter(|id| !id.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| Error::Storage("A post is missing its ID.".into()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let keys: Vec<String> = ids.iter().map(|id| format!("{}:{id}", site.id)).collect();
     let read=db.call(move|c|{if keys.is_empty(){return Ok(HashSet::new());}let placeholders=vec!["?";keys.len()].join(",");
  let mut values=vec![OWNER_ID.to_owned()];values.extend(keys);
  let mut s=c.prepare(&format!("SELECT item_key FROM read_marks WHERE user_id=? AND scope='post' AND item_key IN ({placeholders})"))?;
  let rows=s.query_map(rusqlite::params_from_iter(values),|r|r.get::<_,String>(0))?.collect::<rusqlite::Result<HashSet<_>>>()?;Ok(rows)}).await?;
     let provider = crate::booru_favorites::provider(site);
-    let ids: Vec<String> = posts
-        .iter()
-        .map(|p| p["remoteId"].as_str().unwrap().to_owned())
-        .collect();
+    let lookup_ids = ids.clone();
     let key_site = site.id.clone();
     let (saved, declined) = db.call(move |c| {
-        if ids.is_empty() { return Ok((HashMap::new(), HashSet::new())); }
-        let declined = crate::favorites::declined(c, &key_site, &ids)?;
-        let placeholders = vec!["?"; ids.len()].join(",");
-        let mut values = vec![OWNER_ID.to_owned(), provider]; values.extend(ids);
+        if lookup_ids.is_empty() { return Ok((HashMap::new(), HashSet::new())); }
+        let declined = crate::favorites::declined(c, &key_site, &lookup_ids)?;
+        let placeholders = vec!["?"; lookup_ids.len()].join(",");
+        let mut values = vec![OWNER_ID.to_owned(), provider]; values.extend(lookup_ids);
         let mut s = c.prepare(&format!("SELECT fav.remote_id, f.id FROM favorite_items fav JOIN files f ON f.path=fav.file_path JOIN library_folders folders ON folders.id=f.folder_id WHERE fav.user_id=? AND fav.provider=? AND fav.remote_id IN ({placeholders})"))?;
         let rows = s.query_map(rusqlite::params_from_iter(values), |r| Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?)))?.collect::<rusqlite::Result<HashMap<_,_>>>()?; Ok((rows, declined))
     }).await?;
-    for p in &mut posts {
+    for (p, id) in posts.iter_mut().zip(ids) {
         p["siteId"] = json!(site.id);
-        p["favoriteDeclined"] = json!(declined.contains(p["remoteId"].as_str().unwrap()));
+        p["favoriteDeclined"] = json!(declined.contains(&id));
         p["siteName"] = json!(site.name);
         p["engine"] = json!(site.engine);
-        p["sourceUrl"] = json!(booru_engines::post_url(
-            site,
-            p["remoteId"].as_str().unwrap()
-        )?);
-        p["read"] =
-            json!(read.contains(&format!("{}:{}", site.id, p["remoteId"].as_str().unwrap())));
-        let held = saved.get(p["remoteId"].as_str().unwrap());
+        p["sourceUrl"] = json!(booru_engines::post_url(site, &id)?);
+        p["read"] = json!(read.contains(&format!("{}:{id}", site.id)));
+        let held = saved.get(&id);
         p["libraryFileId"] = json!(held);
         if p["favorited"].is_null() {
             p["favorited"] = json!(held.is_some());

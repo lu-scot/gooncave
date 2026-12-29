@@ -131,7 +131,7 @@ impl Gallery {
         cx: &mut Cx2d,
         bounds: Rect,
         mut y: f64,
-        hits: &mut Vec<(Rect, Action)>,
+        hits: &mut Vec<(Rect, Action, &'static str)>,
     ) -> f64 {
         let colors = self.palette();
         let s = &self.favorites;
@@ -171,7 +171,7 @@ impl Gallery {
             });
             self.info_label.draw_abs(cx, r.pos + dvec2(16., 7.), label);
             if enabled {
-                hits.push((r, Action::Sync(cmd)));
+                hits.push((r, Action::Sync(cmd), label));
             }
             x += w + 8.;
         }
@@ -247,14 +247,10 @@ impl Gallery {
                     pos: dvec2(left, y),
                     size: dvec2(110., 36.),
                 };
-                hits.push((r, Action::Expand));
+                let label = if s.expanded { "Show less" } else { "Show more" };
+                hits.push((r, Action::Expand, label));
                 y += 8.;
-                text(
-                    cx,
-                    &mut y,
-                    colors.primary,
-                    if s.expanded { "Show less" } else { "Show more" },
-                );
+                text(cx, &mut y, colors.primary, label);
                 y += 8.;
             }
         }

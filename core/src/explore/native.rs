@@ -112,6 +112,7 @@ pub struct ExplorePost {
     pub favorited: bool,
     pub voted: Option<i8>,
     pub library_file_id: Option<String>,
+    pub library_location: Option<String>,
     pub favorite_declined: bool,
 }
 
@@ -207,7 +208,7 @@ pub struct ExplorePoolPage {
     pub post_ids: Vec<String>,
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExploreComment {
     pub id: String,
@@ -238,7 +239,7 @@ pub struct ExplorePage {
     pub next_site_ids: Vec<String>,
 }
 
-const UNREAD_ONLY: &str = "imagesearch.unreadOnly.explore";
+pub(crate) const UNREAD_ONLY: &str = "imagesearch.unreadOnly.explore";
 
 #[derive(Clone, Copy, Debug)]
 pub struct ExploreReadPreferences {
@@ -287,6 +288,46 @@ pub async fn explore_sites(db: &Database) -> Result<Vec<ExploreSite>> {
 }
 
 pub async fn explore_search(db: &Database, query: &ExploreQuery) -> Result<ExplorePage> {
+    explore_search_with(db, query, Keep::Fallback).await
+}
+
+pub async fn explore_search_saved(db: &Database, query: &ExploreQuery) -> Result<ExplorePage> {
+    explore_search_with(db, query, Keep::Saved).await
+}
+
+async fn explore_search_with(
+    db: &Database,
+    query: &ExploreQuery,
+    keep: Keep,
+) -> Result<ExplorePage> {
+    let (value, next_site_ids) = search_page_with(db, search_query_map(query), keep).await?;
+    let mut page = native_page(value)?;
+    sign_native_files(db, page.posts.iter_mut()).await?;
+    page.next_site_ids = next_site_ids;
+    Ok(page)
+}
+
+/// Counts results by site with the same query rules and cache as the web renderer.
+pub async fn explore_totals(
+    db: &Database,
+    query: &ExploreQuery,
+    offline: bool,
+) -> Result<HashMap<String, Option<u64>>> {
+    let mut q = search_query_map(query);
+    q.remove("page");
+    q.remove("limit");
+    if query.window == ExploreWindow::All {
+        q.remove("date");
+    }
+    let keep = if offline {
+        Keep::Saved
+    } else {
+        Keep::Revalidate(cache::HOUR)
+    };
+    super::handlers::search_totals(db, &q, keep).await
+}
+
+fn search_query_map(query: &ExploreQuery) -> QueryMap {
     let mut q = HashMap::from([
         ("tags".into(), query.tags.clone()),
         (
@@ -318,11 +359,7 @@ pub async fn explore_search(db: &Database, query: &ExploreQuery) -> Result<Explo
     if let Some(ids) = &query.site_ids {
         q.insert("sites".into(), ids.join(","));
     }
-    let (value, next_site_ids) = search_page(db, q).await?;
-    let mut page = native_page(value)?;
-    sign_native_files(db, page.posts.iter_mut()).await?;
-    page.next_site_ids = next_site_ids;
-    Ok(page)
+    q
 }
 
 // Web browsers can load some originals directly. Native playback uses the
@@ -389,11 +426,34 @@ pub async fn explore_post_tags(
     site_id: &str,
     remote_id: &str,
 ) -> Result<ExplorePostTags> {
+    explore_post_tags_with(db, site_id, remote_id, false).await
+}
+
+pub async fn explore_post_tags_saved(
+    db: &Database,
+    site_id: &str,
+    remote_id: &str,
+) -> Result<ExplorePostTags> {
+    explore_post_tags_with(db, site_id, remote_id, true).await
+}
+
+async fn explore_post_tags_with(
+    db: &Database,
+    site_id: &str,
+    remote_id: &str,
+    offline: bool,
+) -> Result<ExplorePostTags> {
     let (site, id) = post_target(db, site_id, remote_id).await?;
-    let Some(mut post) = cached_post_tags(db, &Transport::default(), &site, &id).await? else {
-        return Err(Error::Gone(
-            "This post is no longer available on its site.".into(),
-        ));
+    let mut post = if offline {
+        saved_post_tags(db, &site.id, &id)
+            .await?
+            .ok_or(Error::Unavailable(
+                "This post's tags are not saved on this device.",
+            ))?
+    } else {
+        cached_post_tags(db, &Transport::default(), &site, &id)
+            .await?
+            .ok_or_else(|| Error::Gone("This post is no longer available on its site.".into()))?
     };
     let file_url = if post["fileUrl"].is_string() {
         signed(&media_key(db).await?, &site.id, &post["fileUrl"])
@@ -446,10 +506,44 @@ pub async fn explore_post(db: &Database, site_id: &str, remote_id: &str) -> Resu
     Ok(post)
 }
 
+/// Opens a post already saved in the detail cache without contacting the site.
+pub async fn explore_saved_post(
+    db: &Database,
+    site_id: &str,
+    remote_id: &str,
+) -> Result<Option<ExplorePost>> {
+    let (site, id) = post_target(db, site_id, remote_id).await?;
+    let Some(value) = saved_post(db, &site.id, &id).await? else {
+        return Ok(None);
+    };
+    let key = media_key(db).await?;
+    let Some(value) = decorate(db, &site, vec![value], &key).await?.pop() else {
+        return Ok(None);
+    };
+    let mut post = ExplorePost::from_native_value(value)?;
+    sign_native_files(db, [&mut post]).await?;
+    Ok(Some(post))
+}
+
 /// Returns the parent first, then its related posts, with the current post marked.
 pub async fn explore_post_relations(
     db: &Database,
     post: &ExplorePost,
+) -> Result<Vec<ExploreRelatedPost>> {
+    explore_post_relations_with(db, post, false).await
+}
+
+pub async fn explore_post_relations_saved(
+    db: &Database,
+    post: &ExplorePost,
+) -> Result<Vec<ExploreRelatedPost>> {
+    explore_post_relations_with(db, post, true).await
+}
+
+async fn explore_post_relations_with(
+    db: &Database,
+    post: &ExplorePost,
+    offline: bool,
 ) -> Result<Vec<ExploreRelatedPost>> {
     if !post.needs_detail_relations() {
         return Ok(Vec::new());
@@ -465,15 +559,26 @@ pub async fn explore_post_relations(
             )
         })
         .transpose()?;
-    let entries = group(
-        db,
-        &Transport::default(),
-        &site,
-        &id,
-        parent,
-        post.has_children,
-    )
-    .await?;
+    let entries = if offline {
+        saved_group(db, &site, &id, parent, post.has_children).await?
+    } else {
+        group(
+            db,
+            &Transport::default(),
+            &site,
+            &id,
+            parent,
+            post.has_children,
+        )
+        .await?
+    };
+    native_related_posts(db, entries).await
+}
+
+pub(crate) async fn native_related_posts(
+    db: &Database,
+    entries: Vec<Value>,
+) -> Result<Vec<ExploreRelatedPost>> {
     let mut entries = entries
         .into_iter()
         .map(related_post)
@@ -488,6 +593,17 @@ fn related_post(value: Value) -> Result<ExploreRelatedPost> {
         .map_err(|_| Error::Storage("A cached Explore relation is damaged.".into()))?;
     related.post.description_known = known;
     Ok(related)
+}
+
+pub async fn explore_post_pools_saved(
+    db: &Database,
+    post: &ExplorePost,
+) -> Result<Vec<ExplorePoolNavigator>> {
+    if !post.needs_detail_pools() {
+        return Ok(Vec::new());
+    }
+    let (site, id) = post_target(db, &post.site_id, &post.remote_id).await?;
+    native_pool_navigators(saved_pool_navigators(db, &site.id, &id).await?)
 }
 
 /// Identifies each pool position and its adjacent IDs. A listing with no pools costs no request.
@@ -509,6 +625,10 @@ pub async fn explore_post_pools(
     }
     let known = query_text(&q, "poolIds", 500)?;
     let pools = cached_pool_navigators(db, &Transport::default(), &site, &id, known).await?;
+    native_pool_navigators(pools)
+}
+
+pub(crate) fn native_pool_navigators(pools: Vec<Value>) -> Result<Vec<ExplorePoolNavigator>> {
     pools
         .into_iter()
         .map(|pool| {
@@ -525,6 +645,25 @@ pub async fn explore_pool_page(
     pool_id: &str,
     page: usize,
 ) -> Result<ExplorePoolPage> {
+    explore_pool_page_with(db, site_id, pool_id, page, Keep::Fallback).await
+}
+
+pub async fn explore_pool_saved_page(
+    db: &Database,
+    site_id: &str,
+    pool_id: &str,
+    page: usize,
+) -> Result<ExplorePoolPage> {
+    explore_pool_page_with(db, site_id, pool_id, page, Keep::Saved).await
+}
+
+async fn explore_pool_page_with(
+    db: &Database,
+    site_id: &str,
+    pool_id: &str,
+    page: usize,
+    keep: Keep,
+) -> Result<ExplorePoolPage> {
     let q = HashMap::from([
         ("siteId".into(), site_id.to_owned()),
         ("poolId".into(), pool_id.to_owned()),
@@ -535,7 +674,7 @@ pub async fn explore_pool_page(
     let site = require_site(db, &q)
         .await?
         .ok_or_else(|| Error::Invalid("This site is no longer configured.".into()))?;
-    let Some(value) = pool_page_data(db, &site, &id, page).await? else {
+    let Some(value) = pool_page_with(db, &site, &id, page, keep).await? else {
         return Err(Error::Invalid(
             "This site does not provide pool pages.".into(),
         ));
@@ -555,6 +694,31 @@ fn native_pool_page(value: Value) -> Result<ExplorePoolPage> {
     Ok(pool)
 }
 
+pub async fn explore_post_comments_saved(
+    db: &Database,
+    site_id: &str,
+    remote_id: &str,
+) -> Result<Vec<ExploreComment>> {
+    let (site, id) = post_target(db, site_id, remote_id).await?;
+    if !crate::post_comments::supported(&site.engine) {
+        return Ok(Vec::new());
+    }
+    saved_comments(db, &site.id, &id).await
+}
+
+pub async fn explore_post_text_saved(
+    db: &Database,
+    site_id: &str,
+    remote_id: &str,
+) -> Result<ExplorePostText> {
+    let (site, id) = post_target(db, site_id, remote_id).await?;
+    saved_post_text(db, &site.id, &id)
+        .await?
+        .ok_or(Error::Unavailable(
+            "This post's description is not saved on this device.",
+        ))
+}
+
 /// Reads comments in provider order, oldest first, or an empty list if the engine has no comments.
 pub async fn explore_post_comments(
     db: &Database,
@@ -565,17 +729,10 @@ pub async fn explore_post_comments(
     if !crate::post_comments::supported(&site.engine) {
         return Ok(Vec::new());
     }
-    cached_comments(db, &Transport::default(), &site, &id)
-        .await?
-        .into_iter()
-        .map(|comment| {
-            serde_json::from_value(comment)
-                .map_err(|_| Error::Storage("Cached comments are damaged.".into()))
-        })
-        .collect()
+    cached_comments(db, &Transport::default(), &site, &id).await
 }
 
-async fn native_media(db: &Database, signed_link: &str) -> Result<Response> {
+async fn native_media(db: &Database, signed_link: &str, offline: bool) -> Result<Response> {
     let invalid =
         || Error::Invalid("This media link is invalid. Search again to load the post.".into());
     if !signed_link.starts_with("/explore/media/") && !signed_link.starts_with("/explore/media?") {
@@ -583,19 +740,51 @@ async fn native_media(db: &Database, signed_link: &str) -> Result<Response> {
     }
     let address = Url::parse(&format!("http://localhost{signed_link}")).map_err(|_| invalid())?;
     let q = address.query_pairs().into_owned().collect();
-    load_response(db, q, None).await
+    if offline {
+        load_saved_response(db, q).await
+    } else {
+        load_response(db, q, None).await
+    }
 }
 
 /// The temporary video is removed when the player drops its path.
 pub async fn explore_video(db: &Database, signed_link: &str) -> Result<tempfile::TempPath> {
+    explore_video_with(db, signed_link, false).await
+}
+
+pub async fn explore_saved_video(db: &Database, signed_link: &str) -> Result<tempfile::TempPath> {
+    explore_video_with(db, signed_link, true).await
+}
+
+/// Loads a bounded animated thumbnail using the same signed link as the web grid.
+pub async fn explore_motion(db: &Database, signed_link: &str) -> Result<tempfile::TempPath> {
+    let response = native_media(db, signed_link, false).await?;
+    save_native_motion(db, response, true, MAX_IMAGE_BYTES).await
+}
+
+async fn explore_video_with(
+    db: &Database,
+    signed_link: &str,
+    offline: bool,
+) -> Result<tempfile::TempPath> {
+    let response = native_media(db, signed_link, offline).await?;
+    save_native_motion(db, response, false, MAX_VIDEO_BYTES).await
+}
+
+async fn save_native_motion(
+    db: &Database,
+    response: Response,
+    allow_gif: bool,
+    limit: usize,
+) -> Result<tempfile::TempPath> {
     use futures_util::StreamExt;
-    let response = native_media(db, signed_link).await?;
     let mime = response
         .headers()
         .get(header::CONTENT_TYPE)
         .and_then(|v| v.to_str().ok())
         .and_then(|s| s.split(';').next());
     let suffix = match (response.status(), mime) {
+        (StatusCode::OK, Some("image/gif")) if allow_gif => ".gif",
         (StatusCode::OK, Some("video/mp4")) => ".mp4",
         (StatusCode::OK, Some("video/webm")) => ".webm",
         (StatusCode::OK, Some("video/quicktime")) => ".mov",
@@ -615,7 +804,7 @@ pub async fn explore_video(db: &Database, signed_link: &str) -> Result<tempfile:
     while let Some(chunk) = chunks.next().await {
         let chunk =
             chunk.map_err(|_| Error::Remote("The video download was interrupted.".into()))?;
-        if chunk.len() > MAX_VIDEO_BYTES - written {
+        if chunk.len() > limit - written {
             return Err(Error::Remote("Media size limit exceeded".into()));
         }
         file.write_all(&chunk).await?;
@@ -630,7 +819,15 @@ pub async fn explore_video(db: &Database, signed_link: &str) -> Result<tempfile:
 
 /// Reads a still preview or a full image using the same signed link and cache as the web UI.
 pub async fn explore_image(db: &Database, signed_link: &str) -> Result<Vec<u8>> {
-    let response = native_media(db, signed_link).await?;
+    explore_image_with(db, signed_link, false).await
+}
+
+pub async fn explore_saved_image(db: &Database, signed_link: &str) -> Result<Vec<u8>> {
+    explore_image_with(db, signed_link, true).await
+}
+
+async fn explore_image_with(db: &Database, signed_link: &str, offline: bool) -> Result<Vec<u8>> {
+    let response = native_media(db, signed_link, offline).await?;
     if !response.status().is_success()
         || !response
             .headers()
@@ -651,6 +848,46 @@ pub async fn explore_image(db: &Database, signed_link: &str) -> Result<Vec<u8>> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn native_totals_read_the_web_cache_independently_of_page_size() {
+        let fixture = tempfile::tempdir().unwrap();
+        let db = Database::open(
+            &fixture.path().join("data"),
+            &fixture.path().join("library"),
+        )
+        .unwrap();
+        db.call(|connection| {
+            connection.execute(
+                "INSERT INTO user_booru_sites
+                 (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
+                 VALUES ('counter',?1,'Fixture','danbooru','https://example.invalid',0,1,0,'now','now')",
+                [crate::db::OWNER_ID],
+            )?;
+            Ok(())
+        }).await.unwrap();
+        let web_search = options(&QueryMap::new()).unwrap();
+        cache::remember(
+            &db,
+            &format!("total:counter:{web_search:?}"),
+            Keep::Fallback,
+            || async { Ok(json!(51_234)) },
+        )
+        .await
+        .unwrap();
+
+        let mut query = ExploreQuery {
+            page: 9,
+            limit: 77,
+            ..Default::default()
+        };
+        assert_eq!(
+            explore_totals(&db, &query, true).await.unwrap(),
+            HashMap::from([("counter".into(), Some(51_234))])
+        );
+        query.site_ids = Some(Vec::new());
+        assert!(explore_totals(&db, &query, true).await.unwrap().is_empty());
+    }
 
     fn post(tags: Value) -> Value {
         json!({

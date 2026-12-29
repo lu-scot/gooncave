@@ -258,6 +258,7 @@ impl Gallery {
         state.writing = false;
         match result {
             Ok(data) => {
+                self.setup_hints.sources_automatic = Some(data.overview.settings.automatic);
                 state.data = Some(data);
                 state.error = None;
             }

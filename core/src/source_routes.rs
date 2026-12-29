@@ -114,6 +114,12 @@ async fn sources(State(db): State<Database>) -> Result<Json<Value>> {
     Ok(Json(read_file_sources(&db).await?))
 }
 
+/// Reads the automatic source-search switch without counting the library.
+pub async fn automatic_file_sources(db: &Database) -> Result<bool> {
+    db.read(|connection| Ok(source_jobs::search_settings(connection)?.0))
+        .await
+}
+
 /// Reads enabled sites, search preferences and current file search counts.
 pub async fn read_file_sources(db: &Database) -> Result<Value> {
     let ready = source_jobs::ready(db).await;

@@ -4,6 +4,12 @@ GoonCave has one look: Material 3. Settings → Appearance sets the mode (light,
 dark or system), the accent colour, the sections shown under a file and the quick
 button of each page. Mode and accent change no layout, content or behaviour.
 
+In the native preview, System follows the Linux desktop colour preference or
+Android night mode while the window is open. Light and Dark apply the chosen
+mode regardless of the system setting.
+Library badges and inactive tile controls use the muted theme colour at 62%
+opacity. Source logos use 70% opacity.
+
 ## Setup hints
 
 With no sites, Accounts shows one hint and Add site. With sites, Sync favorites and Add site use the same standard button size and spacing from their descriptions.
@@ -26,7 +32,12 @@ Opening a card's action or dismissing it hides that hint on this device.
 The sidebar waits 24 hours from the first launch that records a timestamp,
 including on upgrades, to leave the first day for basic setup. Update notices
 take priority. Visiting Extra also retires its hint. The timestamp and choices
-stay in local storage and do not sync.
+stay on this device. The web interface uses browser storage and the native
+interface uses `setup-hints.json` in its private data directory. An
+updated Electron or WebView shell can carry the saved dismissals and first
+launch time into the native client when both open the same library. After an
+in-app import, the native Library reads the automatic search switch when it
+needs the hint. File sources reads the full progress when opened.
 
 ## Provider support
 
@@ -114,6 +125,18 @@ Pages at the same depth switch immediately. Reduced motion disables the slides,
 and an interactive back swipe controls the movement itself on platforms with the app gesture.
 Android uses only system Back. The Subscriptions search input can shrink with its wrapper so Subscribe and the clear button stay separate.
 
+On Wayland, the native Flatpak places the window controls over the page and
+leaves the top strip available for dragging. Media fullscreen hides the
+window controls. GNOME's text scale applies to the whole interface while the
+rendering surface keeps the compositor's pixel dimensions. On GNOME the native
+client prefers Adwaita Sans for the same text roles as the shipped client.
+
+Android's system bars stay transparent over the native interface. Scroll content,
+drawer surfaces and fullscreen media can reach the display edges. Fixed controls,
+initial content positions and the end of scrollable lists respect Android's safe
+insets. The lock screen paints its own background across the display and keeps its
+keypad inside the safe area. System bar icons follow the background in Light and Dark.
+
 In Library and Explore, opening a file, changing file or entering fullscreen
 shows media controls for four seconds. Tapping the media toggles them on release;
 scrolling and dragging leave visibility unchanged. Using a control restarts the
@@ -152,6 +175,7 @@ way when let go (`lib/fingerOpening.ts`), never waiting for a threshold to play.
 
 Shapes move on the expressive spring `--ease-spring`. Every animation stops under
 `prefers-reduced-motion: reduce`.
+The native Linux app stops its animations when the portal's `reduced-motion` is 1 or GNOME's Animations switch is off, reading both from `org.freedesktop.portal.Settings` and falling back to GSettings only when the portal does not answer. Android does not read the system animation setting yet.
 
 ## Adding a feature
 

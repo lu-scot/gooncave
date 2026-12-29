@@ -1,6 +1,250 @@
 use super::*;
 
 #[tokio::test]
+async fn thumbnail_motion_reuses_only_active_cache_entries_offline() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let name = "fixture-motion.jpg";
+    let thumbs = &db.library().thumbnails;
+    std::fs::create_dir_all(thumbs).unwrap();
+    let cached = thumbs.join(media::cached_motion_name(name).unwrap());
+    std::fs::write(&cached, b"test preview").unwrap();
+    assert!(thumbnail_motion(&db, name, false).await.unwrap().is_none());
+    assert!(thumbnail_motion(&db, "../fixture-motion.jpg", false)
+        .await
+        .unwrap()
+        .is_none());
+    let poster = thumbs.join(name).to_string_lossy().into_owned();
+    db.call(move |conn| {
+        conn.execute_batch(&format!(
+            "INSERT INTO folders (id, user_id, path, type, status, created_at, updated_at)
+               VALUES ('motion', '{OWNER_ID}', '/fixture', 'LOCAL', 'ACTIVE', {NOW}, {NOW});
+             INSERT INTO active_library_folders (id) VALUES ('motion');"
+        ))?;
+        conn.execute(
+            &format!("INSERT INTO files (id,folder_id,path,size_bytes,mtime,sha256,media_type,
+                      location_type,created_at,updated_at,thumb_path)
+                      VALUES ('gif','motion','/fixture/a.gif',1,{NOW},'sha','IMAGE','REMOTE',{NOW},{NOW},?1)"),
+            [poster],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        thumbnail_motion(&db, name, false).await.unwrap(),
+        Some(cached.clone())
+    );
+    std::fs::remove_file(cached).unwrap();
+    assert!(thumbnail_motion(&db, name, false).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn offline_file_details_use_only_cached_enabled_sources_in_file_order() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|c| {
+        c.execute_batch(&format!("
+            INSERT INTO folders (id, user_id, path, type, status, created_at, updated_at)
+              VALUES ('d', '{OWNER_ID}', '/library', 'LOCAL', 'ACTIVE', {NOW}, {NOW});
+            INSERT INTO active_library_folders (id) VALUES ('d');
+            INSERT INTO files (id, folder_id, path, size_bytes, mtime, sha256, media_type, location_type, created_at, updated_at)
+              VALUES ('f', 'd', '/library/a.jpg', 1, {NOW}, 'sha', 'IMAGE', 'LOCAL', {NOW}, {NOW});
+            INSERT INTO favorite_items (user_id, provider, remote_id, file_path, source_url, created_at, updated_at)
+              VALUES ('{OWNER_ID}', 'on', '101', '/library/a.jpg', 'x', 1, 1),
+                     ('{OWNER_ID}', 'off', '102', '/library/a.jpg', 'x', 2, 2),
+                     ('{OWNER_ID}', 'on', '103', '/library/a.jpg', 'x', 3, 3);
+        "))?;
+        Ok(())
+    }).await.unwrap();
+    for (site, id, description) in [
+        ("on", "101", "Cached text"),
+        ("off", "102", "Disabled text"),
+    ] {
+        crate::cache::remember(
+            &db,
+            &format!("text:{site}:{id}"),
+            crate::cache::Keep::Fallback,
+            move || async move { Ok(json!({"title": null, "description": description})) },
+        )
+        .await
+        .unwrap();
+    }
+    let site = |id: &str, enabled| crate::boorus::Site {
+        id: id.into(),
+        name: id.into(),
+        engine: "e621".into(),
+        base: "https://example.test".into(),
+        username: None,
+        key: None,
+        cookie: None,
+        enabled,
+        public: Value::Null,
+    };
+    let sites = [site("on", true), site("off", false)];
+    let sources = posts::saved_sources_for(&db, "f".into(), &sites)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(sources.len(), 1);
+    assert_eq!(sources[0].source_url, "https://example.test/posts/101");
+    assert_eq!(sources[0].description.as_deref(), Some("Cached text"));
+    assert!(crate::explore::saved_post_text(&db, "on", "103")
+        .await
+        .unwrap()
+        .is_none());
+    assert!(posts::saved_sources_for(&db, "missing".into(), &sites)
+        .await
+        .unwrap()
+        .is_none());
+
+    db.call(|connection| {
+        connection.execute_batch(&format!("
+            INSERT INTO user_booru_sites
+                (id, user_id, name, engine, base_url, is_preset, enabled, sort_order, created_at, updated_at)
+            VALUES ('on', '{OWNER_ID}', 'Enabled', 'e621', 'https://example.test', 0, 1, 0, {NOW}, {NOW}),
+                   ('off', '{OWNER_ID}', 'Disabled', 'e621', 'https://disabled.test', 0, 0, 1, {NOW}, {NOW});
+        "))?;
+        Ok(())
+    }).await.unwrap();
+    for (site, id) in [("on", "101"), ("off", "102")] {
+        crate::cache::remember(
+            &db,
+            &format!("comments:{site}:{id}"),
+            crate::cache::Keep::Fallback,
+            move || async move {
+                Ok(
+                    json!([{"id":id, "author":"fixture", "body":"Cached comment",
+                    "score":null, "createdAt":null}]),
+                )
+            },
+        )
+        .await
+        .unwrap();
+    }
+    let comments = load_file_comments(&db, "f".into(), true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(comments.supported);
+    assert_eq!(comments.sources.len(), 1);
+    assert_eq!(
+        comments.sources[0].source_url,
+        "https://example.test/posts/101"
+    );
+    assert_eq!(comments.sources[0].comments[0].body, "Cached comment");
+
+    for (key, value) in [
+        (
+            "post:on:101",
+            json!({"remoteId":"101", "parentId":"100", "hasChildren":false}),
+        ),
+        (
+            "relations:on:101:100:false",
+            json!([
+                {"remoteId":"100", "tags":[]},
+                {"remoteId":"101", "tags":[]},
+            ]),
+        ),
+        (
+            "pools:on:101",
+            json!([{
+                "poolId":"3", "siteId":"on", "siteName":"Enabled", "name":"Fixture pool",
+                "position":2, "postCount":3, "prevId":"100", "nextId":"102"
+            }]),
+        ),
+    ] {
+        crate::cache::put(
+            &db,
+            key,
+            "json",
+            "application/json",
+            value.to_string().as_bytes(),
+        )
+        .await
+        .unwrap();
+    }
+    let related = load_file_relations(&db, "f".into(), true).await.unwrap();
+    assert_eq!(related.len(), 2);
+    assert!(related[0].is_parent);
+    assert!(related[1].is_current);
+    assert_eq!(related[1].post.library_file_id.as_deref(), Some("f"));
+    let pools = load_file_pools(&db, "f".into(), true).await.unwrap();
+    assert_eq!(pools.len(), 1);
+    assert_eq!(pools[0].pool_id, "3");
+    assert_eq!(pools[0].next_id.as_deref(), Some("102"));
+
+    crate::cache::put(
+        &db,
+        "relations:on:101:100:false",
+        "json",
+        "application/json",
+        br#"[{"tags":[]}]"#,
+    )
+    .await
+    .unwrap();
+    assert!(matches!(
+        load_file_relations(&db, "f".into(), true).await,
+        Err(crate::Error::Storage(_))
+    ));
+
+    // A cached empty answer is different from a source never loaded on this device.
+    for (key, value) in [
+        ("text:on:101", json!({"title":null,"description":null})),
+        ("comments:on:101", json!([])),
+    ] {
+        crate::cache::put(
+            &db,
+            key,
+            "json",
+            "application/json",
+            value.to_string().as_bytes(),
+        )
+        .await
+        .unwrap();
+    }
+    assert!(matches!(
+        posts::saved_sources_for(&db, "f".into(), &sites).await,
+        Err(crate::Error::Unavailable(_))
+    ));
+    assert!(matches!(
+        load_file_comments(&db, "f".into(), true).await,
+        Err(crate::Error::Unavailable(_))
+    ));
+    let mut without_text = site("on", true);
+    without_text.engine = "danbooru".into();
+    assert!(posts::saved_sources_for(&db, "f".into(), &[without_text])
+        .await
+        .unwrap()
+        .unwrap()
+        .is_empty());
+    for (key, value) in [
+        ("text:on:103", json!({"title":null,"description":null})),
+        ("comments:on:103", json!([])),
+    ] {
+        crate::cache::put(
+            &db,
+            key,
+            "json",
+            "application/json",
+            value.to_string().as_bytes(),
+        )
+        .await
+        .unwrap();
+    }
+    assert!(posts::saved_sources_for(&db, "f".into(), &sites)
+        .await
+        .unwrap()
+        .unwrap()
+        .is_empty());
+    let comments = load_file_comments(&db, "f".into(), true)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(comments.supported && comments.sources.is_empty());
+}
+
+#[tokio::test]
 async fn a_slow_file_search_does_not_hold_up_tag_suggestions() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
@@ -1001,6 +1245,16 @@ async fn a_file_saved_from_a_post_reports_the_site_info_stored_with_it() {
     assert_eq!(ask("f").await["info"]["score"], 22);
     assert_eq!(ask("f").await["info"]["rating"], "e");
     assert_eq!(ask("lonely").await["info"], Value::Null);
+    let native = load_file_site_info(&database, "f".into())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(native.score, Some(22.0));
+    assert_eq!(native.rating.as_deref(), Some("e"));
+    assert!(load_file_site_info(&database, "lonely".into())
+        .await
+        .unwrap()
+        .is_none());
 }
 #[test]
 fn a_listing_takes_a_checked_page_window() {

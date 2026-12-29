@@ -15,6 +15,19 @@ pub(super) async fn load_response(
     q: QueryMap,
     range: Option<HeaderValue>,
 ) -> Result<Response> {
+    load_response_with(db, q, range, false).await
+}
+
+pub(super) async fn load_saved_response(db: &Database, q: QueryMap) -> Result<Response> {
+    load_response_with(db, q, None, true).await
+}
+
+async fn load_response_with(
+    db: &Database,
+    q: QueryMap,
+    range: Option<HeaderValue>,
+    saved_only: bool,
+) -> Result<Response> {
     let raw = query_text(&q, "u", 8000)?
         .ok_or_else(|| Error::Invalid("The media address is missing.".into()))?;
     let sig = query_text(&q, "s", 64)?
@@ -42,6 +55,9 @@ pub(super) async fn load_response(
         if let Some(entry) = cache::get(db, &key).await? {
             return Ok(picture(entry.mime, entry.bytes.into()));
         }
+    }
+    if saved_only {
+        return Err(Error::Unavailable("This preview is not saved on this device."));
     }
     if motion {
         let _slot = MOTION_SLOTS

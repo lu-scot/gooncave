@@ -14,7 +14,7 @@ enum Action {
     Back,
     Export,
     Import,
-    Storage(bool),
+    Storage(super::storage::Action),
     Sync(super::device_sync::Action),
     Navigate(usize),
 }
@@ -83,7 +83,7 @@ impl Gallery {
         let panel = &mut self.settings.backup;
         match action {
             Action::Back => self.close_backup(cx),
-            Action::Storage(keep) => self.storage_toggle(cx, keep),
+            Action::Storage(action) => self.storage_action(cx, action),
             Action::Sync(action) => self.sync_action(cx, action),
             Action::Navigate(index) => {
                 self.close_backup(cx);
@@ -307,8 +307,8 @@ impl Gallery {
             panel.controls.push((row, action));
         }
         let (y, storage_controls) = self.draw_storage(cx, dvec2(x, sync_end), width);
-        for (row, keep) in storage_controls {
-            let action = Action::Storage(keep);
+        for (row, storage) in storage_controls {
+            let action = Action::Storage(storage);
             if panel.focus == Some(action) {
                 self.focus_pill.draw_abs(cx, row);
             }
@@ -554,6 +554,12 @@ mod tests {
         let target = Database::open(&db_path("target"), &db_path("target-library")).unwrap();
         set_trash_enabled(&source, true).await.unwrap();
         set_trash_enabled(&target, false).await.unwrap();
+        assert!(
+            !crate::query::Preferences::load(&target)
+                .await
+                .unwrap()
+                .trash_enabled
+        );
         let path = db_path("backup.json.gz");
         assert!(
             matches!(Job::Export(path.clone()).run(&source).await.unwrap(), Outcome::Exported(name) if name == "backup.json.gz")
@@ -564,6 +570,12 @@ mod tests {
             Outcome::Imported { waiting: 0 }
         ));
         assert!(gooncave_core::trash_enabled(&target).await.unwrap());
+        assert!(
+            crate::query::Preferences::load(&target)
+                .await
+                .unwrap()
+                .trash_enabled
+        );
         let damaged = db_path("damaged.json.gz");
         std::fs::write(&damaged, b"damaged").unwrap();
         assert!(Job::Import(damaged).run(&target).await.is_err());

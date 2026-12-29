@@ -97,45 +97,62 @@ impl Description {
         self.actions.draw_folded(g, cx, flow, y, FOLD)
     }
 
-    fn draw_retry(
-        &mut self,
-        g: &mut Gallery,
-        cx: &mut Cx2d,
-        left: f64,
-        mut y: f64,
-        width: f64,
-    ) -> f64 {
-        g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
-        let lines = chrome::notice_lines(MISSING, width, |line| {
-            tags::measure(cx, &mut g.info_value, line)
-        });
-        for line in lines {
-            g.info_value.draw_abs(cx, dvec2(left, y), line);
-            y += LINE;
-        }
-        let label = if self.retrying {
-            "Loading the description…"
-        } else {
-            "Load the description"
-        };
-        let bounds = within(
-            dvec2(left, y + 4.),
-            (tags::measure(cx, &mut g.empty_label, label) + 12.).min(width),
-            32.,
-        );
-        g.empty_label.color = Vec4f::from_u32(if self.retrying {
-            g.palette().muted_foreground
-        } else {
-            g.palette().primary
-        });
-        g.empty_label
-            .draw_abs(cx, bounds.pos + dvec2(0., 8.), label);
-        g.empty_label.color = Vec4f::from_u32(g.palette().foreground);
-        if !self.retrying {
+    fn draw_retry(&mut self, g: &mut Gallery, cx: &mut Cx2d, left: f64, y: f64, width: f64) -> f64 {
+        let (bottom, retry) = draw_missing_description(g, cx, left, y, width, self.retrying);
+        if let Some(bounds) = retry {
             self.actions.targets.push((bounds, Target::Retry));
         }
-        bounds.pos.y + bounds.size.y + 16.
+        bottom
     }
+}
+
+pub(in crate::app) fn draw_missing_description(
+    g: &mut Gallery,
+    cx: &mut Cx2d,
+    left: f64,
+    mut y: f64,
+    width: f64,
+    retrying: bool,
+) -> (f64, Option<Rect>) {
+    let message = if g.offline {
+        "The uploader's description comes from the site, so it loads when you reconnect."
+    } else {
+        MISSING
+    };
+    g.info_value.color = Vec4f::from_u32(g.palette().muted_foreground);
+    let lines = chrome::notice_lines(message, width.max(1.), |line| {
+        tags::measure(cx, &mut g.info_value, line)
+    });
+    for line in lines {
+        g.info_value.draw_abs(cx, dvec2(left, y), line);
+        y += LINE;
+    }
+    if g.offline {
+        return (y + 16., None);
+    }
+    let label = if retrying {
+        "Loading the description…"
+    } else {
+        "Load the description"
+    };
+    let bounds = within(
+        dvec2(left, y + 4.),
+        (tags::measure(cx, &mut g.empty_label, label) + 12.).min(width),
+        32.,
+    );
+    let old_color = g.empty_label.color;
+    g.empty_label.color = Vec4f::from_u32(if retrying {
+        g.palette().muted_foreground
+    } else {
+        g.palette().primary
+    });
+    g.empty_label
+        .draw_abs(cx, bounds.pos + dvec2(0., 8.), label);
+    g.empty_label.color = old_color;
+    (
+        bounds.pos.y + bounds.size.y + 16.,
+        (!retrying).then_some(bounds),
+    )
 }
 
 // Related posts and descriptions share the original detail heading spacing. Their trailing

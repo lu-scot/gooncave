@@ -58,6 +58,16 @@ impl StarFields {
     }
 }
 
+fn preview_star(file: &mut File, now: DateTime<Utc>) -> StarFields {
+    let previous = StarFields {
+        stars: file.stars,
+        next: file.next_star_at.take(),
+    };
+    file.stars = Some(file.stars.unwrap_or_default().saturating_add(1));
+    file.next_star_at = Some((now + chrono::Duration::days(1)).to_rfc3339());
+    previous
+}
+
 pub(super) async fn vote(db: &Database, id: String) -> Result<Vote, String> {
     let value = gooncave_core::files::change_star(db, id, 1)
         .await
@@ -96,6 +106,62 @@ enum Action {
     Delete,
     UndoStar,
     UndoDelete,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum LibraryControl {
+    Back,
+    Fullscreen,
+    Retry,
+    Previous,
+    Next,
+    Action(Action),
+}
+
+impl LibraryControl {
+    fn key(self) -> u64 {
+        let index = match self {
+            Self::Back => 0,
+            Self::Fullscreen => 1,
+            Self::Retry => 2,
+            Self::Action(Action::More) => 3,
+            Self::Action(Action::GiveStar) => 4,
+            Self::Action(Action::Share) => 5,
+            Self::Action(Action::Keep) => 6,
+            Self::Action(Action::Delete) => 7,
+            Self::Action(Action::UndoStar) => 8,
+            Self::Action(Action::UndoDelete) => 9,
+            Self::Previous => 10,
+            Self::Next => 11,
+        };
+        live_id!(library_viewer_control).0.wrapping_add(index)
+    }
+
+    fn label(self, detail: &Detail) -> &'static str {
+        match self {
+            Self::Back => "Back to library",
+            Self::Fullscreen if detail.fullscreen => "Exit fullscreen",
+            Self::Fullscreen => "View fullscreen",
+            Self::Retry => "Try again",
+            Self::Previous => "Previous",
+            Self::Next => "Next",
+            Self::Action(Action::More) => "More actions",
+            Self::Action(Action::GiveStar) => "Give a star",
+            Self::Action(Action::Share) => "Share",
+            Self::Action(Action::Keep) if detail.kept == Some(true) => "Remove from device",
+            Self::Action(Action::Keep) => "Keep on device",
+            Self::Action(Action::Delete) => "Delete file",
+            Self::Action(Action::UndoStar | Action::UndoDelete) => "Undo",
+        }
+    }
+}
+
+fn visible_control_bounds(bounds: Rect, frame: Rect) -> Option<Rect> {
+    let pos = dvec2(bounds.pos.x.max(frame.pos.x), bounds.pos.y.max(frame.pos.y));
+    let end = bounds.pos + bounds.size;
+    let limit = frame.pos + frame.size;
+    let size = dvec2(end.x.min(limit.x), end.y.min(limit.y)) - pos;
+    (size.x > 0. && size.y > 0.).then_some(Rect { pos, size })
 }
 
 struct Bounds {
@@ -233,6 +299,149 @@ fn undo_bounds(frame: Rect, fullscreen: bool, deleting: bool, also_star: bool) -
 }
 
 impl Gallery {
+    fn library_viewer_controls(&self, frame: Rect) -> Vec<(LibraryControl, Rect)> {
+        let Some(detail) = self.detail.as_ref() else {
+            return Vec::new();
+        };
+        if self.explore.open
+            || self.settings.open
+            || detail.sources.is_some()
+            || self.trash.busy()
+            || self.removing_tag()
+            || self.tag_menu_open()
+        {
+            return Vec::new();
+        }
+        let Some(file) = self.files.get(detail.index) else {
+            return Vec::new();
+        };
+        let mut controls = Vec::new();
+        if !self.viewer_actions.menu {
+            let layout = detail.layout(frame, file);
+            if let Some(back) = layout.back {
+                controls.push((LibraryControl::Back, back));
+            }
+            controls.push((LibraryControl::Fullscreen, layout.toggle));
+            if let Some(retry) = detail.retry_original {
+                controls.push((LibraryControl::Retry, retry));
+            }
+            if layout.back.is_some() {
+                let sides = self.library_sides();
+                for (control, side) in [(LibraryControl::Previous, -1), (LibraryControl::Next, 1)] {
+                    if sides[nav_arrows::index(side)] {
+                        controls.push((control, nav_arrows::control(layout.media, side)));
+                    }
+                }
+            }
+        }
+        if let Some(bounds) = self.viewer_action_bounds(frame) {
+            controls.push((LibraryControl::Action(Action::More), bounds.more));
+            for &(action, rect) in bounds.rows.iter().chain(bounds.shortcut.iter()) {
+                controls.push((LibraryControl::Action(action), rect));
+            }
+        }
+        if self.viewer_actions.delete.is_some() {
+            controls.push((
+                LibraryControl::Action(Action::UndoDelete),
+                undo_bounds(
+                    frame,
+                    detail.fullscreen,
+                    true,
+                    self.viewer_actions.star.is_some(),
+                )
+                .1,
+            ));
+        }
+        if self.viewer_actions.star.is_some() {
+            controls.push((
+                LibraryControl::Action(Action::UndoStar),
+                undo_bounds(frame, detail.fullscreen, false, false).1,
+            ));
+        }
+        controls
+            .into_iter()
+            .filter_map(|(control, bounds)| {
+                visible_control_bounds(bounds, frame).map(|r| (control, r))
+            })
+            .collect()
+    }
+
+    pub(in crate::app) fn library_viewer_semantics(
+        &self,
+        cx: &Cx,
+        out: &mut Vec<(u64, Option<u64>, makepad_platform::a11y_tree::Node)>,
+    ) {
+        use makepad_platform::{
+            a11y,
+            a11y_tree::{Actions, Node, Role, States},
+        };
+        let Some(detail) = &self.detail else {
+            return;
+        };
+        for (control, bounds) in self.library_viewer_controls(self.area.rect(cx)) {
+            let label = if control == LibraryControl::Back && self.local_history_viewer() {
+                "Back to History"
+            } else {
+                control.label(detail)
+            };
+            out.push((
+                control.key(),
+                None,
+                Node {
+                    role: Role::Button,
+                    name: label.into(),
+                    bounds: a11y::semantic_rect(bounds),
+                    states: States::FOCUSABLE,
+                    actions: Actions::PRESS,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+
+    pub(in crate::app) fn library_viewer_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &makepad_platform::a11y_tree::ActionRequest,
+    ) -> makepad_platform::a11y_tree::ActionResult {
+        use makepad_platform::a11y_tree::{ActionResult, Actions};
+        if request.action != Actions::PRESS {
+            return ActionResult::Unhandled;
+        }
+        let frame = self.area.rect(cx);
+        let key = cx.a11y.action_part_key(request.node);
+        let Some((control, bounds)) = self
+            .library_viewer_controls(frame)
+            .into_iter()
+            .find(|(control, _)| Some(control.key()) == key)
+        else {
+            return ActionResult::Unhandled;
+        };
+        match control {
+            LibraryControl::Back => self.close(cx),
+            LibraryControl::Fullscreen => {
+                if let Some(detail) = &mut self.detail {
+                    detail.toggle_fullscreen();
+                }
+            }
+            LibraryControl::Retry => {
+                if let Some(detail) = &mut self.detail {
+                    detail.retry_failed_original();
+                }
+            }
+            LibraryControl::Previous => self.step(cx, -1),
+            LibraryControl::Next => self.step(cx, 1),
+            LibraryControl::Action(_) => {
+                let center = bounds.pos + bounds.size * 0.5;
+                if !self.viewer_action_tap(cx, frame, center, center) {
+                    return ActionResult::Unhandled;
+                }
+            }
+        }
+        self.area.redraw(cx);
+        ActionResult::Handled
+    }
+
     pub(in crate::app) fn viewer_menu_open(&self) -> bool {
         self.viewer_actions.menu
     }
@@ -255,14 +464,22 @@ impl Gallery {
         if self.local_history_viewer() || direction == 0 {
             return None;
         }
-        let mut index = from;
+        let (library, index) = self.library_step_origin(from);
+        let mut index = index?;
         loop {
             index = index.checked_add_signed(direction)?;
-            self.files.get(index)?;
-            if !self.viewer_file_hidden(index) {
+            let file = library.get(index)?;
+            if !self.viewer_sha_hidden(&file.sha256) {
                 return Some(index);
             }
         }
+    }
+
+    /// Which arrows of the Library viewer lead to a file.
+    pub(super) fn library_sides(&self) -> nav_arrows::Sides {
+        self.detail.as_ref().map_or([false; 2], |detail| {
+            [-1, 1].map(|side| self.viewer_step_index(detail.index, side).is_some())
+        })
     }
 
     fn toggle_keep(&mut self, cx: &mut Cx) {
@@ -351,15 +568,38 @@ impl Gallery {
         self.viewer_actions.star = Some(PendingStar {
             id: file.id.clone(),
             timer,
-            previous: StarFields {
-                stars: file.stars,
-                next: file.next_star_at.take(),
-            },
+            previous: preview_star(file, now),
         });
-        file.stars = Some(file.stars.unwrap_or_default().saturating_add(1));
-        file.next_star_at = Some((now + chrono::Duration::days(1)).to_rfc3339());
         self.viewer_actions.menu = false;
         self.update_viewer_info(cx);
+    }
+
+    pub(super) fn library_star_pending(&self, id: &str) -> bool {
+        self.viewer_actions.votes.contains_key(id)
+            || self
+                .viewer_actions
+                .star
+                .as_ref()
+                .is_some_and(|star| star.id == id)
+    }
+
+    pub(super) fn can_give_library_star(&self, index: usize, now: DateTime<Utc>) -> bool {
+        self.stars_enabled
+            && self.files.get(index).is_some_and(|file| {
+                !self.viewer_file_hidden(index)
+                    && !self.library_star_pending(&file.id)
+                    && cooldown(file.next_star_at.as_deref(), now).is_none()
+            })
+    }
+
+    pub(super) fn give_library_star(&mut self, cx: &mut Cx, index: usize) {
+        let now = Utc::now();
+        if self.can_give_library_star(index, now) {
+            let file = &mut self.files[index];
+            let id = file.id.clone();
+            let previous = preview_star(file, now);
+            self.write_library_star(cx, id, previous);
+        }
     }
 
     fn undo_viewer_star(&mut self, cx: &mut Cx) {
@@ -383,21 +623,17 @@ impl Gallery {
             return;
         };
         cx.stop_timer(star.timer);
-        self.viewer_actions
-            .votes
-            .insert(star.id.clone(), star.previous);
-        let sent = self.worker.as_ref().is_some_and(|worker| {
-            worker
-                .send
-                .send(Request::ViewerStar(star.id.clone()))
-                .is_ok()
-        });
+        self.write_library_star(cx, star.id, star.previous);
+    }
+
+    fn write_library_star(&mut self, cx: &mut Cx, id: String, previous: StarFields) {
+        self.viewer_actions.votes.insert(id.clone(), previous);
+        let sent = self
+            .worker
+            .as_ref()
+            .is_some_and(|worker| worker.send.send(Request::ViewerStar(id.clone())).is_ok());
         if !sent {
-            self.viewer_star_reply(
-                cx,
-                star.id,
-                Err("Library unavailable. Restart GoonCave.".into()),
-            );
+            self.viewer_star_reply(cx, id, Err("Library unavailable. Restart GoonCave.".into()));
         }
         self.area.redraw(cx);
     }
@@ -423,6 +659,7 @@ impl Gallery {
                 .files
                 .iter_mut()
                 .chain(self.explore.local_history.library.iter_mut().flatten())
+                .chain(self.library_navigation.library.iter_mut().flatten())
             {
                 if file.id == id {
                     values.apply(file);
@@ -444,7 +681,11 @@ impl Gallery {
             .as_mut()
             .filter(|_| self.welcome.appearance.shows(Section::Info))
         {
-            detail.info = info::rows(&self.files[detail.index], self.stars_enabled);
+            detail.info = info::rows(
+                &self.files[detail.index],
+                detail.site_info.as_ref(),
+                self.stars_enabled,
+            );
         }
         self.area.redraw(cx);
     }
@@ -490,9 +731,10 @@ impl Gallery {
             let next = self
                 .viewer_step_index(detail.index, 1)
                 .or_else(|| self.viewer_step_index(detail.index, -1));
-            if let Some(index) = next.filter(|&index| shows_delete_undo(&self.files[index])) {
+            let (library, _) = self.library_step_origin(detail.index);
+            if let Some(index) = next.filter(|&index| shows_delete_undo(&library[index])) {
                 let fullscreen = detail.fullscreen;
-                self.open(cx, index);
+                self.open_library_list_file(cx, index);
                 if let Some(detail) = &mut self.detail {
                     detail.fullscreen = fullscreen;
                 }
@@ -540,41 +782,7 @@ impl Gallery {
                     self.finish_viewer_quit(cx);
                     return;
                 }
-                let current = self.detail.as_ref().map(|d| self.files[d.index].id.clone());
-                let before = self.files.len();
-                self.files.retain(|f| f.sha256 != sha);
-                let deleted = if let Some(library) = &mut self.explore.local_history.library {
-                    let before = library.len();
-                    library.retain(|f| f.sha256 != sha);
-                    before - library.len()
-                } else {
-                    before - self.files.len()
-                };
-                if let Some(total) = &mut self.total {
-                    *total = total.saturating_sub(deleted);
-                }
-                if let Some(id) = current {
-                    if let Some(index) = self.files.iter().position(|f| f.id == id) {
-                        if let Some(detail) = &mut self.detail {
-                            detail.index = index;
-                        }
-                    } else {
-                        self.close(cx);
-                    }
-                }
-                // Thumbnail and page replies store indices from before deletion.
-                self.revision = self.revision.wrapping_add(1);
-                self.pending.clear();
-                self.loading = false;
-                self.grid = None;
-                self.images.remove(&sha);
-                let library = self
-                    .explore
-                    .local_history
-                    .library
-                    .as_ref()
-                    .unwrap_or(&self.files);
-                self.selection.reconcile(library);
+                self.remove_library_files(cx, |hash| hash == sha);
             }
             Err(error) => self
                 .notices
@@ -582,6 +790,57 @@ impl Gallery {
         }
         self.area.redraw(cx);
         self.finish_viewer_quit(cx);
+    }
+
+    pub(super) fn remove_library_files(
+        &mut self,
+        cx: &mut Cx,
+        deleted_hash: impl Fn(&str) -> bool,
+    ) {
+        let current = self.detail.as_ref().map(|d| self.files[d.index].id.clone());
+        let before = self.files.len();
+        self.files.retain(|f| !deleted_hash(&f.sha256));
+        let library = self
+            .explore
+            .local_history
+            .library
+            .as_mut()
+            .or(self.library_navigation.library.as_mut());
+        let deleted = if let Some(library) = library {
+            let before = library.len();
+            library.retain(|f| !deleted_hash(&f.sha256));
+            before - library.len()
+        } else {
+            before - self.files.len()
+        };
+        if let Some(total) = &mut self.total {
+            *total = total.saturating_sub(deleted);
+        }
+        if let Some(id) = current {
+            if let Some(index) = self.files.iter().position(|f| f.id == id) {
+                if let Some(detail) = &mut self.detail {
+                    detail.index = index;
+                }
+            } else {
+                self.close(cx);
+            }
+        }
+        // Thumbnail and page replies store indices from before deletion.
+        self.revision = self.revision.wrapping_add(1);
+        self.pending.clear();
+        self.loading = false;
+        self.grid = None;
+        self.images.retain(|hash, _| !deleted_hash(hash));
+        self.library_duplicates_requested = false;
+        self.library_duplicates_pending = false;
+        let library = self
+            .explore
+            .local_history
+            .library
+            .as_ref()
+            .or(self.library_navigation.library.as_ref())
+            .unwrap_or(&self.files);
+        self.selection.reconcile(library);
     }
 
     pub(super) fn finish_viewer_quit(&mut self, cx: &mut Cx) {
@@ -974,6 +1233,62 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn confirmed_deletions_remove_all_loaded_copies_without_reordering_the_rest() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut gallery = cx.with_vm(Gallery::script_new);
+        gallery.files = [
+            ("first", "a"),
+            ("removed", "deleted"),
+            ("last", "b"),
+            ("copy", "deleted"),
+        ]
+        .into_iter()
+        .map(|(id, hash)| {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "sha256": hash, "path": format!("{id}.png")
+            }))
+            .unwrap()
+        })
+        .collect();
+        gallery.total = Some(4);
+        gallery.scroll = 90.;
+        gallery
+            .selection
+            .ids
+            .extend(["removed".into(), "last".into()]);
+        gallery.remove_library_files(&mut cx, |hash| hash == "deleted");
+        let ids: Vec<_> = gallery.files.iter().map(|file| file.id.as_str()).collect();
+        assert_eq!(ids, ["first", "last"]);
+        assert_eq!(gallery.total, Some(2));
+        assert_eq!(gallery.scroll, 90.);
+        assert_eq!(gallery.selection.ids, HashSet::from(["last".into()]));
+    }
+
+    #[test]
+    fn library_controls_have_distinct_keys_and_clip_to_the_window() {
+        let controls = [
+            LibraryControl::Back,
+            LibraryControl::Fullscreen,
+            LibraryControl::Retry,
+            LibraryControl::Action(Action::More),
+            LibraryControl::Action(Action::GiveStar),
+            LibraryControl::Action(Action::Share),
+            LibraryControl::Action(Action::Keep),
+            LibraryControl::Action(Action::Delete),
+            LibraryControl::Action(Action::UndoStar),
+            LibraryControl::Action(Action::UndoDelete),
+        ];
+        let keys: HashSet<_> = controls.into_iter().map(LibraryControl::key).collect();
+        assert_eq!(keys.len(), controls.len());
+        let frame = rect(dvec2(10., 20.), 100., 80.);
+        let clipped = visible_control_bounds(rect(dvec2(5., 90.), 30., 20.), frame).unwrap();
+        assert_eq!(clipped.pos, dvec2(10., 90.));
+        assert_eq!(clipped.size, dvec2(25., 10.));
+        assert!(visible_control_bounds(rect(dvec2(10., 100.), 30., 20.), frame).is_none());
+    }
+
     #[test]
     fn countdown_rounds_hours_and_disappears_at_deadline() {
         let now = DateTime::parse_from_rfc3339("2026-04-04T20:00:00Z")
@@ -983,6 +1298,24 @@ mod tests {
         assert_eq!(cooldown(Some("2026-04-04T20:00:01Z"), now), Some(1));
         assert_eq!(cooldown(Some("2026-04-04T20:00:00Z"), now), None);
         assert_eq!(cooldown(Some("invalid"), now), None);
+    }
+
+    #[test]
+    fn optimistic_tile_star_can_restore_the_exact_previous_fields() {
+        let mut file: File = serde_json::from_value(serde_json::json!({
+            "id": "test", "sha256": "test", "path": "test.png", "stars": 2,
+            "nextStarAt": "2025-01-01T00:00:00Z"
+        }))
+        .unwrap();
+        let now = DateTime::parse_from_rfc3339("2025-01-02T00:00:00Z")
+            .unwrap()
+            .to_utc();
+        let previous = preview_star(&mut file, now);
+        assert_eq!(file.stars, Some(3));
+        assert_eq!(cooldown(file.next_star_at.as_deref(), now), Some(24));
+        previous.apply(&mut file);
+        assert_eq!(file.stars, Some(2));
+        assert_eq!(file.next_star_at.as_deref(), Some("2025-01-01T00:00:00Z"));
     }
     #[test]
     fn only_non_video_neighbors_can_keep_delete_undo_visible() {

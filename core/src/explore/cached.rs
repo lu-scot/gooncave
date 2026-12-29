@@ -2,6 +2,18 @@
 
 use super::*;
 
+fn post_key(site: &str, id: &str) -> String {
+    format!("post:{site}:{id}")
+}
+
+pub(crate) async fn saved_post(db: &Database, site: &str, id: &str) -> Result<Option<Value>> {
+    let Some(entry) = cache::get(db, &post_key(site, id)).await? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&entry.bytes)
+        .map_err(|_| Error::Storage("A cached post is damaged.".into()))
+}
+
 /// One site search, kept as `keep` says.
 pub(crate) async fn cached_search(
     db: &Database,
@@ -31,7 +43,7 @@ pub(crate) async fn cached_post(
     id: &str,
     keep: Keep,
 ) -> Result<Option<Value>> {
-    let key = format!("post:{}:{id}", site.id);
+    let key = post_key(&site.id, id);
     let (t, site, id) = (t.clone(), site.clone(), id.to_owned());
     let post = cache::remember(db, &key, keep, move || async move {
         Ok(json!(booru_engines::single(&t, &site, &id).await?))
@@ -39,6 +51,10 @@ pub(crate) async fn cached_post(
     .await?;
     Ok((!post.is_null()).then_some(post))
 }
+fn text_key(site_id: &str, id: &str) -> String {
+    format!("text:{site_id}:{id}")
+}
+
 /// `post_text_of`, answered from the cache and refreshed after a day.
 pub(crate) async fn cached_post_text(
     db: &Database,
@@ -46,21 +62,55 @@ pub(crate) async fn cached_post_text(
     site: &Site,
     id: &str,
 ) -> Result<Value> {
-    let key = format!("text:{}:{id}", site.id);
+    let key = text_key(&site.id, id);
     let (t, site, id) = (t.clone(), site.clone(), id.to_owned());
     cache::remember(db, &key, Keep::Revalidate(cache::DAY), move || async move {
         post_text_of(&t, &site, &id).await
     })
     .await
 }
+
+/// Reads the saved post text without contacting or refreshing the site.
+pub async fn saved_post_text(
+    db: &Database,
+    site_id: &str,
+    id: &str,
+) -> Result<Option<ExplorePostText>> {
+    let Some(entry) = cache::get(db, &text_key(site_id, id)).await? else {
+        return Ok(None);
+    };
+    match serde_json::from_slice(&entry.bytes) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) => {
+            eprintln!("[developer] A saved post text is damaged: {error}");
+            Ok(None)
+        }
+    }
+}
+fn comments_key(site: &str, id: &str) -> String {
+    format!("comments:{site}:{id}")
+}
+
+pub(crate) async fn saved_comments(
+    db: &Database,
+    site: &str,
+    id: &str,
+) -> Result<Vec<ExploreComment>> {
+    let Some(entry) = cache::get(db, &comments_key(site, id)).await? else {
+        return Err(Error::Unavailable("These comments are not saved on this device."));
+    };
+    serde_json::from_slice(&entry.bytes)
+        .map_err(|_| Error::Storage("Cached comments are damaged.".into()))
+}
+
 /// A post's comments, answered from the cache and refreshed after an hour.
 pub(crate) async fn cached_comments(
     db: &Database,
     t: &Transport,
     site: &Site,
     id: &str,
-) -> Result<Vec<Value>> {
-    let key = format!("comments:{}:{id}", site.id);
+) -> Result<Vec<ExploreComment>> {
+    let key = comments_key(&site.id, id);
     let (t, site, id) = (t.clone(), site.clone(), id.to_owned());
     let comments = cache::remember(
         db,
@@ -72,6 +122,22 @@ pub(crate) async fn cached_comments(
     serde_json::from_value(comments)
         .map_err(|_| Error::Storage("Cached comments are damaged.".into()))
 }
+fn pools_key(site: &str, id: &str) -> String {
+    format!("pools:{site}:{id}")
+}
+
+pub(crate) async fn saved_pool_navigators(
+    db: &Database,
+    site: &str,
+    id: &str,
+) -> Result<Vec<Value>> {
+    let Some(entry) = cache::get(db, &pools_key(site, id)).await? else {
+        return Ok(Vec::new());
+    };
+    serde_json::from_slice(&entry.bytes)
+        .map_err(|_| Error::Storage("Cached pools are damaged.".into()))
+}
+
 /// `post_pool_navigators`, answered from the cache and refreshed after a day.
 pub(crate) async fn cached_pool_navigators(
     db: &Database,
@@ -80,7 +146,7 @@ pub(crate) async fn cached_pool_navigators(
     id: &str,
     known: Option<&str>,
 ) -> Result<Vec<Value>> {
-    let key = format!("pools:{}:{id}", site.id);
+    let key = pools_key(&site.id, id);
     let (t, site, id, known) = (
         t.clone(),
         site.clone(),
@@ -96,6 +162,18 @@ pub(crate) async fn cached_pool_navigators(
     serde_json::from_value(pools).map_err(|_| Error::Storage("Cached pools are damaged.".into()))
 }
 
+fn tags_key(site: &str, id: &str) -> String {
+    format!("tags:{site}:{id}")
+}
+
+pub(super) async fn saved_post_tags(db: &Database, site: &str, id: &str) -> Result<Option<Value>> {
+    let Some(entry) = cache::get(db, &tags_key(site, id)).await? else {
+        return Ok(None);
+    };
+    serde_json::from_slice(&entry.bytes)
+        .map_err(|_| Error::Storage("A cached post is damaged.".into()))
+}
+
 /// A post with the categories and full media address supplied by the detail response.
 pub(super) async fn cached_post_tags(
     db: &Database,
@@ -103,7 +181,7 @@ pub(super) async fn cached_post_tags(
     site: &Site,
     id: &str,
 ) -> Result<Option<Value>> {
-    let key = format!("tags:{}:{id}", site.id);
+    let key = tags_key(&site.id, id);
     let (t, site, id) = (t.clone(), site.clone(), id.to_owned());
     let post = cache::remember(db, &key, Keep::Revalidate(cache::DAY), move || async move {
         Ok(json!(tagged_post(&t, &site, &id).await?))

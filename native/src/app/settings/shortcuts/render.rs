@@ -10,7 +10,7 @@ impl Gallery {
             pos: frame.pos - dvec2(0., panel.scroll),
             size: frame.size,
         };
-        cx.push_clip_rect(frame);
+        cx.push_clip_rect(self.edge_frame(frame));
         let back = self.draw_accounts_header(cx, shifted, "Shortcuts", "Back to Settings");
         panel.controls.push((back, Control::Back));
         let x = body.pos.x;

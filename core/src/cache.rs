@@ -28,9 +28,12 @@ static EVICTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 static REFRESHING: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
 
 /// How long a saved answer stands for the site's.
+#[derive(Clone, Copy)]
 pub(crate) enum Keep {
     /// The site is always asked. The copy answers only when it cannot be reached.
     Fallback,
+    /// Only read the saved answer. Never contact the site.
+    Saved,
     /// The copy answers at once whatever its age. Once older than this many seconds, the site is
     /// asked again in the background and the new answer is used the next time.
     Revalidate(i64),
@@ -288,13 +291,15 @@ where
         Some(entry) => match serde_json::from_slice::<Value>(&entry.bytes) {
             Ok(value) => Some((value, now() - entry.fetched_at)),
             Err(error) => {
-                eprintln!("[developer] A cached site answer is damaged and is read again: {error}");
+                eprintln!("[developer] A cached site answer is damaged and was ignored: {error}");
                 None
             }
         },
         None => None,
     };
     match (keep, saved) {
+        (Keep::Saved, Some((value, _))) => Ok(value),
+        (Keep::Saved, None) => Err(crate::Error::Unavailable("No saved answer on this device.")),
         (Keep::Revalidate(max), Some((value, age))) => {
             if let Some(claim) = (age > max).then(|| Refreshing::claim(key)).flatten() {
                 let (db, key) = (db.clone(), key.to_owned());

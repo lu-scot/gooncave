@@ -3,13 +3,28 @@ pub(super) mod bar;
 mod empty;
 mod focus;
 mod gesture;
+mod grid_star;
 mod layer;
+mod library_badges;
+mod library_more;
 pub(super) mod prompt;
 mod update_notice;
 use super::{imports::Notice, Gallery, Order, Query, Request};
 use makepad_widgets::*;
 
 pub(super) const WIDE: f64 = 1024.;
+
+fn grouped_count(count: u64) -> String {
+    let digits = count.to_string();
+    let mut formatted = String::new();
+    for (index, digit) in digits.chars().enumerate() {
+        if index != 0 && (digits.len() - index) % 3 == 0 {
+            formatted.push(',');
+        }
+        formatted.push(digit);
+    }
+    formatted
+}
 
 #[derive(Default)]
 pub(super) struct Chrome {
@@ -23,6 +38,9 @@ pub(super) struct Chrome {
     pub has_text: bool,
     chips: Vec<Chip>,
     empty: Vec<(Rect, empty::Action)>,
+    more: Option<Rect>,
+    refresh: Option<Rect>,
+    stars: grid_star::State,
     pub(super) wave_frame: NextFrame,
     wave_start: Option<std::time::Instant>,
     last_scroll: f64,
@@ -39,7 +57,31 @@ pub(super) struct Chrome {
     pub reset: bool,
 }
 
-fn rect(pos: Vec2d, w: f64, h: f64) -> Rect {
+/// Order by choices in the web gallery's order. Most stars is left out when stars are off.
+const ORDER_LABELS: [&str; 4] = ["Most stars", "Newest", "Oldest", "Random"];
+
+fn order_offset(stars: bool) -> usize {
+    if stars {
+        0
+    } else {
+        1
+    }
+}
+
+fn order_labels(stars: bool) -> &'static [&'static str] {
+    &ORDER_LABELS[order_offset(stars)..]
+}
+
+fn order_at(index: usize) -> Order {
+    match index {
+        0 => Order::Stars,
+        2 => Order::Oldest,
+        3 => Order::random(),
+        _ => Order::Newest,
+    }
+}
+
+pub(super) fn rect(pos: Vec2d, w: f64, h: f64) -> Rect {
     Rect {
         pos,
         size: dvec2(w, h),
@@ -106,6 +148,10 @@ impl Chrome {
         scroll - shift
     }
 
+    pub(super) fn header_hidden(&self) -> bool {
+        self.hidden
+    }
+
     pub(super) fn covers_header(&self, abs: Vec2d) -> bool {
         !self.hidden && abs.y < self.header_end
     }
@@ -149,7 +195,7 @@ pub(super) fn glyph(cx: &mut Cx2d, icon: &mut DrawSvg, pos: Vec2d, size: f64, co
     icon.draw_abs(cx, rect(pos, size, size));
 }
 
-fn shortcut_rect(button: Rect) -> Rect {
+pub(super) fn shortcut_rect(button: Rect) -> Rect {
     rect(button.pos + dvec2(-52., 9.), 44., 44.)
 }
 
@@ -291,25 +337,23 @@ impl Panel {
         rect(r.pos + dvec2(step * i as f64, 0.), step - 2., r.size.y)
     }
 
-    fn change(&self, abs: Vec2d, query: &mut Query, stars: bool) {
+    fn change(&self, abs: Vec2d, query: &mut Query, stars: bool, offline: bool) {
         for (i, flag) in [&mut query.photos, &mut query.videos, &mut query.downloaded]
             .into_iter()
             .enumerate()
         {
             if self.segment(2, i, 3).contains(abs) {
+                if i == 2 && offline {
+                    return;
+                }
                 *flag = !*flag;
                 return;
             }
         }
-        let count = if stars { 4 } else { 3 };
-        for i in 0..count {
-            if self.segment(1, i, count).contains(abs) {
-                query.order = match i {
-                    1 => Order::Oldest,
-                    2 => Order::random(),
-                    3 => Order::Stars,
-                    _ => Order::Newest,
-                };
+        let labels = order_labels(stars);
+        for i in 0..labels.len() {
+            if self.segment(1, i, labels.len()).contains(abs) {
+                query.order = order_at(i + order_offset(stars));
                 return;
             }
         }
@@ -370,9 +414,24 @@ impl Chip {
         self.filter
             .filter(|f| *f == Filter::All || abs.x >= self.bounds.pos.x + self.bounds.size.x - 32.)
     }
+
+    fn controls(&self) -> [Option<(Rect, String)>; 2] {
+        let end = self.bounds.pos + dvec2(self.bounds.size.x - 1., 1.);
+        if self.removal(end).is_some() && self.filter != Some(Filter::All) {
+            let mut main = self.bounds;
+            main.size.x -= 32.;
+            let remove = rect(main.pos + dvec2(main.size.x, 0.), 32., main.size.y);
+            [
+                Some((main, self.label.clone())),
+                Some((remove, format!("Remove {}", self.label))),
+            ]
+        } else {
+            [Some((self.bounds, self.label.clone())), None]
+        }
+    }
 }
 
-fn filters(query: &Query) -> impl Iterator<Item = (&str, Option<Filter>)> {
+fn filters(query: &Query, offline: bool) -> impl Iterator<Item = (&str, Option<Filter>)> {
     let media = match (query.photos, query.videos) {
         (true, true) => None,
         (true, false) => Some("Photos only"),
@@ -392,8 +451,8 @@ fn filters(query: &Query) -> impl Iterator<Item = (&str, Option<Filter>)> {
         .chain(media.map(|label| (label, Some(Filter::Media))))
         .chain(
             query
-                .downloaded
-                .then_some(("Downloaded only", Some(Filter::Downloaded))),
+                .downloaded_only(offline)
+                .then_some(("Downloaded only", (!offline).then_some(Filter::Downloaded))),
         )
         .chain([(
             order,
@@ -401,8 +460,8 @@ fn filters(query: &Query) -> impl Iterator<Item = (&str, Option<Filter>)> {
         )])
 }
 
-fn active(query: &Query) -> usize {
-    filters(query).filter(|(_, f)| f.is_some()).count()
+fn active(query: &Query, offline: bool) -> usize {
+    filters(query, offline).filter(|(_, f)| f.is_some()).count()
 }
 
 pub(super) fn fit_label(
@@ -466,6 +525,10 @@ fn explore_filters(state: &super::explore::State) -> Vec<(String, Option<Filter>
 }
 
 impl Gallery {
+    pub(super) fn explore_chip_controls(&self) -> impl Iterator<Item = (Rect, String)> + '_ {
+        self.chrome.chips.iter().flat_map(Chip::controls).flatten()
+    }
+
     pub(super) fn explore_chip_tap(&mut self, cx: &mut Cx, pos: Vec2d) -> bool {
         let Some(chip) = self.chrome.chips.iter().find(|c| c.bounds.contains(pos)) else {
             return false;
@@ -523,8 +586,9 @@ impl Gallery {
             labels = explore_filters(&self.explore);
             Box::new(labels.iter().map(|(text, filter)| (text.as_str(), *filter)))
         } else {
-            let clear = (active(&self.query) > 1).then_some(("Clear all", Some(Filter::All)));
-            Box::new(filters(&self.query).chain(clear))
+            let clear =
+                (active(&self.query, self.offline) > 1).then_some(("Clear all", Some(Filter::All)));
+            Box::new(filters(&self.query, self.offline).chain(clear))
         };
         for (text, filter) in entries {
             let padding = match filter {
@@ -567,7 +631,10 @@ impl Gallery {
         grid
     }
 
-    fn apply_filters(&mut self, cx: &mut Cx, query: Query) {
+    fn apply_filters(&mut self, cx: &mut Cx, mut query: Query) {
+        if self.offline {
+            query.downloaded = self.query.downloaded;
+        }
         if self.query.tags != query.tags {
             self.chrome.sync_tags = true;
             self.completion.dismiss(cx, true);
@@ -599,25 +666,21 @@ impl Gallery {
     }
 
     pub(super) fn chrome_tap(&mut self, cx: &mut Cx, frame: Rect, abs: Vec2d) -> bool {
-        if self.update_notice_tap(cx, abs) {
+        if self.update_notice_tap(cx, abs) || self.setup_tip_tap(cx, abs) {
             return true;
         }
-        if let Some((bounds, retry)) = self.chrome.notice {
-            if bounds.contains(abs) {
-                if !self.bulk.running
-                    && retry.is_some_and(|r| r.contains(abs))
-                    && matches!(self.notices.front(), Some(Notice::Retry(..)))
-                {
-                    if let Some(Notice::Retry(_, batch)) = self.notices.pop_front() {
-                        self.chrome.notice = None;
-                        if let Some(timer) = self.notice_timer.take() {
-                            cx.stop_timer(timer);
-                        }
-                        self.submit_batch(cx, batch);
-                    }
-                }
-                return true;
+        if self
+            .chrome
+            .notice
+            .is_some_and(|(bounds, _)| bounds.contains(abs))
+        {
+            if self
+                .retry_notice_bounds()
+                .is_some_and(|bounds| bounds.contains(abs))
+            {
+                self.activate_notice_retry(cx);
             }
+            return true;
         }
         if !self.main_page() && !self.explore.open {
             return false;
@@ -645,12 +708,12 @@ impl Gallery {
                 return true;
             }
             let mut query = self.query.clone();
-            if active(&query) > 0 && panel.reset().contains(abs) {
+            if active(&query, self.offline) > 0 && panel.reset().contains(abs) {
                 query = Query::default();
                 self.chrome.sync_tags = true;
                 self.completion.dismiss(cx, true);
             } else {
-                panel.change(abs, &mut query, self.stars_enabled);
+                panel.change(abs, &mut query, self.stars_enabled, self.offline);
             }
             self.apply_filters(cx, query);
             return true;
@@ -710,7 +773,42 @@ impl Gallery {
             self.library_action(cx, action);
             return true;
         }
+        if self.library_more_tap(cx, abs) {
+            return true;
+        }
+        if self.chrome.refresh.is_some_and(|bounds| bounds.contains(abs)) {
+            self.search(cx, self.query.clone());
+            return true;
+        }
         self.tap_empty(cx, abs)
+    }
+
+    pub(super) fn retry_notice_bounds(&self) -> Option<Rect> {
+        if self.bulk.running || self.chrome.drawer {
+            return None;
+        }
+        match self.notices.front() {
+            Some(Notice::Retry(..) | Notice::ExploreRetry(..)) => self.chrome.notice?.1,
+            _ => None,
+        }
+    }
+
+    pub(super) fn activate_notice_retry(&mut self, cx: &mut Cx) {
+        if self.retry_notice_bounds().is_none() {
+            return;
+        }
+        let notice = self.notices.pop_front().expect("visible retry notice");
+        self.chrome.notice = None;
+        if let Some(timer) = self.notice_timer.take() {
+            cx.stop_timer(timer);
+        }
+        self.reset_notice(cx);
+        match notice {
+            Notice::Retry(_, batch) => self.submit_batch(cx, batch),
+            Notice::ExploreRetry(_, batch) => self.retry_explore_batch(cx, batch),
+            _ => unreachable!("a retry button belongs to a retry notice"),
+        }
+        self.area.redraw(cx);
     }
 
     pub(super) fn pill(&mut self, cx: &mut Cx2d, bounds: Rect, color: u32) {
@@ -718,25 +816,43 @@ impl Gallery {
         self.capsule.draw_abs(cx, bounds);
     }
 
-    pub(super) fn media_badge(&mut self, cx: &mut Cx2d, r: Rect, index: usize) {
-        if r.size.y < 32. {
+    pub(in crate::app) fn offline_badge_width(&mut self, cx: &mut Cx2d) -> f64 {
+        super::tags::measure(cx, &mut self.counter, "Offline") + 38.
+    }
+
+    pub(in crate::app) fn draw_offline_badge(&mut self, cx: &mut Cx2d, pos: DVec2) {
+        if !self.offline {
             return;
         }
-        let pos = r.pos + dvec2(8., 8.);
-        self.pill(cx, rect(pos, 24., 24.), 0x2e2e2e9e);
-        let video = matches!(
-            gooncave_core::media::detect_kind(std::path::Path::new(&self.files[index].path)),
-            Some(gooncave_core::media::MediaKind::Video)
+        let colors = self.palette();
+        let chip_width = self.offline_badge_width(cx);
+        let badge = rect(pos, chip_width, 22.);
+        self.offline_badge = Some(badge);
+        self.pill(cx, badge, colors.outline);
+        self.pill(
+            cx,
+            rect(badge.pos + dvec2(1., 1.), chip_width - 2., 20.),
+            colors.background,
         );
-        let icon = if video {
-            &mut self.video_icon
-        } else {
-            &mut self.image_icon
-        };
-        glyph(cx, icon, pos + dvec2(4., 4.), 16., 0xffffffb3);
+        glyph(
+            cx,
+            &mut self.offline_icon,
+            badge.pos + dvec2(10., 4.),
+            14.,
+            colors.foreground,
+        );
+        let old = self.counter.color;
+        self.counter.color = Vec4f::from_u32(colors.foreground);
+        self.counter
+            .draw_abs(cx, badge.pos + dvec2(28., 4.), "Offline");
+        self.counter.color = old;
     }
 
     pub(super) fn chrome_draw(&mut self, cx: &mut Cx2d, frame: Rect) {
+        if self.page_motion.recording {
+            self.page_motion.shell = Some(super::page_motion::Shell::Chrome);
+            return;
+        }
         self.chrome.actions = LibraryActions {
             chosen: self.welcome.appearance.action(Page::Gallery),
             sites: self.favorites.has_sites,
@@ -775,13 +891,10 @@ impl Gallery {
         if !self.chrome.hidden {
             let top = self.chrome.header_end - 44.;
             self.surface.color = Vec4f::from_u32(colors.page);
+            let edge = self.edge_frame(frame);
             self.surface.draw_abs(
                 cx,
-                rect(
-                    frame.pos,
-                    frame.size.x,
-                    self.chrome.header_end - frame.pos.y,
-                ),
+                rect(edge.pos, edge.size.x, self.chrome.header_end - edge.pos.y),
             );
             if wide {
                 glyph(
@@ -809,57 +922,83 @@ impl Gallery {
                 );
                 self.draw_update_dot(cx, dvec2(left + 20., top + 8.), colors.primary);
             }
-            let previous_heading = self.heading.color;
-            self.heading.color = Vec4f::from_u32(colors.primary);
-            self.heading.draw_abs(
-                cx,
-                dvec2(left + if wide { 44. } else { 40. }, top - 2.),
-                if self.explore.open && self.explore.history() {
-                    "History"
-                } else if self.explore.open && self.explore.subscriptions() {
-                    "Subscriptions"
-                } else if self.explore.open {
-                    "Explore"
-                } else {
-                    "Library"
-                },
-            );
-            self.heading.color = previous_heading;
-            let count = if self.explore.open {
-                (self.explore.history() && !self.explore.tracking_off)
-                    .then(|| (self.explore.history_count(), "post"))
-                    .filter(|(count, _)| *count > 0)
+            let title = if self.explore.open && self.explore.history() {
+                "History"
+            } else if self.explore.open && self.explore.subscriptions() {
+                "Subscriptions"
+            } else if self.explore.open {
+                "Explore"
             } else {
-                self.total.map(|n| (n, "item"))
+                "Library"
             };
-            if let Some((total, kind)) = count {
-                let more = self.explore.open && self.explore.more_history();
+            let count = if self.explore.open {
+                if self.explore.history() {
+                    let count = self.explore.history_count();
+                    (count > 0 && !self.explore.tracking_off)
+                        .then(|| (count as u64, self.explore.more_history(), "post"))
+                } else {
+                    self.explore
+                        .search_count
+                        .map(|(count, more)| (count, more, "post"))
+                }
+            } else {
+                self.total.map(|n| (n as u64, false, "item"))
+            };
+            let mut title_end = self.viewport.pos.x + self.viewport.size.x;
+            #[cfg(target_os = "linux")]
+            if super::system_appearance::wayland_only() && !(wide && !self.explore.open) {
+                title_end = title_end.min(frame.pos.x + frame.size.x - 132.);
+            }
+            if let Some((total, more, kind)) = count {
                 let label = format!(
-                    "{total}{} {kind}{}",
+                    "{}{} {kind}{}",
+                    if self.explore.open {
+                        grouped_count(total)
+                    } else {
+                        total.to_string()
+                    },
                     if more { "+" } else { "" },
                     if total == 1 && !more { "" } else { "s" }
                 );
-                let right = self.viewport.pos.x + self.viewport.size.x
-                    - if wide && !self.explore.open { 113. } else { 0. };
-                let label_width = self
-                    .counter
-                    .layout(cx, 0., 0., None, false, Align::default(), &label)
-                    .size_in_lpxs
-                    .width as f64;
+                let wide_library = wide && !self.explore.open;
+                let label_width = super::tags::measure(cx, &mut self.counter, &label);
+                let label_x = title_end - label_width - if wide_library { 113. } else { 0. };
                 self.counter.color = Vec4f::from_u32(colors.muted_foreground);
-                self.counter.draw_abs(
-                    cx,
-                    dvec2(
-                        right - label_width,
-                        if wide && !self.explore.open {
-                            frame.pos.y + 12.
-                        } else {
-                            top + 12.
-                        },
-                    ),
-                    &label,
-                );
+                let position = dvec2(label_x, if wide_library { frame.pos.y } else { top } + 12.);
+                self.counter.draw_abs(cx, position, &label);
+                self.page_count = Some((rect(position, label_width, 18.), label));
+                if !wide_library {
+                    title_end = label_x - 8.;
+                }
             }
+
+            let title_x = left + if wide { 44. } else { 40. };
+            let previous_heading = self.heading.color;
+            let previous_size = self.heading.text_style.font_size;
+            self.heading.color = Vec4f::from_u32(colors.primary);
+            let offline_gap = 8.;
+            if self.offline || self.page_count.is_some() {
+                let offline_width = if self.offline {
+                    self.offline_badge_width(cx) + offline_gap
+                } else {
+                    0.
+                };
+                let available = (title_end - title_x - offline_width).max(0.);
+                let title_width = super::tags::measure(cx, &mut self.heading, title);
+                if title_width > available {
+                    self.heading.text_style.font_size =
+                        (previous_size * (available / title_width) as f32).max(14.);
+                }
+            }
+            if self.offline {
+                let title_width = super::tags::measure(cx, &mut self.heading, title);
+                self.draw_offline_badge(cx, dvec2(title_x + title_width + offline_gap, top + 11.));
+            }
+            let title_y =
+                top - 2. + f64::from(previous_size - self.heading.text_style.font_size) * 0.5;
+            self.heading.draw_abs(cx, dvec2(title_x, title_y), title);
+            self.heading.color = previous_heading;
+            self.heading.text_style.font_size = previous_size;
         }
         if (self.explore.open || self.selection.ids.is_empty())
             && !self.explore.selection.active()
@@ -883,7 +1022,7 @@ impl Gallery {
                     .filter(|c| c.filter.is_some() && c.filter != Some(Filter::All))
                     .count()
             } else {
-                active(&self.query)
+                active(&self.query, self.offline)
             };
             if count != 0 {
                 let label = count.to_string();
@@ -964,13 +1103,38 @@ impl Gallery {
         self.draw_notice(cx, frame);
     }
 
+    pub(super) fn scroll_clip(&self, safe: Rect, viewport: Rect, behind_header: bool) -> Rect {
+        let edge = self.edge_frame(safe);
+        let top = if behind_header && edge.pos.y < safe.pos.y {
+            edge.pos.y
+        } else {
+            viewport.pos.y
+        };
+        let bottom = viewport.pos.y
+            + viewport.size.y
+            + (edge.pos.y + edge.size.y - safe.pos.y - safe.size.y).max(0.);
+        rect(
+            dvec2(viewport.pos.x, top),
+            viewport.size.x,
+            (bottom - top).max(0.),
+        )
+    }
+
     pub(super) fn draw_navigation(&mut self, cx: &mut Cx2d, frame: Rect, selected: Option<usize>) {
+        if self.page_motion.recording {
+            self.page_motion.shell = Some(super::page_motion::Shell::Navigation(
+                selected,
+                self.chrome.settings_root_notice,
+            ));
+            return;
+        }
         if self.chrome.drawer || self.settings.open || !(self.main_page() || self.explore.open) {
             self.chrome.update_targets = None;
         }
         let colors = self.palette();
         let wide = frame.size.x >= WIDE;
         let progress = self.chrome.drawer_progress();
+        let edge = self.edge_frame(frame);
         if wide || progress > 0. {
             let width = menu_width(frame.size.x);
             let mut menu_frame = frame;
@@ -980,10 +1144,11 @@ impl Gallery {
             let origin = menu_frame.pos;
             if !wide {
                 self.surface.color = Vec4f::from_u32((128. * progress).round() as u32);
-                self.surface.draw_abs(cx, frame);
+                self.surface.draw_abs(cx, edge);
             }
             self.surface.color = Vec4f::from_u32(colors.card);
-            self.surface.draw_abs(cx, rect(origin, width, frame.size.y));
+            self.surface
+                .draw_abs(cx, rect(dvec2(origin.x, edge.pos.y), width, edge.size.y));
             self.brand.color = Vec4f::from_u32(colors.primary);
             self.brand
                 .draw_abs(cx, origin + dvec2(24., 24.), "GoonCave");
@@ -1049,6 +1214,20 @@ impl Gallery {
                         top,
                     );
                 }
+            } else if self.setup_extra_tip() {
+                let earliest = menu_row(menu_frame, 3).pos.y + menu_row(menu_frame, 3).size.y + 12.;
+                let bottom = settings.pos.y - 12.;
+                let width = width - 24.;
+                let height = self.setup_tip_height(cx, super::setup_hint::Tip::Extra, width);
+                let top = bottom - height;
+                if top >= earliest {
+                    self.draw_setup_tip(
+                        cx,
+                        super::setup_hint::Tip::Extra,
+                        rect(dvec2(origin.x + 12., top), width, height),
+                        menu_frame,
+                    );
+                }
             }
         }
     }
@@ -1081,11 +1260,14 @@ impl Gallery {
             self.empty_label.color,
             self.chip_text.color,
         );
-        let retry = matches!(notice, Notice::Retry(..));
-        let (message, icon) = match notice {
-            Notice::Error(s) | Notice::Retry(s, _) => (s, &mut self.failure_icon),
-            Notice::Success(s) | Notice::Pool { message: s, .. } => (s, &mut self.success_icon),
-            Notice::Pending(s) => (s, &mut self.pending_icon),
+        let retry = matches!(notice, Notice::Retry(..) | Notice::ExploreRetry(..));
+        let message = notice.message();
+        let icon = match notice {
+            Notice::Error(_) | Notice::Retry(..) | Notice::ExploreRetry(..) => {
+                &mut self.failure_icon
+            }
+            Notice::Success(_) | Notice::Pool { .. } => &mut self.success_icon,
+            Notice::Pending(_) => &mut self.pending_icon,
         };
         let lines = notice_lines(message, (width - 65.75).max(1.), |text| {
             self.chip_text
@@ -1120,6 +1302,20 @@ impl Gallery {
             None
         };
         self.chrome.notice = Some((bounds, button));
+        let focus_bounds = match self.notice_interaction.focus {
+            Some(super::imports::NoticeFocus::List | super::imports::NoticeFocus::Message) => {
+                Some(bounds)
+            }
+            _ => self
+                .retry_notice_bounds()
+                .filter(|_| self.retry_notice_focused()),
+        };
+        if let Some(focus_bounds) = focus_bounds {
+            let previous = self.focus_box.color;
+            self.focus_box.color = Vec4f::from_u32(self.palette().ring);
+            self.focus_box.draw_abs(cx, focus_bounds);
+            self.focus_box.color = previous;
+        }
         self.chip_text.color = Vec4f::from_u32(ink);
         for (i, line) in lines.iter().enumerate() {
             self.chip_text.draw_abs(
@@ -1134,6 +1330,17 @@ impl Gallery {
             self.empty_label.color,
             self.chip_text.color,
         ) = previous;
+    }
+
+    pub(super) fn retry_notice_focused(&self) -> bool {
+        if let Some(focus) = self.notice_interaction.focus {
+            return focus == super::imports::NoticeFocus::Retry;
+        }
+        if self.explore.open {
+            self.explore_retry_focused()
+        } else {
+            self.chrome.focus == Some(focus::Target::RetryNotice)
+        }
     }
 
     fn draw_panel(&mut self, cx: &mut Cx2d, frame: Rect) {
@@ -1163,7 +1370,7 @@ impl Gallery {
             let row = panel.row(i);
             self.counter.draw_abs(cx, row.pos - dvec2(0., 24.), label);
         }
-        let count = active(&self.query);
+        let count = active(&self.query, self.offline);
         if count > 0 {
             self.chip_text.color = Vec4f::from_u32(colors.primary);
             self.chip_text.draw_abs(
@@ -1195,20 +1402,21 @@ impl Gallery {
                 .draw_abs(cx, r.pos + dvec2(39., r.size.y / 2. - 9.), label);
         }
         self.chip_text.color = Vec4f::from_u32(colors.foreground);
+        let order_offset = order_offset(self.stars_enabled);
         for (row, labels) in [
             (2, &["Photos", "Videos", "Downloaded"][..]),
-            (
-                1,
-                &["Newest", "Oldest", "Random", "Most stars"]
-                    [..if self.stars_enabled { 4 } else { 3 }],
-            ),
+            (1, order_labels(self.stars_enabled)),
         ] {
             for (i, label) in labels.iter().enumerate() {
                 let r = panel.segment(row, i, labels.len());
                 let selected = if row == 2 {
-                    [self.query.photos, self.query.videos, self.query.downloaded][i]
+                    [
+                        self.query.photos,
+                        self.query.videos,
+                        self.query.downloaded_only(self.offline),
+                    ][i]
                 } else {
-                    self.query.order.index() == i
+                    self.query.order.index() == i + order_offset
                 };
                 let color = if selected {
                     colors.primary
@@ -1260,6 +1468,80 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn order_by_lists_the_web_options_and_selects_the_clicked_one() {
+        for stars in [true, false] {
+            let labels = order_labels(stars);
+            assert_eq!(labels.first().copied(), Some(if stars { "Most stars" } else { "Newest" }));
+            assert_eq!(labels.last().copied(), Some("Random"));
+            for i in 0..labels.len() {
+                assert_eq!(order_at(i + order_offset(stars)).index(), i + order_offset(stars));
+            }
+        }
+        assert_eq!(order_labels(true).len(), 4);
+        assert_eq!(order_labels(false).len(), 3);
+    }
+
+    #[test]
+    fn android_edge_drawing_keeps_safe_layout_and_fullscreen_controls() {
+        let mut cx = Cx::new(Box::new(|_, _| {}));
+        let mut gallery = cx.with_vm(Gallery::script_new);
+        gallery.vertical_safe_insets = dvec2(24., 16.);
+        let safe = rect(dvec2(0., 24.), 390., 804.);
+        let viewport = rect(dvec2(16., 92.), 358., 736.);
+        let edge = rect(dvec2(0., 0.), 390., 844.);
+        assert_eq!(gallery.edge_frame(safe), edge);
+        assert_eq!(
+            gallery.scroll_clip(safe, viewport, false),
+            rect(viewport.pos, 358., 752.)
+        );
+        assert_eq!(
+            gallery.scroll_clip(safe, viewport, true),
+            rect(dvec2(16., 0.), 358., 844.)
+        );
+        let poster = dvec2(300., 200.);
+        let fullscreen = crate::viewer::MediaLayout::new(safe, poster, true);
+        let inline = crate::viewer::MediaLayout::new(safe, poster, false);
+        assert_eq!(gallery.media_frame(fullscreen), edge);
+        assert!(safe.contains(fullscreen.toggle.pos + fullscreen.toggle.size));
+        assert_eq!(gallery.media_frame(inline), inline.media);
+    }
+
+    #[test]
+    fn groups_explore_counts_by_thousands() {
+        assert_eq!(grouped_count(0), "0");
+        assert_eq!(grouped_count(1_002_000), "1,002,000");
+    }
+
+    #[test]
+    fn chip_keyboard_controls_match_pointer_removal() {
+        for filter in [None, Some(Filter::Term(0)), Some(Filter::All)] {
+            let chip = Chip {
+                bounds: rect(dvec2(10., 20.), 120., 36.),
+                label: "Tree".into(),
+                filter,
+            };
+            let controls = chip.controls();
+            let (main, _) = controls[0].as_ref().unwrap();
+            let center = main.pos + main.size * 0.5;
+            assert_eq!(
+                chip.removal(center),
+                if filter == Some(Filter::All) {
+                    filter
+                } else {
+                    None
+                }
+            );
+            if filter == Some(Filter::Term(0)) {
+                let (remove, _) = controls[1].as_ref().unwrap();
+                assert_eq!(chip.removal(remove.pos + remove.size * 0.5), filter);
+                assert_eq!(main.size.x + remove.size.x, chip.bounds.size.x);
+            } else {
+                assert!(controls[1].is_none());
+            }
+        }
+    }
     #[test]
     fn terms_keep_operators_and_removing_a_chip_preserves_unrelated_filters() {
         let mut query = Query {
@@ -1269,9 +1551,9 @@ mod tests {
             order: Order::Oldest,
             ..Query::default()
         };
-        assert_eq!(active(&query), 6);
+        assert_eq!(active(&query, false), 6);
         assert_eq!(
-            filters(&query).map(|p| p.0).collect::<Vec<_>>(),
+            filters(&query, false).map(|p| p.0).collect::<Vec<_>>(),
             [
                 "a",
                 "~b",
@@ -1287,10 +1569,10 @@ mod tests {
         assert!(query.photos && query.videos && query.downloaded);
         Filter::Order.remove(&mut query);
         assert_eq!(query.order, Order::Newest);
-        assert_eq!(active(&query), 3);
+        assert_eq!(active(&query, false), 3);
         Filter::All.remove(&mut query);
         assert_eq!(query, Query::default());
-        assert_eq!(active(&query), 0);
+        assert_eq!(active(&query, false), 0);
     }
 
     #[test]
@@ -1369,6 +1651,31 @@ mod tests {
     }
 
     #[test]
+    fn offline_downloaded_filter_is_forced_and_cannot_change_the_saved_choice() {
+        for width in [390., 1024.] {
+            let panel = Panel::new(rect(dvec2(0., 0.), width, 844.), Default::default());
+            let r = panel.segment(2, 2, 3);
+            for downloaded in [false, true] {
+                let mut query = Query {
+                    downloaded,
+                    ..Query::default()
+                };
+                assert!(query.downloaded_only(true));
+                assert_eq!(
+                    filters(&query, true).next(),
+                    Some(("Downloaded only", None))
+                );
+                assert_eq!(active(&query, true), 0);
+                panel.change(r.pos + r.size * 0.5, &mut query, false, true);
+                assert_eq!(query.downloaded, downloaded);
+                assert_eq!(query.downloaded_only(false), downloaded);
+                panel.change(r.pos + r.size * 0.5, &mut query, false, false);
+                assert_eq!(query.downloaded, !downloaded);
+            }
+        }
+    }
+
+    #[test]
     fn filter_taps_keep_other_choices_and_skip_the_gap() {
         for (width, height) in [(390., 844.), (1024., 768.)] {
             let panel = Panel::new(rect(dvec2(0., 0.), width, height), Default::default());
@@ -1378,19 +1685,21 @@ mod tests {
                 photos.pos + dvec2(photos.size.x + 1., 12.),
                 &mut query,
                 false,
+                false,
             );
             assert_eq!(query, Query::default());
             for i in 0..3 {
                 let r = panel.segment(2, i, 3);
-                panel.change(r.pos + r.size * 0.5, &mut query, false);
+                panel.change(r.pos + r.size * 0.5, &mut query, false, false);
             }
             assert!(!query.photos && !query.videos && query.downloaded);
-            assert_eq!(active(&query), 2);
-            let order = panel.segment(1, 3, 4);
-            panel.change(order.pos + order.size * 0.5, &mut query, true);
+            assert_eq!(active(&query, false), 2);
+            let stars = panel.segment(1, 0, 4);
+            panel.change(stars.pos + stars.size * 0.5, &mut query, true, false);
             assert_eq!(query.order, Order::Stars);
-            assert_eq!(active(&query), 3);
-            panel.change(order.pos + order.size * 0.5, &mut query, false);
+            assert_eq!(active(&query, false), 3);
+            let random = panel.segment(1, 2, 3);
+            panel.change(random.pos + random.size * 0.5, &mut query, false, false);
             assert!(matches!(query.order, Order::Random(_)));
             assert!(query.downloaded);
         }

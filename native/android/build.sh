@@ -50,6 +50,11 @@ fetch_verified() {
 }
 fetch_verified "https://raw.githubusercontent.com/rustls/rustls-platform-verifier/maven-archive/android-release-support/maven/org/rustls/rustls-platform-verifier/$verifier/rustls-platform-verifier-$verifier.aar" aa021794230fbc2f0be355999e2cf67398dd563de066a2e17001ffbd0b69101b
 fetch_verified "https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.3.21/kotlin-stdlib-2.3.21.jar" 6f64eac736db9434dd6925b4a518b9d1d17177652320c37916cf9ba3ce7d7d7a
+# WD14 loads the C runtime by name. Match the Android app's ONNX Runtime version.
+onnx_version=1.30.0
+onnx_archive="onnxruntime-android-$onnx_version.aar"
+fetch_verified "https://repo.maven.apache.org/maven2/com/microsoft/onnxruntime/onnxruntime-android/$onnx_version/$onnx_archive" e7fb945e402205f6db858d65bb78d2bdb0812317b383976c9e3bceb4862c73f1
+unzip -p "$out/$onnx_archive" "jni/$abi/libonnxruntime.so" > "$tmp/lib/$abi/libonnxruntime.so"
 unzip -q "$out/rustls-platform-verifier-$verifier.aar" classes.jar res/xml/network_security_config.xml -d "$tmp/verifier"
 cp -R "$tmp/verifier/res/." "$tmp/res/"
 cp -R "$android/res/." "$tmp/res/"
@@ -60,7 +65,8 @@ aapt2 compile --dir "$tmp/res" -o "$tmp/res.zip"
 aapt2 link -I "$sdk" --manifest native/android/AndroidManifest.xml --java "$tmp/gen" \
     --custom-package dev.makepad.android -o "$tmp/base.apk" "$tmp/res.zip"
 javac --release 17 -classpath "$sdk" -d "$tmp/classes" \
-    "$android"/java/dev/makepad/android/*.java "$tmp/gen/dev/makepad/android/R.java" native/android/MakepadApp.java native/android/ReceiveActivity.java ios/android/CredentialVault.java
+    "$android"/java/dev/makepad/android/*.java "$tmp/gen/dev/makepad/android/R.java" \
+    native/android/*.java ios/android/AudioSamples.java ios/android/CredentialVault.java
 jar cf "$tmp/classes.jar" -C "$tmp/classes" .
 d8 --min-api 28 --lib "$sdk" --output "$tmp" "$tmp/classes.jar" "$tmp/verifier/classes.jar" "$out/kotlin-stdlib-2.3.21.jar"
 assets="$tmp/assets/makepad"
@@ -74,4 +80,5 @@ apk="$out/gooncave-native-$abi.apk"
 apksigner sign --ks "$tool/debug.keystore" --ks-key-alias androiddebugkey \
     --ks-pass pass:android --out "$apk" "$tmp/aligned.apk"
 apksigner verify "$apk"
+unzip -tqq "$apk" "lib/$abi/libonnxruntime.so"
 echo "$apk"

@@ -2,7 +2,7 @@ use serde::Serialize;
 use serde_json::Value;
 use std::{fs, io, path::Path};
 
-const SETTINGS_FILE: &str = "appearance.json";
+pub(crate) const SETTINGS_FILE: &str = "appearance.json";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -84,6 +84,7 @@ pub(crate) struct Palette {
     pub page: u32,
     pub background: u32,
     pub foreground: u32,
+    pub foreground_soft: u32,
     pub card: u32,
     pub popover: u32,
     pub section: u32,
@@ -102,6 +103,12 @@ pub(crate) struct Palette {
     pub primary_foreground: u32,
     pub ring: u32,
     pub accent_link: u32,
+}
+
+impl Palette {
+    pub(crate) fn tile_control(self) -> u32 {
+        (self.muted & 0xffffff00) | 0x9e
+    }
 }
 
 impl Appearance {
@@ -202,7 +209,15 @@ impl Appearance {
     }
 }
 
-pub(crate) fn system_dark() -> bool {
+pub(crate) fn system_dark(_cx: &makepad_widgets::Cx) -> bool {
+    #[cfg(target_os = "linux")]
+    if let Some(dark) = crate::app::system_appearance::dark() {
+        return dark;
+    }
+    #[cfg(target_os = "android")]
+    if let makepad_widgets::makepad_platform::OsType::Android(params) = _cx.os_type() {
+        return params.night_mode;
+    }
     makepad_widgets::makepad_draw::makepad_platform::host_dark().unwrap_or(true)
 }
 
@@ -388,6 +403,7 @@ const DARK: Palette = Palette {
     page: 0x000000ff,
     background: 0x1f1f1fff,
     foreground: 0xffffffff,
+    foreground_soft: 0xf7f7f7ff,
     card: 0x1a1a1aff,
     popover: 0x242424ff,
     section: 0x1a1a1aff,
@@ -413,6 +429,7 @@ const LIGHT: Palette = Palette {
     page: 0xf5f5f5ff,
     background: 0xffffffff,
     foreground: 0x121212ff,
+    foreground_soft: 0x121212ff,
     card: 0xffffffff,
     popover: 0xffffffff,
     section: 0xffffffff,

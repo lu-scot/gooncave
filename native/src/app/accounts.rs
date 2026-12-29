@@ -1,3 +1,4 @@
+mod accessibility;
 mod editor;
 pub(super) mod favorites;
 pub(super) mod fields;
@@ -21,11 +22,185 @@ enum Confirmation {
         message: String,
     },
 }
+
+impl Confirmation {
+    fn copy(&self) -> (&str, &str) {
+        match self {
+            Self::Remove(p) => (p.title.as_str(), p.message.as_str()),
+            Self::Refresh { title, message, .. } => (title.as_str(), message.as_str()),
+        }
+    }
+
+    fn label(&self, choice: Choice) -> &'static str {
+        match (self, choice) {
+            (Self::Remove(p), Choice::Remove(choice)) => p.label(choice),
+            (_, Choice::Cancel) => "Cancel",
+            _ => "Start",
+        }
+    }
+}
+
 #[derive(Clone, Copy)]
 enum Choice {
     Remove(RemovalChoice),
     Start,
     Cancel,
+}
+
+fn account_tip(sites: &[Site]) -> Option<setup_hint::Tip> {
+    match sites.iter().filter(|site| site.enabled).count() {
+        1 => Some(setup_hint::Tip::Backup),
+        2.. => Some(setup_hint::Tip::Matching),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fixture_site() -> Site {
+        serde_json::from_value(serde_json::json!({
+            "id":"fixture", "name":"Fixture", "engine":"fixture", "baseUrl":"https://example.invalid",
+            "hasApiKey":false, "hasSessionCookie":false, "isPreset":false, "enabled":true,
+            "siteAutoSyncMidnight":false, "siteReverseSyncEnabled":false, "siteAutoFavEnabled":false,
+            "sortOrder":0, "createdAt":"", "updatedAt":"", "engineCredentialSchema":"",
+            "engineSupportsSessionCookie":false, "access":{"read":{"state":"ok"}}
+        })).unwrap()
+    }
+
+    #[test]
+    fn account_controls_clip_rows_and_hide_stale_targets_when_editing() {
+        let viewport = Rect {
+            pos: dvec2(0., 80.),
+            size: dvec2(390., 120.),
+        };
+        let row = Rect {
+            pos: dvec2(0., 60.),
+            size: dvec2(390., 80.),
+        };
+        let mut state = State {
+            open: true,
+            viewport,
+            sites: vec![fixture_site()],
+            layout: Some(list::ListLayout {
+                rows: vec![(row, 0)],
+                add: Some(Rect {
+                    pos: dvec2(0., 220.),
+                    ..row
+                }),
+                favorites: vec![],
+                end: 300.,
+            }),
+            ..Default::default()
+        };
+        let labels = |s: &State| {
+            let mut rows = vec![];
+            s.controls(|_, bounds, name, _| rows.push((name.to_owned(), bounds.size.y)));
+            rows
+        };
+        assert_eq!(state.settings_depth(), 1);
+        assert_eq!(labels(&state), [("Fixture".into(), 60.)]);
+        state.form = Some(Form::add());
+        assert_eq!(state.settings_depth(), 2);
+        state
+            .editor
+            .help_targets
+            .push((row, editor::Action::RefreshHelp, "Refresh tags"));
+        assert_eq!(labels(&state), [("Refresh tags".into(), 60.)]);
+        state.open = false;
+        assert!(labels(&state).is_empty());
+    }
+
+    #[test]
+    fn credentials_with_shared_help_have_independent_accessible_buttons() {
+        let mut site = fixture_site();
+        site.engine_credential_schema = "userid+apikey".into();
+        let mut state = State {
+            open: true,
+            viewport: Rect {
+                pos: dvec2(0., 0.),
+                size: dvec2(390., 600.),
+            },
+            form: Some(Form::edit(&site, false)),
+            ..Default::default()
+        };
+        for (i, field) in [form::Field::Username, form::Field::ApiKey]
+            .into_iter()
+            .enumerate()
+        {
+            let rect = Rect {
+                pos: dvec2(20., 100. + i as f64 * 80.),
+                size: dvec2(20., 20.),
+            };
+            state
+                .editor
+                .help_targets
+                .push((rect, editor::Action::Help(field), "Open Options"));
+        }
+        let mut controls = vec![];
+        state.controls(|key, _, name, _| controls.push((key, name.to_owned())));
+        assert_eq!(controls.len(), 2);
+        assert_ne!(controls[0].0, controls[1].0);
+        assert!(controls[0].1.contains("User ID"));
+        assert!(controls[1].1.contains("API key"));
+    }
+
+    #[test]
+    fn confirmation_exposes_only_its_buttons() {
+        let row = Rect {
+            pos: dvec2(0., 60.),
+            size: dvec2(390., 80.),
+        };
+        let state = State {
+            open: true,
+            sites: vec![fixture_site()],
+            layout: Some(list::ListLayout {
+                rows: vec![(row, 0)],
+                add: None,
+                favorites: vec![],
+                end: 300.,
+            }),
+            prompt: Some(Confirmation::Refresh {
+                id: "fixture".into(),
+                title: String::new(),
+                message: String::new(),
+            }),
+            choices: vec![(row, Choice::Start), (row, Choice::Cancel)],
+            ..Default::default()
+        };
+        let mut names = vec![];
+        state.controls(|_, _, name, _| names.push(name.to_owned()));
+        assert_eq!(names, ["Start", "Cancel"]);
+    }
+
+    #[test]
+    fn closing_confirmation_returns_focus_to_its_opener() {
+        let mut state = State {
+            opener: Some(editor::Action::Remove),
+            ..Default::default()
+        };
+        assert!(!state.returns_focus_to(editor::Action::Remove));
+        state.return_focus = true;
+        assert!(state.returns_focus_to(editor::Action::Remove));
+        assert!(!state.returns_focus_to(editor::Action::RefreshTags));
+    }
+
+    #[test]
+    fn suggestions_follow_enabled_accounts() {
+        let site = fixture_site();
+        let mut disabled = site.clone();
+        disabled.enabled = false;
+        assert_eq!(account_tip(&[disabled.clone()]), None);
+        assert_eq!(
+            account_tip(&[site.clone(), disabled]),
+            Some(setup_hint::Tip::Backup)
+        );
+        assert_eq!(
+            account_tip(&[site.clone(), site]),
+            Some(setup_hint::Tip::Matching)
+        );
+    }
 }
 
 #[derive(Default)]
@@ -37,6 +212,7 @@ pub(super) struct State {
     editor: editor::Editor,
     layout: Option<list::ListLayout>,
     back: Rect,
+    viewport: Rect,
     scroll: f64,
     overflow: f64,
     drag: Option<f64>,
@@ -45,15 +221,25 @@ pub(super) struct State {
     changed: bool,
     error: Option<String>,
     revision: usize,
+    tip_token: u64,
+    tip_requested: Option<setup_hint::Tip>,
+    tip_ready: bool,
     timer: Option<Timer>,
     prompt: Option<Confirmation>,
     prompt_scroll: f64,
     prompt_limit: f64,
     reveal_progress: bool,
     choices: Vec<(Rect, Choice)>,
+    prompt_panel: Rect,
+    opener: Option<editor::Action>,
+    return_focus: bool,
 }
 
 impl State {
+    pub(super) fn sites(&self) -> &[Site] {
+        &self.sites
+    }
+
     fn scroll_by(&mut self, delta: f64) {
         if self.prompt.is_some() {
             self.prompt_scroll = (self.prompt_scroll + delta).clamp(0., self.prompt_limit);
@@ -68,6 +254,14 @@ impl State {
             _ => None,
         }
     }
+    pub(super) fn settings_depth(&self) -> u8 {
+        match self.form.as_ref().map(|form| &form.mode) {
+            None => 1,
+            Some(Mode::Add | Mode::Edit(_)) => 2,
+            Some(Mode::Preset(_)) => 3,
+        }
+    }
+
     fn title(&self) -> (&str, &'static str) {
         match self.form.as_ref().map(|form| &form.mode) {
             None => ("Accounts", "Back to Settings"),
@@ -91,7 +285,9 @@ impl Gallery {
         }
         self.accounts = State {
             open: true,
+            sites: std::mem::take(&mut self.accounts.sites),
             revision: self.accounts.revision,
+            tip_token: self.accounts.tip_token,
             ..Default::default()
         };
         cx.set_key_focus(self.area);
@@ -148,6 +344,7 @@ impl Gallery {
         s.error = None;
         s.prompt = None;
         s.choices.clear();
+        s.return_focus = false;
         if read_refresh {
             self.site_refresh_command(cx, refresh::Command::Read);
         }
@@ -158,8 +355,8 @@ impl Gallery {
         if self.accounts.busy {
             return;
         }
-        if self.accounts.prompt.take().is_some() {
-            self.area.redraw(cx);
+        if self.accounts.prompt.is_some() {
+            self.close_prompt(cx);
             return;
         }
         match self.accounts.form.as_ref().map(|form| &form.mode) {
@@ -175,7 +372,9 @@ impl Gallery {
         self.cancel_account_probe(cx);
         let changed = self.accounts.changed;
         self.accounts = State {
+            sites: std::mem::take(&mut self.accounts.sites),
             revision: self.accounts.revision,
+            tip_token: self.accounts.tip_token.wrapping_add(1),
             ..Default::default()
         };
         self.settings.open = false;
@@ -192,6 +391,12 @@ impl Gallery {
         cx.set_key_focus(self.area);
         self.area.redraw(cx);
     }
+    pub(super) fn account_sites_loaded(&mut self, cx: &mut Cx, sites: Vec<Site>) {
+        self.favorites.has_sites = !sites.is_empty();
+        self.accounts.sites = sites;
+        self.area.redraw(cx);
+    }
+
     pub(super) fn accounts_reply(
         &mut self,
         cx: &mut Cx,
@@ -254,6 +459,7 @@ impl Gallery {
             }
             Ok(Outcome::Confirm(id, counts)) => {
                 s.prompt_scroll = 0.;
+                s.choices.clear();
                 if let Some(site) = s.site().filter(|site| site.id == id) {
                     s.prompt = Some(Confirmation::Remove(RemovalPrompt::new(site, &counts)));
                     cx.set_key_focus(self.area);
@@ -268,8 +474,46 @@ impl Gallery {
                 self.account_page(cx, None);
             }
         }
+        self.refresh_account_tip(cx);
         self.area.redraw(cx);
     }
+
+    fn refresh_account_tip(&mut self, cx: &mut Cx) {
+        let tip = account_tip(&self.accounts.sites);
+        if self.accounts.tip_requested == tip {
+            return;
+        }
+        self.accounts.tip_token = self.accounts.tip_token.wrapping_add(1);
+        self.accounts.tip_requested = tip;
+        self.accounts.tip_ready = false;
+        if let Some(tip) = tip.filter(|tip| self.setup_tip_visible(*tip)) {
+            self.request(cx, Request::SetupAccountTip(self.accounts.tip_token, tip));
+        }
+    }
+
+    pub(in crate::app) fn setup_account_tip_reply(
+        &mut self,
+        cx: &mut Cx,
+        token: u64,
+        tip: setup_hint::Tip,
+        result: Result<bool, String>,
+    ) {
+        if !self.accounts.open
+            || self.accounts.tip_token != token
+            || self.accounts.tip_requested != Some(tip)
+        {
+            return;
+        }
+        self.accounts.tip_ready = match result {
+            Ok(ready) => ready,
+            Err(error) => {
+                eprintln!("[developer] Could not read setup suggestion: {error}");
+                false
+            }
+        };
+        self.area.redraw(cx);
+    }
+
     fn submit_account(&mut self, cx: &mut Cx) {
         if self.accounts.busy || self.accounts.prompt.is_some() {
             return;
@@ -288,6 +532,8 @@ impl Gallery {
     fn editor_action(&mut self, cx: &mut Cx, action: editor::Action) {
         use editor::Action as A;
         let s = &mut self.accounts;
+        s.opener = Some(action);
+        s.return_focus = false;
         match action {
             A::Preset(i) => {
                 if let Some(preset) = s.catalog.as_ref().and_then(|cat| cat.presets.get(i)) {
@@ -296,8 +542,7 @@ impl Gallery {
                 }
             }
             A::Add | A::Save => self.submit_account(cx),
-            A::Help(field) => s.editor.toggle_help(field),
-            A::RefreshHelp => s.editor.toggle_refresh_help(),
+            A::Help(_) | A::RefreshHelp | A::OptionHelp(_) => s.editor.toggle_help(action),
             A::RefreshTags => {
                 s.prompt_scroll = 0.;
                 if let Some(site) = s.site() {
@@ -313,7 +558,6 @@ impl Gallery {
                     self.site_refresh_command(cx, refresh::Command::Stop(id));
                 }
             }
-            A::OptionHelp(setting) => s.editor.toggle_option_help(setting),
             A::SignIn => {
                 if let Some(id) = s.site().map(|site| site.id.clone()) {
                     self.account_job(cx, Job::SignIn(id));
@@ -347,25 +591,61 @@ impl Gallery {
             }
         }
     }
-    fn account_tap(&mut self, cx: &mut Cx, frame: Rect, point: Vec2d, start: Vec2d) {
+    fn edit_account_at(&mut self, cx: &mut Cx, index: usize) {
+        if let Some(site) = self.accounts.sites.get(index) {
+            let form = Form::edit(
+                site,
+                gooncave_core::browser::available() && site.browser_sign_in.is_some(),
+            );
+            let id = site.id.clone();
+            self.account_page(cx, Some(form));
+            self.account_job(cx, Job::Check(id));
+        }
+    }
+    fn close_prompt(&mut self, cx: &mut Cx) {
+        self.accounts.prompt = None;
+        self.accounts.return_focus = true;
+        self.area.redraw(cx);
+    }
+    fn prompt_choose(&mut self, cx: &mut Cx, choice: Choice) {
+        let Some(prompt) = self.accounts.prompt.take() else {
+            return;
+        };
+        self.accounts.return_focus = true;
+        match (prompt, choice) {
+            (Confirmation::Remove(prompt), Choice::Remove(choice)) => {
+                if let Some(action) = prompt.choose(choice) {
+                    self.account_job(cx, Job::Write(action));
+                }
+            }
+            (Confirmation::Refresh { id, .. }, Choice::Start) => {
+                self.site_refresh_command(cx, refresh::Command::Start(id))
+            }
+            _ => {}
+        }
+        self.area.redraw(cx);
+    }
+    fn account_tap(&mut self, cx: &mut Cx, frame: Rect, point: Vec2d, start: Vec2d, touch: bool) {
         let s = &mut self.accounts;
         let hit = |r: Rect| r.contains(point) && r.contains(start);
+        if s.prompt.is_none() {
+            if s.editor.help_consumes_tap(point, start) {
+                return;
+            }
+            if let Some(action) = s.editor.help_at(point) {
+                if touch && s.editor.help_at(start) == Some(action) {
+                    s.editor.toggle_help(action);
+                }
+                return;
+            }
+        }
         if s.busy {
             return;
         }
         if s.prompt.is_some() {
-            if let Some((_, choice)) = s.choices.iter().copied().find(|(r, _)| hit(*r)) {
-                match (s.prompt.take(), choice) {
-                    (Some(Confirmation::Remove(prompt)), Choice::Remove(choice)) => {
-                        if let Some(action) = prompt.choose(choice) {
-                            self.account_job(cx, Job::Write(action));
-                        }
-                    }
-                    (Some(Confirmation::Refresh { id, .. }), Choice::Start) => {
-                        self.site_refresh_command(cx, refresh::Command::Start(id))
-                    }
-                    _ => {}
-                }
+            let choice = s.choices.iter().find(|(r, _)| hit(*r)).map(|(_, c)| *c);
+            if let Some(choice) = choice {
+                self.prompt_choose(cx, choice);
             }
             return;
         }
@@ -391,28 +671,47 @@ impl Gallery {
                 self.editor_action(cx, action);
             }
         } else if let Some(layout) = &s.layout {
-            if let Some((_, action)) = layout.favorites.iter().find(|(rect, _)| hit(*rect)) {
+            if let Some((_, action, _)) = layout.favorites.iter().find(|(rect, _, _)| hit(*rect)) {
                 let action = *action;
                 self.favorites_action(cx, action);
             } else if layout.add.is_some_and(hit) {
                 self.account_page(cx, Some(Form::add()));
             } else if let Some((_, i)) = layout.rows.iter().find(|(r, _)| hit(*r)) {
-                if let Some(site) = s.sites.get(*i) {
-                    let form = Form::edit(
-                        site,
-                        gooncave_core::browser::available() && site.browser_sign_in.is_some(),
-                    );
-                    let id = site.id.clone();
-                    self.account_page(cx, Some(form));
-                    self.account_job(cx, Job::Check(id));
-                }
+                let index = *i;
+                self.edit_account_at(cx, index);
             }
         }
     }
     pub(super) fn accounts_input(&mut self, cx: &mut Cx, event: &Event) {
         if dismiss_requested(event) {
-            self.account_back(cx);
+            if self.accounts.editor.dismiss_help() {
+                self.area.redraw(cx);
+            } else {
+                self.account_back(cx);
+            }
             return;
+        }
+        match event {
+            Event::MouseMove(e) if self.accounts.drag.is_none() => {
+                let hover = self.accounts.prompt.is_none().then_some(e.abs);
+                let (hovered, changed) = self.accounts.editor.hover_help(hover);
+                if hovered {
+                    cx.set_cursor(MouseCursor::Help);
+                }
+                if changed {
+                    if !hovered {
+                        cx.set_cursor(MouseCursor::Default);
+                    }
+                    self.area.redraw(cx);
+                }
+                return;
+            }
+            Event::MouseLeave(_) | Event::WindowLostFocus(_) | Event::Pause => {
+                if self.accounts.editor.dismiss_help() {
+                    self.area.redraw(cx);
+                }
+            }
+            _ => {}
         }
         if self
             .accounts
@@ -424,6 +723,7 @@ impl Gallery {
                 self.account_job(cx, Job::Detect(req));
             }
         } else if let Event::Scroll(e) = event {
+            self.accounts.editor.dismiss_help();
             self.accounts.scroll_by(e.scroll.y);
             e.handled_y.set(true);
         } else {
@@ -431,6 +731,9 @@ impl Gallery {
                 Hit::FingerDown(e) => self.accounts.drag = Some(e.abs.y),
                 Hit::FingerMove(e) => {
                     if let Some(y) = self.accounts.drag.replace(e.abs.y) {
+                        if e.move_distance() >= AXIS_THRESHOLD {
+                            self.accounts.editor.dismiss_help();
+                        }
                         self.accounts.scroll_by(y - e.abs.y);
                     }
                 }
@@ -439,7 +742,15 @@ impl Gallery {
                         && e.is_over
                         && (e.abs - e.abs_start).length() < AXIS_THRESHOLD
                     {
-                        self.account_tap(cx, self.area.rect(cx), e.abs, e.abs_start);
+                        if !self.setup_tip_tap(cx, e.abs) {
+                            self.account_tap(
+                                cx,
+                                self.area.rect(cx),
+                                e.abs,
+                                e.abs_start,
+                                e.device.is_touch(),
+                            );
+                        }
                     }
                 }
                 _ => return,
@@ -452,8 +763,9 @@ impl Gallery {
 impl Gallery {
     pub(super) fn draw_accounts(&mut self, cx: &mut Cx2d, frame: Rect) {
         let colors = self.palette();
+        let edge = self.edge_frame(frame);
         self.surface.color = Vec4f::from_u32(colors.page);
-        self.surface.draw_abs(cx, frame);
+        self.surface.draw_abs(cx, edge);
         self.info_label.color = Vec4f::from_u32(colors.foreground);
         self.empty_label.color = Vec4f::from_u32(colors.foreground);
         if frame.size.x >= chrome::WIDE {
@@ -463,11 +775,12 @@ impl Gallery {
         let title = title.to_owned();
         self.accounts.back = self.draw_accounts_header(cx, frame, &title, back);
         let rect = list::content(frame);
+        self.accounts.viewport = rect;
         cx.begin_turtle(
             Walk {
                 abs_pos: Some(rect.pos),
                 width: Size::Fixed(rect.size.x),
-                height: Size::Fixed(rect.size.y),
+                height: Size::Fixed((edge.pos.y + edge.size.y - rect.pos.y).max(0.)),
                 ..Default::default()
             },
             Layout::default(),
@@ -476,7 +789,23 @@ impl Gallery {
             let mut bounds = rect;
             bounds.pos.y -= self.accounts.scroll;
             let layout = self.draw_accounts_list(cx, bounds);
-            let height = layout.end - bounds.pos.y;
+            let mut end = layout.end;
+            if self.accounts.tip_ready {
+                if let Some(tip) = self
+                    .accounts
+                    .tip_requested
+                    .filter(|tip| self.setup_tip_visible(*tip))
+                {
+                    let h = self.setup_tip_height(cx, tip, bounds.size.x);
+                    let card = Rect {
+                        pos: dvec2(bounds.pos.x, end + 16.),
+                        size: dvec2(bounds.size.x, h),
+                    };
+                    self.draw_setup_tip(cx, tip, card, rect);
+                    end += 16. + h;
+                }
+            }
+            let height = end - bounds.pos.y;
             self.accounts.layout = Some(layout);
             height
         } else {
@@ -492,7 +821,7 @@ impl Gallery {
         }
         let Some(prompt) = &s.prompt else { return };
         self.surface.color = Vec4f::from_u32(0x00000080);
-        self.surface.draw_abs(cx, frame);
+        self.surface.draw_abs(cx, edge);
         let width = (frame.size.x - 64.).clamp(1., 420.);
         let measure = |cx: &mut Cx2d, font: &mut DrawText, text: &str| {
             chrome::notice_lines(text, width, |line| {
@@ -534,6 +863,7 @@ impl Gallery {
                 + dvec2(0., s.prompt_limit * 0.5 - s.prompt_scroll),
             size,
         };
+        s.prompt_panel = panel;
         self.suggestion_surface.color = Vec4f::from_u32(colors.popover);
         self.suggestion_surface.draw_abs(cx, panel);
         let mut pos = panel.pos + dvec2(16., 16.);

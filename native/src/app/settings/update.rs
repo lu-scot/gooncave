@@ -40,6 +40,10 @@ pub(in crate::app) struct Panel {
 }
 
 impl Panel {
+    pub(in crate::app) fn notes_open(&self) -> bool {
+        self.notes
+    }
+
     pub(in crate::app) fn offer(&self) -> Option<&str> {
         self.checked
             .as_ref()

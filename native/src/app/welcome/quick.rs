@@ -8,7 +8,7 @@ const DESCRIPTION: &str = "One action of your choice, beside the main button in 
 const SIZE: f64 = 48.;
 const HEIGHT: f64 = SIZE + 8. + 18.;
 
-fn title(page: Page) -> &'static str {
+pub(super) fn title(page: Page) -> &'static str {
     match page {
         Page::Gallery => "Library",
         Page::Explore => "Explore",
@@ -17,7 +17,7 @@ fn title(page: Page) -> &'static str {
     }
 }
 
-fn label(page: Page, choice: Quick) -> &'static str {
+pub(super) fn label(page: Page, choice: Quick) -> &'static str {
     match choice {
         Quick::Add => "Add files",
         Quick::Sync => "Sync",
@@ -73,16 +73,21 @@ impl Gallery {
                 .collect::<Vec<_>>();
             y += HEIGHT;
             let selected = self.welcome.appearance.action(page);
-            let note = match selected {
-                Quick::Keep if self.viewer_actions.keep_all => "This device keeps every file, so there is nothing to keep and no button shows here.",
-                Quick::Subscribe => "The button shows while you search for something.",
-                Quick::Unread if !self.settings.tracking => {
-                    "Unread only needs History to know what you have seen, so no button shows here."
-                }
-                Quick::Vote if page == Page::File && !self.stars_enabled => {
-                    "Gallery stars are off, so no button shows here."
-                }
-                _ => "",
+            let (note, link) = match selected {
+                Quick::Keep if self.viewer_actions.keep_all => (
+                    "This device keeps every file, so there is nothing to keep and no button shows here.",
+                    Some((Action::OpenSync, "Open Sync to turn off Keep every file.")),
+                ),
+                Quick::Subscribe => ("The button shows while you search for something.", None),
+                Quick::Unread if !self.settings.tracking => (
+                    "Unread only needs History to know what you have seen, so no button shows here.",
+                    Some((Action::OpenExtra, "Open Extra to turn on History.")),
+                ),
+                Quick::Vote if page == Page::File && !self.stars_enabled => (
+                    "Gallery stars are off, so no button shows here.",
+                    Some((Action::OpenExtra, "Open Extra to turn it on.")),
+                ),
+                _ => ("", None),
             };
             let lines = if note.is_empty() {
                 vec![]
@@ -93,7 +98,13 @@ impl Gallery {
             if !lines.is_empty() {
                 y = note_y + 19.5 * lines.len() as f64;
             }
-            (page, heading, choices, selected, note_y, lines)
+            let link = link.map(|(action, text)| {
+                let lines = wrap(cx, &mut self.info_value, text, width);
+                let top = y + 4.;
+                y = top + 19.5 * lines.len() as f64;
+                (action, top, lines)
+            });
+            (page, heading, choices, selected, note_y, lines, link)
         });
         self.welcome_panel(
             cx,
@@ -107,7 +118,7 @@ impl Gallery {
                 .draw_abs(cx, dvec2(x, top + 48. + i as f64 * 19.5), line);
         }
         let previous = self.counter.color;
-        for (page, heading, choices, selected, note_y, lines) in groups {
+        for (page, heading, choices, selected, note_y, lines, link) in groups {
             if page != Page::Gallery {
                 self.surface.color = Vec4f::from_u32(colors.outline);
                 self.surface.draw_abs(cx, rect(x, heading - 21., width, 1.));
@@ -171,6 +182,26 @@ impl Gallery {
             for (i, line) in lines.iter().enumerate() {
                 self.info_value
                     .draw_abs(cx, dvec2(x, note_y + i as f64 * 19.5), line);
+            }
+            if let Some((action, top, lines)) = link {
+                self.info_value.color = Vec4f::from_u32(colors.primary);
+                let mut right: f64 = 0.;
+                for (i, line) in lines.iter().enumerate() {
+                    let line_width = tags::measure(cx, &mut self.info_value, line);
+                    right = right.max(line_width);
+                    let line_y = top + i as f64 * 19.5;
+                    self.info_value.draw_abs(cx, dvec2(x, line_y), line);
+                    self.surface.color = Vec4f::from_u32(colors.primary);
+                    self.surface
+                        .draw_abs(cx, rect(x, line_y + 17., line_width, 1.));
+                }
+                self.welcome_target(
+                    cx,
+                    rect(x, top, right, 19.5 * lines.len() as f64),
+                    action,
+                    colors.ring,
+                );
+                self.info_value.color = Vec4f::from_u32(colors.muted_foreground);
             }
         }
         self.counter.color = previous;

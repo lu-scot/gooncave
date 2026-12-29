@@ -132,7 +132,7 @@ pub struct AppUpdate {
     pub url: String,
 }
 
-const CLOSED_NOTICE: &str = "device.updateNoticeClosed";
+pub(crate) const CLOSED_NOTICE: &str = "device.updateNoticeClosed";
 
 /// The notice is dismissed only for this device and this release.
 pub async fn closed_notice(db: &Database) -> Result<Option<String>> {
@@ -297,7 +297,7 @@ async fn latest() -> Result<Value> {
         .map_err(failed)
 }
 
-fn parse(version: &str) -> Option<(u64, u64, u64)> {
+pub(crate) fn parse(version: &str) -> Option<(u64, u64, u64)> {
     let mut parts = version.trim_start_matches('v').split('.').map(str::parse);
     match (parts.next(), parts.next(), parts.next(), parts.next()) {
         (Some(Ok(major)), Some(Ok(minor)), Some(Ok(patch)), None) => Some((major, minor, patch)),

@@ -166,7 +166,7 @@ fn placed_swatch(index: usize, offset: f64, strip: Rect) -> Rect {
     rect(strip.pos.x + x, strip.pos.y + SWATCH_MARGIN, SWATCH, SWATCH)
 }
 
-fn swatch_copies(bounds: Rect, strip: Rect, period: f64) -> impl Iterator<Item = Rect> {
+pub(super) fn swatch_copies(bounds: Rect, strip: Rect, period: f64) -> impl Iterator<Item = Rect> {
     [0., -period, period]
         .into_iter()
         .map(move |shift| {
@@ -300,9 +300,10 @@ impl Gallery {
             (self.empty_text.text_style.font_size, self.empty_text.color),
             (self.bar_text.text_style.font_size, self.bar_text.color),
         ];
+        let edge = self.edge_frame(frame);
         let surface = self.surface.color;
         self.surface.color = Vec4f::from_u32(palette.page);
-        self.surface.draw_abs(cx, frame);
+        self.surface.draw_abs(cx, edge);
         self.surface.color = surface;
 
         let mut viewport = frame.size.x;
@@ -326,7 +327,7 @@ impl Gallery {
         let layout = plan.layout;
         self.bar_text.text_style.font_size = (layout.button * 0.75) as f32;
 
-        cx.push_clip_rect(frame);
+        cx.push_clip_rect(edge);
         self.draw_welcome_header(cx, start, &plan, palette, frame.size.x);
         let colours = rect(
             start.x,
@@ -444,6 +445,7 @@ impl Gallery {
     }
 
     pub(in crate::app) fn draw_settings_appearance(&mut self, cx: &mut Cx2d, frame: Rect) {
+        self.welcome.viewport = frame;
         let colors = self.palette();
         self.welcome.targets.clear();
         let body = crate::app::accounts::list::content(frame);

@@ -204,17 +204,36 @@ impl Gallery {
         let Some(post) = self.explore.posts.get(index) else {
             return;
         };
+        let post = post.clone();
+        self.queue_post_favorite_for(cx, &post, origin);
+    }
+
+    pub(super) fn favorite_batch_post(&mut self, cx: &mut Cx, post: &Post, site: &Site) {
+        self.queue_post_favorite_at(cx, post, Origin::User, site);
+        self.continue_favorite_matches(cx);
+    }
+
+    fn queue_post_favorite_for(&mut self, cx: &mut Cx, post: &Post, origin: Origin) {
         let Some(site) = self
             .explore
             .sites
             .iter()
             .find(|site| site.id == post.site_id && site.enabled && site.can_favorite)
+            .cloned()
         else {
             return;
         };
+        self.queue_post_favorite_at(cx, post, origin, &site);
+    }
+
+    fn queue_post_favorite_at(&mut self, cx: &mut Cx, post: &Post, origin: Origin, site: &Site) {
         let key = Key::from(post);
         self.explore.favorite_matches.remember(key.clone());
-        let vote = self.post_favorites.auto_vote && post.voted != Some(1) && self.can_vote_on(post);
+        let vote = self.post_favorites.auto_vote
+            && post.voted != Some(1)
+            && site.enabled
+            && site.can_vote
+            && !self.post_votes.busy(post);
         let desired = !post.favorited;
         let changes = &mut self.post_favorites.changes;
         if let Some(change) = changes
@@ -247,7 +266,9 @@ impl Gallery {
                 retries: 0,
             });
         }
-        self.explore.posts[index].favorited = desired;
+        for current in self.explore.posts.iter_mut().filter(|p| key.matches(p)) {
+            current.favorited = desired;
+        }
         self.dispatch_post_favorites(cx);
         self.reconcile_vote(cx, &key);
         self.area.redraw(cx);
@@ -273,6 +294,19 @@ impl Gallery {
         }
     }
     pub(in crate::app) fn post_favorite_reply(&mut self, cx: &mut Cx, msg: ResultMessage) {
+        let batched = msg.write.origin == Origin::User
+            && self.is_explore_batch_target(
+                &msg.write.key.site,
+                &msg.write.key.remote,
+                Some(msg.write.add),
+            );
+        let batch_reply = (msg.write.origin == Origin::User).then(|| {
+            let result = match &msg.result {
+                Err(error) => Err(error.to_string()),
+                _ => Ok(()),
+            };
+            (msg.write.key.clone(), msg.write.add, result)
+        });
         let Some(c) =
             self.post_favorites.changes.iter_mut().find(|c| {
                 c.key == msg.write.key && c.account_revision == msg.write.account_revision
@@ -359,7 +393,7 @@ impl Gallery {
                 ..
             }) if current_search && msg.write.add && c.retries < RETRIES.len() => {
                 if c.desired {
-                    if c.retries == 0 {
+                    if c.retries == 0 && !batched {
                         self.notices.push_back(imports::Notice::Error(format!(
                             "{} is not taking favorites right now. Retrying automatically…",
                             c.name
@@ -379,7 +413,7 @@ impl Gallery {
                     }
                 ) {
                     self.explore.favorite_matches.enabled = false;
-                } else if current_search {
+                } else if current_search && !batched {
                     self.notices.push_back(imports::Notice::Error(format!(
                         "Could not update the favorite on {}: {error}",
                         c.name
@@ -407,6 +441,11 @@ impl Gallery {
             self.explore.favorite_matches.recheck();
         }
         self.continue_favorite_matches(cx);
+        if let Some((key, add, result)) = batch_reply {
+            if !self.post_favorites.pending(&key) {
+                self.explore_batch_reply(cx, &key.site, &key.remote, Some(add), result);
+            }
+        }
         self.area.redraw(cx);
     }
 }

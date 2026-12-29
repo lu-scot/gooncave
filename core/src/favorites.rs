@@ -319,7 +319,7 @@ async fn is_pending(db: &Database, site: &str, post: &str) -> Result<bool> {
         .await
 }
 pub(crate) struct Job {
-    runner: tokio::sync::Mutex<()>,
+    pub(crate) runner: tokio::sync::Mutex<()>,
     state: Mutex<Value>,
     pending: Mutex<Option<(Vec<Site>, Mode)>>,
     ready: Notify,
@@ -523,10 +523,11 @@ async fn cancel(State(db): State<Database>) -> Result<Json<Value>> {
     ))
 }
 pub(crate) async fn watch(db: Database) {
-    tokio::join!(
-        resume_explore_favorites(&db),
-        run_favorites_sync(db.clone())
-    );
+    #[cfg(target_os = "android")]
+    let queue = run_android_favorites_sync(db.clone());
+    #[cfg(not(target_os = "android"))]
+    let queue = run_favorites_sync(db.clone());
+    tokio::join!(resume_explore_favorites(&db), queue);
 }
 #[cfg(test)]
 mod tests;

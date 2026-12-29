@@ -35,6 +35,7 @@ mod scan;
 mod signatures;
 use scan::*;
 pub(crate) use {job::*, signatures::*};
+pub use job::{duplicate_scan_status, start_duplicate_scan};
 
 const MAX_SIZE_NEIGHBOR_OFFSETS: usize = 12;
 /// Average hashes of one picture at two sizes stay within a few bits; checked against the

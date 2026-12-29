@@ -63,13 +63,27 @@ impl<'a> Input<'a> {
     }
 }
 
+/// Most threads FFmpeg may decode with. Its default is one per processor, and each keeps its own
+/// frames: with 22 processors, four scans of 4K clips held 1784 MiB instead of 755 MiB, for the
+/// same pixels and 12% less time.
+pub(super) const DECODE_THREADS: &str = "4";
+
+/// The command for a media tool, with FFmpeg's threads limited for the first input it reads.
+pub(super) fn tool(program: &str, arguments: &[&std::ffi::OsStr]) -> Command {
+    let mut command = Command::new(program);
+    if program == "ffmpeg" {
+        command.args(["-threads", DECODE_THREADS, "-filter_threads", "1"]);
+    }
+    command.args(arguments);
+    command
+}
+
 pub(super) async fn run(
     program: &str,
     arguments: &[&std::ffi::OsStr],
     input: &Input<'_>,
 ) -> Result<Vec<u8>> {
-    let mut child = Command::new(program)
-        .args(arguments)
+    let mut child = tool(program, arguments)
         .stdin(if input.frame.is_some() {
             Stdio::piped()
         } else {

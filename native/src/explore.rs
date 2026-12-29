@@ -4,6 +4,10 @@ pub use gooncave_core::{
     ExploreSort as Sort, ExploreTag as Tag, ExploreWindow as Window,
 };
 
+mod slow;
+
+pub use slow::SlowSites;
+
 use gooncave_core::{db::Database, normalize_tag, read_settings, Result};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -40,6 +44,7 @@ pub struct Stream {
     seen: HashSet<(String, String)>,
     copies: Option<gooncave_core::ExploreCopyHistory>,
     read_hidden: bool,
+    slow: SlowSites,
 }
 
 enum Feed {
@@ -123,6 +128,10 @@ pub(crate) fn feed_sites(query: &Query, sites: &[Site]) -> Vec<String> {
 }
 
 impl Stream {
+    pub(crate) fn count_query(&self) -> Option<Query> {
+        self.feed.is_none().then(|| self.query.clone())
+    }
+
     pub fn new(mut query: Query, sites: &[Site], unread_only: bool) -> Self {
         let sites: Vec<_> = sites
             .iter()
@@ -155,6 +164,7 @@ impl Stream {
             seen: HashSet::new(),
             copies: None,
             read_hidden: false,
+            slow: SlowSites::default(),
         }
     }
 
@@ -182,6 +192,12 @@ impl Stream {
         stream
     }
 
+    /// Lists the sites this search waits for in `slow`.
+    pub fn with_slow_sites(mut self, slow: SlowSites) -> Self {
+        self.slow = slow;
+        self
+    }
+
     pub fn with_stacking(mut self, enabled: bool) -> Self {
         self.copies = enabled.then(Default::default);
         self
@@ -189,15 +205,15 @@ impl Stream {
 
     /// Requests just the sites that can outrank the buffered posts. Dropping
     /// the future aborts its in-flight provider requests.
-    pub async fn load(&mut self, db: &Database) -> Result<Load> {
-        let mut page = self.load_page(db).await?;
-        if let Some(copies) = &mut self.copies {
+    pub async fn load(&mut self, db: &Database, offline: bool) -> Result<Load> {
+        let mut page = self.load_page(db, offline).await?;
+        if let Some(copies) = self.copies.as_mut().filter(|_| !offline) {
             copies.prepare(db, &mut page.posts).await;
         }
         Ok(page)
     }
 
-    async fn load_page(&mut self, db: &Database) -> Result<Load> {
+    async fn load_page(&mut self, db: &Database, offline: bool) -> Result<Load> {
         let settings = db.call(|conn| read_settings(conn, "blacklist")).await?;
         let blacklist = hidden_tags(
             &settings,
@@ -302,7 +318,7 @@ impl Stream {
                 break;
             }
             let mut candidates = Vec::new();
-            for (index, response) in self.fetch(db, blocking).await {
+            for (index, response) in self.fetch(db, blocking, offline).await {
                 match response {
                     Ok(page) => candidates.push(self.ingest(index, page, &blacklist)),
                     Err(error) => {
@@ -413,6 +429,7 @@ impl Stream {
         &self,
         db: &Database,
         blocking: Vec<usize>,
+        offline: bool,
     ) -> Vec<(usize, std::result::Result<Page, SiteError>)> {
         let slots = Arc::new(Semaphore::new(4));
         let mut jobs = JoinSet::new();
@@ -426,7 +443,7 @@ impl Stream {
                 page: site.page + 1,
                 ..self.query.clone()
             };
-            let (db, slots) = (db.clone(), slots.clone());
+            let (db, slots, slow) = (db.clone(), slots.clone(), self.slow.clone());
             let job = jobs.spawn(async move {
                 let _slot = slots.acquire().await.expect("owned semaphore");
                 let failure = |error| SiteError {
@@ -435,7 +452,18 @@ impl Stream {
                     error,
                     code: None,
                 };
-                let page = match tokio::time::timeout(SITE_TIMEOUT, search(&db, &query)).await {
+                let read = async {
+                    if offline {
+                        gooncave_core::explore_search_saved(&db, &query).await
+                    } else {
+                        search(&db, &query).await
+                    }
+                };
+                let read = tokio::time::timeout(SITE_TIMEOUT, read);
+                let Some(answer) = slow.watch(&name, read).await else {
+                    return (index, Err(failure("Skipped".into())));
+                };
+                let page = match answer {
                     Ok(Ok(mut page)) => match page.site_errors.pop() {
                         Some(e) => Err(e),
                         None => Ok(page),

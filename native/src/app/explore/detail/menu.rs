@@ -1,4 +1,64 @@
 use super::*;
+use makepad_platform::{
+    a11y,
+    a11y_tree::{ActionRequest, ActionResult, Actions, Node, Role, States, Toggle},
+};
+
+const MORE_ID: u64 = live_id!(explore_detail_more).0;
+const FAVORITE_ID: u64 = live_id!(explore_detail_favorite).0;
+const VOTE_UP_ID: u64 = live_id!(explore_detail_vote_up).0;
+const VOTE_DOWN_ID: u64 = live_id!(explore_detail_vote_down).0;
+const SHARE_ID: u64 = live_id!(explore_detail_share).0;
+const BACK_ID: u64 = live_id!(explore_detail_back).0;
+const FULLSCREEN_ID: u64 = live_id!(explore_detail_fullscreen).0;
+const PREVIOUS_ID: u64 = live_id!(explore_detail_previous).0;
+const NEXT_ID: u64 = live_id!(explore_detail_next).0;
+
+fn visible_bounds(bounds: Rect, frame: Rect) -> Option<Rect> {
+    let pos = dvec2(bounds.pos.x.max(frame.pos.x), bounds.pos.y.max(frame.pos.y));
+    let end = bounds.pos + bounds.size;
+    let limit = frame.pos + frame.size;
+    let size = dvec2(end.x.min(limit.x), end.y.min(limit.y)) - pos;
+    (size.x > 0. && size.y > 0.).then_some(Rect { pos, size })
+}
+
+fn action_info(action: Action, post: &Post) -> Option<(u64, &'static str, Toggle)> {
+    Some(match action {
+        Action::Favorite => (
+            FAVORITE_ID,
+            if post.favorited {
+                "Unfavorite"
+            } else {
+                "Favorite"
+            },
+            if post.favorited {
+                Toggle::On
+            } else {
+                Toggle::Off
+            },
+        ),
+        Action::Vote(1) => (
+            VOTE_UP_ID,
+            "Vote up",
+            if post.voted == Some(1) {
+                Toggle::On
+            } else {
+                Toggle::Off
+            },
+        ),
+        Action::Vote(-1) => (
+            VOTE_DOWN_ID,
+            "Vote down",
+            if post.voted == Some(-1) {
+                Toggle::On
+            } else {
+                Toggle::Off
+            },
+        ),
+        Action::ShareLink => (SHARE_ID, "Share", Toggle::None),
+        _ => return None,
+    })
+}
 
 const CORNER_SIZE: f64 = 62.;
 const ROW_HEIGHT: f64 = 48.;
@@ -112,6 +172,226 @@ impl Layout {
 }
 
 impl Gallery {
+    fn detail_primary_controls(
+        &self,
+        detail: &Detail,
+        frame: Rect,
+    ) -> Vec<(u64, Rect, Node, Option<Action>)> {
+        let layout = detail.media_layout(frame);
+        let mut controls = Vec::new();
+        let mut add = |id, bounds, name: &str, action| {
+            if let Some(bounds) = visible_bounds(bounds, frame) {
+                controls.push((
+                    id,
+                    bounds,
+                    Node {
+                        role: Role::Button,
+                        name: name.into(),
+                        bounds: a11y::semantic_rect(bounds),
+                        states: States::FOCUSABLE,
+                        actions: Actions::PRESS,
+                        ..Default::default()
+                    },
+                    action,
+                ));
+            }
+        };
+        if let Some(back) = layout.back {
+            let label = if self.explore.returns_to_library() {
+                "Back to library"
+            } else if self.explore.collection.is_some() {
+                "Back to pool"
+            } else {
+                self.explore.feed_back_label()
+            };
+            add(BACK_ID, back, label, Some(Action::Close));
+        }
+        add(
+            FULLSCREEN_ID,
+            layout.toggle,
+            if detail.fullscreen {
+                "Exit fullscreen"
+            } else {
+                "View fullscreen"
+            },
+            None,
+        );
+        if !detail.fullscreen {
+            for (direction, id, label) in [(-1, PREVIOUS_ID, "Previous"), (1, NEXT_ID, "Next")] {
+                if self.can_step_explore_detail(detail, direction) {
+                    add(
+                        id,
+                        nav_arrows::control(layout.media, direction),
+                        label,
+                        Some(Action::Step(direction)),
+                    );
+                }
+            }
+        }
+        controls
+    }
+
+    fn detail_menu_controls(&self, cx: &Cx) -> Vec<(u64, Rect, Node, Option<Action>)> {
+        let Some(detail) = &self.explore.detail else {
+            return Vec::new();
+        };
+        if self.chrome.drawer || self.chrome.filters || detail.tag_menu.is_some() {
+            return Vec::new();
+        }
+        let frame = self.area.rect(cx);
+        let mut controls = if detail.menu_open {
+            Vec::new()
+        } else {
+            self.detail_primary_controls(detail, frame)
+        };
+        let Some(more) = detail.visible_more_bounds(frame, self.settings.fullscreen_actions) else {
+            return controls;
+        };
+        controls.push((
+            MORE_ID,
+            more,
+            Node {
+                role: Role::Button,
+                name: "More actions".into(),
+                bounds: a11y::semantic_rect(more),
+                states: States::FOCUSABLE
+                    | if detail.menu_open {
+                        States::EXPANDED
+                    } else {
+                        States::COLLAPSED
+                    }
+                    | if detail.more_focused {
+                        States::FOCUSED
+                    } else {
+                        States::empty()
+                    },
+                actions: Actions::PRESS,
+                ..Default::default()
+            },
+            None,
+        ));
+        let post = &self.explore.posts[detail.index];
+        let mut add = |bounds, action, enabled, focused| {
+            let Some((id, name, toggle)) = action_info(action, post) else {
+                return;
+            };
+            controls.push((
+                id,
+                bounds,
+                Node {
+                    role: Role::Button,
+                    name: name.into(),
+                    bounds: a11y::semantic_rect(bounds),
+                    states: States::FOCUSABLE
+                        | if enabled {
+                            States::empty()
+                        } else {
+                            States::DISABLED
+                        }
+                        | if focused {
+                            States::FOCUSED
+                        } else {
+                            States::empty()
+                        },
+                    actions: if enabled {
+                        Actions::PRESS
+                    } else {
+                        Actions::empty()
+                    },
+                    toggle,
+                    ..Default::default()
+                },
+                Some(action),
+            ));
+        };
+        if detail.menu_open {
+            if let Some(menu) = &detail.menu_layout {
+                for &(bounds, action, _) in &menu.rows {
+                    add(
+                        bounds,
+                        action,
+                        menu.enabled(action),
+                        detail.menu_focus == Some(action),
+                    );
+                }
+            }
+        } else if let Some(bounds) = detail.shortcut_bounds(frame) {
+            match detail.shortcut {
+                Quick::Favorite => add(
+                    bounds,
+                    Action::Favorite,
+                    self.explore.can_favorite(post),
+                    false,
+                ),
+                Quick::Share => add(bounds, Action::ShareLink, true, false),
+                Quick::Vote => {
+                    let half = bounds.size.x * 0.5;
+                    add(
+                        within(bounds.pos, half, bounds.size.y),
+                        Action::Vote(1),
+                        self.can_vote_on(post),
+                        false,
+                    );
+                    add(
+                        within(bounds.pos + dvec2(half, 0.), half, bounds.size.y),
+                        Action::Vote(-1),
+                        self.can_vote_on(post),
+                        false,
+                    );
+                }
+                _ => {}
+            }
+        }
+        controls
+    }
+
+    pub(in crate::app) fn explore_detail_menu_semantics(
+        &self,
+        cx: &Cx,
+        out: &mut Vec<(u64, Option<u64>, Node)>,
+    ) {
+        out.extend(
+            self.detail_menu_controls(cx)
+                .into_iter()
+                .map(|(id, _, node, _)| (id, None, node)),
+        );
+    }
+
+    pub(in crate::app) fn explore_detail_menu_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &ActionRequest,
+    ) -> ActionResult {
+        if request.action != Actions::PRESS {
+            return ActionResult::Unhandled;
+        }
+        let Some(key) = cx.a11y.action_part_key(request.node) else {
+            return ActionResult::Unhandled;
+        };
+        let Some((_, _, _, action)) = self
+            .detail_menu_controls(cx)
+            .into_iter()
+            .find(|(id, _, node, _)| *id == key && node.actions == Actions::PRESS)
+        else {
+            return ActionResult::Unhandled;
+        };
+        if key == FULLSCREEN_ID {
+            self.explore.detail.as_mut().unwrap().toggle_fullscreen();
+        } else if key == MORE_ID {
+            let detail = self.explore.detail.as_mut().unwrap();
+            if detail.menu_open {
+                detail.menu_open = false;
+            } else {
+                detail.open_menu();
+            }
+        } else if let Some(action) = action {
+            self.explore.detail.as_mut().unwrap().menu_open = false;
+            self.apply_explore_detail_action(cx, Some(action));
+        }
+        self.area.redraw(cx);
+        ActionResult::Handled
+    }
+
     pub(super) fn draw_post_shortcut(&mut self, cx: &mut Cx2d, frame: Rect, detail: &Detail) {
         let Some(bounds) = detail.shortcut_bounds(frame) else {
             return;
@@ -293,6 +573,55 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primary_controls_stay_in_visible_media_edges_at_both_widths() {
+        for width in [390., 1024.] {
+            let frame = within(dvec2(0., 24.), width, 744.);
+            let media = MediaLayout::new(frame, dvec2(480., 320.), false).media;
+            for direction in [-1, 1] {
+                let bounds = nav_arrows::control(media, direction);
+                let visible = visible_bounds(bounds, frame).unwrap();
+                assert!((visible.pos - bounds.pos).length() < 0.001);
+                assert!((visible.size - bounds.size).length() < 0.001);
+            }
+            let clipped = within(frame.pos - dvec2(0., 10.), 44., 44.);
+            assert_eq!(visible_bounds(clipped, frame).unwrap().size.y, 34.);
+            assert!(visible_bounds(within(frame.pos - dvec2(0., 44.), 44., 44.), frame).is_none());
+        }
+    }
+
+    #[test]
+    fn action_names_and_toggle_states_follow_the_post() {
+        let mut post: Post = serde_json::from_str(r#"{"siteId":"fixture","siteName":"Fixture","engine":"e621","remoteId":"1","sourceUrl":"https://example.test/posts/1","read":false,"favorited":false,"favoriteDeclined":false,"tags":[]}"#).unwrap();
+        assert_eq!(
+            action_info(Action::Favorite, &post),
+            Some((FAVORITE_ID, "Favorite", Toggle::Off))
+        );
+        assert_eq!(
+            action_info(Action::Vote(1), &post),
+            Some((VOTE_UP_ID, "Vote up", Toggle::Off))
+        );
+        post.favorited = true;
+        post.voted = Some(-1);
+        assert_eq!(
+            action_info(Action::Favorite, &post),
+            Some((FAVORITE_ID, "Unfavorite", Toggle::On))
+        );
+        assert_eq!(
+            action_info(Action::Vote(-1), &post),
+            Some((VOTE_DOWN_ID, "Vote down", Toggle::On))
+        );
+        assert_eq!(
+            action_info(Action::Vote(1), &post),
+            Some((VOTE_UP_ID, "Vote up", Toggle::Off))
+        );
+        assert_eq!(
+            action_info(Action::ShareLink, &post),
+            Some((SHARE_ID, "Share", Toggle::None))
+        );
+        assert_eq!(action_info(Action::Close, &post), None);
+    }
 
     #[test]
     fn fullscreen_setting_places_more_beside_exit_and_preserves_inline_layout() {

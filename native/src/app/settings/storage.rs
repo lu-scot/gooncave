@@ -48,12 +48,20 @@ pub(in crate::app) enum Outcome {
     Preview(bool, Preview),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) enum Action {
+    Upload,
+    KeepAll,
+    Reload,
+}
+
 #[derive(Default)]
 pub(super) struct Storage {
     options: Option<Options>,
     pending: Option<Job>,
     pub(super) confirm: Option<(bool, String)>,
     error: Option<String>,
+    load_error: Option<String>,
     timer: Option<Timer>,
 }
 
@@ -135,11 +143,12 @@ impl Gallery {
 
     pub(in crate::app) fn storage_reply(&mut self, cx: &mut Cx, result: Result<Outcome, String>) {
         let state = &mut self.settings.storage;
-        state.pending = None;
+        let job = state.pending.take();
         match result {
             Ok(Outcome::Options(options)) => {
                 self.viewer_actions.keep_all = options.keep_all;
                 state.error = None;
+                state.load_error = None;
                 state.options = Some(options);
             }
             Ok(Outcome::Preview(keep, preview)) if self.settings.backup.open => {
@@ -150,6 +159,7 @@ impl Gallery {
                 }
             }
             Ok(Outcome::Preview(_, _)) => {}
+            Err(error) if job == Some(Job::Read) => state.load_error = Some(error),
             Err(error) => state.error = Some(error),
         }
         if self.settings.backup.open {
@@ -189,14 +199,16 @@ impl Gallery {
         }
     }
 
-    pub(super) fn storage_toggle(&mut self, cx: &Cx, keep: bool) {
-        if let Some(options) = &self.settings.storage.options {
-            if keep {
-                self.storage_request(cx, Job::PreviewKeep(!options.keep_all));
-            } else if options.folder_connected {
-                self.storage_request(cx, Job::SetUpload(!options.upload));
+    pub(super) fn storage_action(&mut self, cx: &Cx, action: Action) {
+        let job = match (action, &self.settings.storage.options) {
+            (Action::Reload, _) => Job::Read,
+            (Action::KeepAll, Some(options)) => Job::PreviewKeep(!options.keep_all),
+            (Action::Upload, Some(options)) if options.folder_connected => {
+                Job::SetUpload(!options.upload)
             }
-        }
+            _ => return,
+        };
+        self.storage_request(cx, job);
     }
 
     pub(super) fn draw_storage(
@@ -204,14 +216,29 @@ impl Gallery {
         cx: &mut Cx2d,
         mut at: Vec2d,
         width: f64,
-    ) -> (f64, Vec<(Rect, bool)>) {
+    ) -> (f64, Vec<(Rect, Action)>) {
         let colors = self.palette();
         self.info_title.color = Vec4f::from_u32(colors.foreground);
         self.info_title.draw_abs(cx, at, "Pictures and videos");
         at.y += 32.;
         let state = std::mem::take(&mut self.settings.storage);
         let mut controls = Vec::new();
-        if let Some(options) = &state.options {
+        if let (None, Some(error)) = (&state.options, &state.load_error) {
+            at.y += self.settings_paragraph(
+                cx,
+                at.x,
+                at.y,
+                width,
+                &format!("These settings could not be loaded: {error}"),
+                colors.foreground,
+            ) + 8.;
+            let idle = state.pending.is_none();
+            let button = self.file_source_button(cx, at, "Load them again", idle);
+            if idle {
+                controls.push((button, Action::Reload));
+            }
+            at.y += button.size.y + 16.;
+        } else if let Some(options) = &state.options {
             let upload = if options.folder_connected {
                 format!("Uploads your files, about {}, so every device can open them. Booru favorites and settings sync even when this is off.", super::extra::format_bytes(options.local_bytes))
             } else {
@@ -305,7 +332,14 @@ impl Gallery {
                     },
                 );
                 if enabled {
-                    controls.push((row, index == 1));
+                    controls.push((
+                        row,
+                        if index == 1 {
+                            Action::KeepAll
+                        } else {
+                            Action::Upload
+                        },
+                    ));
                 }
                 at.y += height + 2.;
             }

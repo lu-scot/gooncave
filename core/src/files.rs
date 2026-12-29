@@ -28,6 +28,11 @@ mod imports;
 mod posts;
 mod reading;
 pub use imports::import_paths;
+pub use posts::{
+    load_file_comments, load_file_pools, load_file_relations, load_file_site_info,
+    load_source_text, saved_source_text, FileCommentSource, FileComments, FileSiteInfo,
+    FileSourceText,
+};
 use reading::*;
 pub use reading::{mark_explore_posts_read, mark_library_opened};
 pub(crate) use {imports::*, posts::*};
@@ -189,7 +194,7 @@ fn narrow_files(
     Ok(())
 }
 
-const GALLERY_ORDER: &str = "imagesearch.gallerySort";
+pub(crate) const GALLERY_ORDER: &str = "imagesearch.gallerySort";
 
 pub fn gallery_order(connection: &rusqlite::Connection) -> Result<String> {
     let saved = crate::db::read_setting(connection, GALLERY_ORDER, &json!("mtime_desc"))?;
@@ -434,39 +439,63 @@ async fn remove(State(database): State<Database>, Path(id): Path<String>) -> Res
     Ok(Json(json!({"status": "deleted"})).into_response())
 }
 
-async fn thumbnail(
-    State(database): State<Database>,
-    Path(name): Path<String>,
-    request: Request,
-) -> Result<Response> {
+async fn thumbnail_record(database: &Database, name: &str) -> Result<Option<(PathBuf, bool)>> {
     // Thumbnail names are hash prefixes plus a suffix; anything else could leave the directory.
     if name.starts_with('.')
         || !name.chars().all(|character| {
             character.is_ascii_alphanumeric() || character == '-' || character == '.'
         })
     {
-        return Ok(not_found("Thumbnail"));
+        return Ok(None);
     }
     let path = database.library().thumbnails.join(&name);
     let stored = path.to_string_lossy().into_owned();
-    let active = database.call(move |connection| {
+    let local = database.call(move |connection| {
         Ok(connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM files JOIN library_folders ON files.folder_id = library_folders.id WHERE files.thumb_path = ?1)",
-            [stored], |row| row.get::<_, bool>(0),
+            "SELECT MAX(files.location_type = 'LOCAL') FROM files
+             JOIN library_folders ON files.folder_id = library_folders.id WHERE files.thumb_path = ?1",
+            [stored], |row| row.get::<_, Option<bool>>(0),
         )?)
     }).await?;
-    if !active {
-        return Ok(not_found("Thumbnail"));
+    Ok(local.map(|local| (path, local)))
+}
+
+/// Returns the cached or generated motion preview of an active Library thumbnail.
+pub async fn thumbnail_motion(
+    database: &Database,
+    name: &str,
+    online: bool,
+) -> Result<Option<PathBuf>> {
+    let Some((poster, local)) = thumbnail_record(database, name).await? else {
+        return Ok(None);
+    };
+    let Some(preview) = media::cached_motion_name(name) else {
+        return Ok(None);
+    };
+    let preview = database.library().thumbnails.join(preview);
+    if tokio::fs::try_exists(&preview).await? {
+        return Ok(Some(preview));
     }
+    // The encoder logs conversion and source failures. Leave the existing poster on screen.
+    if (online || local)
+        && crate::originals::remote_motion(database, &poster, &preview)
+            .await
+            .unwrap_or(false)
+    {
+        return Ok(Some(preview));
+    }
+    Ok(None)
+}
+
+async fn thumbnail(
+    State(database): State<Database>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Result<Response> {
     if request.uri().query() == Some("motion=1") {
-        let Some(video) = media::cached_motion_name(&name) else {
+        let Some(video) = thumbnail_motion(&database, &name, true).await? else {
             return Ok(not_found("Thumbnail"));
         };
-        let video = database.library().thumbnails.join(video);
-        if !tokio::fs::try_exists(&video).await? {
-            // A failure is logged there and leaves the still poster: the video below is a 404.
-            let _ = crate::originals::remote_motion(&database, &path, &video).await;
-        }
         let mut response = ServeFile::new(video)
             .oneshot(request)
             .await
@@ -482,6 +511,9 @@ async fn thumbnail(
         }
         return Ok(response);
     }
+    let Some((path, _)) = thumbnail_record(&database, &name).await? else {
+        return Ok(not_found("Thumbnail"));
+    };
     match tokio::fs::read(&path).await {
         Ok(bytes) => {
             let mime = if name.ends_with(".webp") {

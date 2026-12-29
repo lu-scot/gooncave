@@ -3,6 +3,10 @@ use gooncave_core::{db::Database, files};
 
 pub(in crate::app) const LIBRARY_SITE: &str = "library";
 
+pub(in crate::app) fn unavailable(post: &Post, offline: bool) -> bool {
+    offline && post.site_id == LIBRARY_SITE && post.library_location.as_deref() != Some("LOCAL")
+}
+
 #[derive(Default)]
 pub(in crate::app) struct State {
     pending: Option<(usize, usize, String)>,
@@ -194,6 +198,23 @@ mod tests {
 
     fn file(id: &str, stars: i32) -> File {
         serde_json::from_value(json!({"id":id,"path":id,"sha256":id,"stars":stars})).unwrap()
+    }
+
+    #[test]
+    fn only_library_originals_missing_from_this_device_are_unavailable_offline() {
+        let post = |site: &str, location: Option<&str>| -> Post {
+            serde_json::from_value(serde_json::json!({
+                "remoteId":"file", "siteId":site, "siteName":"Gallery", "engine":"library",
+                "sourceUrl":"", "tags":[], "read":true, "favorited":false,
+                "favoriteDeclined":false, "libraryLocation":location
+            }))
+            .unwrap()
+        };
+        assert!(unavailable(&post(LIBRARY_SITE, Some("REMOTE")), true));
+        assert!(unavailable(&post(LIBRARY_SITE, None), true));
+        assert!(!unavailable(&post(LIBRARY_SITE, Some("LOCAL")), true));
+        assert!(!unavailable(&post(LIBRARY_SITE, Some("REMOTE")), false));
+        assert!(!unavailable(&post("site", Some("REMOTE")), true));
     }
 
     #[test]

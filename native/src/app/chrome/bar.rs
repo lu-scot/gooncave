@@ -11,10 +11,18 @@ pub(in crate::app) enum Choice {
     All,
     Cancel,
     More,
+    Favorite,
+    Unfavorite,
+    VoteUp,
+    VoteDown,
 }
 use Choice::*;
 
 impl Choice {
+    fn key(self) -> u64 {
+        live_id!(selection_bar_action).0.wrapping_add(self as u64)
+    }
+
     fn label(self) -> &'static str {
         match self {
             Star => "Give a star",
@@ -25,6 +33,10 @@ impl Choice {
             All => "Select all",
             Cancel => "Cancel",
             More => "Actions",
+            Favorite => "Favorite",
+            Unfavorite => "Unfavorite",
+            VoteUp => "Vote up",
+            VoteDown => "Vote down",
         }
     }
 
@@ -44,6 +56,17 @@ pub(in crate::app) struct Bar {
 }
 
 impl Bar {
+    fn controls(&self) -> impl Iterator<Item = (Choice, Rect)> + '_ {
+        let more = self.open.then(|| {
+            let bounds = self.bounds.unwrap();
+            (
+                More,
+                rect(bounds.pos + dvec2(bounds.size.x - 105., 9.), 44., 44.),
+            )
+        });
+        self.buttons.iter().copied().chain(more)
+    }
+
     fn layout(&mut self, frame: Rect, count: f64, choices: &[(Choice, f64)], menu_width: f64) {
         let wide = frame.size.x >= WIDE;
         let edge = if wide { 24. } else { 20. };
@@ -144,6 +167,76 @@ impl Bar {
 }
 
 impl Gallery {
+    fn active_selection_bar(&self) -> Option<&Bar> {
+        if self.chrome.drawer || self.chrome.filters {
+            return None;
+        }
+        if self.explore.open {
+            return (self.explore.selection.active()
+                && !self.explore.selection.confirming()
+                && !self.explore.editing)
+                .then_some(&self.explore.selection.selection.bar);
+        }
+        (!self.selection.ids.is_empty() && !self.bulk.running).then_some(&self.selection.bar)
+    }
+
+    pub(in crate::app) fn selection_bar_semantics(
+        &self,
+        out: &mut Vec<(u64, Option<u64>, makepad_platform::a11y_tree::Node)>,
+    ) {
+        use makepad_platform::{
+            a11y,
+            a11y_tree::{Actions, Node, Role, States},
+        };
+        if let Some(bar) = self.active_selection_bar() {
+            for (choice, bounds) in bar.controls() {
+                out.push((
+                    choice.key(),
+                    None,
+                    Node {
+                        role: Role::Button,
+                        name: choice.label().into(),
+                        bounds: a11y::semantic_rect(bounds),
+                        states: States::FOCUSABLE,
+                        actions: Actions::PRESS,
+                        ..Default::default()
+                    },
+                ));
+            }
+        }
+    }
+
+    pub(in crate::app) fn selection_bar_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &makepad_platform::a11y_tree::ActionRequest,
+    ) -> makepad_platform::a11y_tree::ActionResult {
+        use makepad_platform::a11y_tree::{ActionResult, Actions};
+        if request.action != Actions::PRESS {
+            return ActionResult::Unhandled;
+        }
+        let key = cx.a11y.action_part_key(request.node);
+        let choice = self.active_selection_bar().and_then(|bar| {
+            bar.controls()
+                .find_map(|(choice, _)| (Some(choice.key()) == key).then_some(choice))
+        });
+        let Some(choice) = choice else {
+            return ActionResult::Unhandled;
+        };
+        let bar = if self.explore.open {
+            &mut self.explore.selection.selection.bar
+        } else {
+            &mut self.selection.bar
+        };
+        if choice == More && bar.open {
+            bar.activate(cx, None);
+        } else {
+            bar.activate(cx, Some(choice));
+        }
+        self.area.redraw(cx);
+        ActionResult::Handled
+    }
+
     pub(super) fn draw_selection_bar(&mut self, cx: &mut Cx2d, frame: Rect) {
         if self.selection.ids.is_empty()
             || self.bulk.running
@@ -212,13 +305,13 @@ impl Gallery {
         }
         for &(c, r) in bar.buttons.iter().chain(bar.open.then_some(&(More, more))) {
             let in_menu = bar.open && c != More && c != Cancel;
-            let fg = if matches!(c, Delete | HistoryRemove) {
+            let fg = if matches!(c, Delete | HistoryRemove | Unfavorite) {
                 colors.destructive
             } else {
                 colors.foreground
             };
             if !in_menu {
-                self.capsule.color = Vec4f::from_u32(if matches!(c, Delete | HistoryRemove) {
+                self.capsule.color = Vec4f::from_u32(if matches!(c, Delete | HistoryRemove | Unfavorite) {
                     colors.destructive & 0xffffff29
                 } else {
                     colors.muted
@@ -237,6 +330,9 @@ impl Gallery {
                 All => &mut self.all_icon,
                 Cancel => &mut self.close_icon,
                 More => &mut self.more_icon,
+                Favorite | Unfavorite => &mut self.account_heart_icon,
+                VoteUp => &mut self.explore_vote_up_icon,
+                VoteDown => &mut self.explore_vote_down_icon,
             };
             if in_menu {
                 glyph(cx, icon, r.pos + dvec2(10., 14.), 20., fg);
@@ -295,6 +391,34 @@ impl Gallery {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accessible_controls_follow_the_visible_menu_and_keep_distinct_keys() {
+        let mut bar = Bar::default();
+        let actions = [(HistoryRemove, 188.), (All, 115.), (Cancel, 100.)];
+        let frame = rect(dvec2(0., 0.), 390., 844.);
+        bar.layout(frame, 78., &actions, 220.);
+        assert_eq!(
+            bar.controls().map(|(c, _)| c).collect::<Vec<_>>(),
+            [More, Cancel]
+        );
+        bar.open = true;
+        bar.layout(frame, 78., &actions, 220.);
+        let controls = bar.controls().collect::<Vec<_>>();
+        assert_eq!(
+            controls.iter().map(|(c, _)| *c).collect::<Vec<_>>(),
+            [HistoryRemove, All, Cancel, More]
+        );
+        let keys: std::collections::HashSet<_> = controls.iter().map(|(c, _)| c.key()).collect();
+        assert_eq!(keys.len(), controls.len());
+        assert!(controls.iter().all(|(_, r)| r.size.x > 0. && r.size.y > 0.));
+        bar.layout(rect(dvec2(0., 0.), 1024., 768.), 78., &actions, 220.);
+        assert_eq!(
+            bar.controls().map(|(c, _)| c).collect::<Vec<_>>(),
+            [HistoryRemove, All, Cancel]
+        );
+    }
+
     #[test]
     fn history_menu_keeps_cancel_available_when_actions_are_folded() {
         let mut bar = Bar::default();

@@ -9,6 +9,7 @@ pub(super) enum Target {
     Shortcut,
     Menu,
     Center,
+    Arrow(isize),
 }
 
 pub(super) struct Actions {
@@ -108,6 +109,13 @@ impl Gallery {
         actions: Actions,
     ) {
         // Keep each area's identity through redraws while a finger owns its capture.
+        // Only the mouse hovers, so a finger there still reaches the player's own gestures.
+        let hovered = |side| {
+            self.nav_arrows
+                .hovered
+                .and_then(|(hovered, rect)| (hovered == side).then_some(rect))
+                .filter(|_| layout.back.is_some())
+        };
         let targets = [
             (Target::Menu, actions.menu.then_some(frame)),
             (Target::Back, layout.back),
@@ -115,6 +123,8 @@ impl Gallery {
             (Target::More, actions.more),
             (Target::Shortcut, actions.shortcut),
             (Target::Center, Some(center(layout.media))),
+            (Target::Arrow(-1), hovered(-1)),
+            (Target::Arrow(1), hovered(1)),
         ];
         for (target, rect) in targets {
             if let Some((_, area)) = self
@@ -156,6 +166,8 @@ impl Gallery {
             self.explore_video_tap(cx, target, start, end);
         } else if target == Target::Back {
             self.close(cx);
+        } else if let Target::Arrow(direction) = target {
+            self.step(cx, direction);
         } else {
             self.viewer_action_tap(cx, self.area.rect(cx), start, end);
         }

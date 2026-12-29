@@ -7,6 +7,8 @@ pub mod completion;
 pub mod explore;
 mod file_dialog;
 pub mod library;
+pub mod library_sources;
+pub mod library_stacks;
 pub mod masonry;
 pub mod query;
 pub mod viewer;

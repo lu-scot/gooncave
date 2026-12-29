@@ -20,7 +20,8 @@ pub(super) struct Card {
 
 pub(in crate::app) struct Report {
     pub(super) cards: Vec<Card>,
-    pub(super) has_runs: bool,
+    /// None when the scans of the file cannot be read.
+    pub(super) has_runs: Option<bool>,
     pub(super) status: Vec<String>,
     pub(super) next_search: Value,
     pub(in crate::app) error: Option<String>,
@@ -230,7 +231,7 @@ pub(in crate::app) async fn load(
         status.push(format!("Missing: {}", missing.join(", ")));
     }
     Report {
-        has_runs: !runs.is_empty(),
+        has_runs: (!data.is_null()).then_some(!runs.is_empty()),
         cards: cards(runs, favorites),
         status,
         next_search: next.clone(),

@@ -64,6 +64,26 @@ fn offline() -> std::future::Ready<Result<Value>> {
 }
 
 #[tokio::test]
+async fn saved_only_never_fetches_on_a_hit_or_miss() {
+    let (_dir, db) = open();
+    let calls = Arc::new(AtomicUsize::new(0));
+    remember(&db, "search:saved", Keep::Fallback, answer(json!([1]), &calls))
+        .await
+        .unwrap();
+    assert_eq!(
+        remember(&db, "search:saved", Keep::Saved, answer(json!([2]), &calls))
+            .await
+            .unwrap(),
+        json!([1])
+    );
+    assert!(matches!(
+        remember(&db, "pool:missing", Keep::Saved, answer(json!({}), &calls)).await,
+        Err(crate::Error::Unavailable(_))
+    ));
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
 async fn the_saved_copy_answers_when_the_site_cannot_be_reached() {
     let (_dir, db) = open();
     let calls = Arc::new(AtomicUsize::new(0));

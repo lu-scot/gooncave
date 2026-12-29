@@ -1,23 +1,40 @@
 use crate::appearance::Section;
 mod accounts;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod android_background;
 #[cfg(target_os = "android")]
 mod android_runtime;
 mod animation;
+#[cfg(any(target_os = "android", test))]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+mod app_lock;
 mod bulk;
 mod chrome;
+mod device_transition;
 mod explore;
 mod following;
+mod grid_motion;
 mod imports;
 mod info;
+mod library_navigation;
+mod library_sections;
+mod library_video;
+mod nav_arrows;
+mod network;
+mod page_motion;
 mod picture;
 #[cfg(target_os = "android")]
 mod playback;
 mod search;
 mod selection;
 mod settings;
+mod setup_hint;
 #[cfg(target_os = "android")]
 mod sound;
 mod sources;
+#[cfg(target_os = "linux")]
+pub(crate) mod system_appearance;
 mod tag_menu;
 mod tags;
 mod trash;
@@ -28,13 +45,14 @@ mod welcome;
 mod worker;
 use crate::{
     library::{File, PageMode, PAGE_SIZE},
-    masonry::Grid,
+    masonry::{Grid, Tile},
     query::{Order, Query},
     viewer::{swipe, FullscreenPull, MediaLayout, Zoom, AXIS_THRESHOLD},
 };
+use gooncave_core::device_preferences::VideoSound;
 use makepad_widgets::*;
 use std::collections::{HashMap, HashSet};
-use worker::{Reply, Request, Worker};
+use worker::{LibraryRead, OriginalTarget, Reply, Request, Worker};
 
 app_main!(
     App,
@@ -67,6 +85,9 @@ pub fn run() {
         crate::transfers::start();
         crate::photos::start();
     }
+    #[cfg(target_os = "linux")]
+    network::watch_during(main);
+    #[cfg(not(target_os = "linux"))]
     main();
     #[cfg(target_os = "linux")]
     if RESTART_AFTER_UPDATE.load(std::sync::atomic::Ordering::Relaxed) {
@@ -78,21 +99,29 @@ script_mod! {
     use mod.prelude.widgets.*
     use mod.widgets.*
     use mod.shader.*
-    let ui_face = #(if cfg!(target_os="linux") {"Noto Sans"} else {"system-ui"})
+    let ui_face = #(if cfg!(target_os = "linux")
+        && std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+            desktop.split(':').any(|name| name.eq_ignore_ascii_case("GNOME"))
+        })
+    { "Adwaita Sans" } else { "system-ui" })
     let regular = FontFamily{
         preferred := FontMember{system:ui_face weight:400.0}
+        system_fallback := FontMember{system:"system-ui" weight:400.0}
         latin := FontMember{res:crate_resource("makepad_widgets:resources/IBMPlexSans-Text.ttf")}
     }
     let italic = FontFamily{
         preferred := FontMember{system:ui_face weight:400.0 italic:true}
+        system_fallback := FontMember{system:"system-ui" weight:400.0 italic:true}
         latin := FontMember{res:crate_resource("makepad_widgets:resources/IBMPlexSans-Italic.ttf")}
     }
     let medium = FontFamily{
         preferred := FontMember{system:ui_face weight:500.0}
+        system_fallback := FontMember{system:"system-ui" weight:500.0}
         latin := FontMember{res:crate_resource("makepad_widgets:resources/IBMPlexSans-Text.ttf")}
     }
     let semibold = FontFamily{
         preferred := FontMember{system:ui_face weight:600.0}
+        system_fallback := FontMember{system:"system-ui" weight:600.0}
         latin := FontMember{res:crate_resource("makepad_widgets:resources/IBMPlexSans-SemiBold.ttf")}
     }
     let display = FontFamily{
@@ -197,7 +226,6 @@ script_mod! {
         images_icon +: {svg:crate_resource("self:resources/gallery/Images.svg")}
         image_icon +: {svg:crate_resource("self:resources/gallery/Image.svg")}
         pool_play_icon +: {svg:crate_resource("self:resources/gallery/Play.svg")}
-        video_icon +: {svg:crate_resource("self:resources/gallery/Video.svg")}
         explore_icon +: {svg:crate_resource("self:resources/gallery/Compass.svg")}
         rss_icon +: {svg:crate_resource("self:resources/gallery/Rss.svg")}
         new_posts_icon +: {svg:crate_resource("self:resources/gallery/ArrowUp.svg")}
@@ -263,6 +291,13 @@ script_mod! {
         search_icon +: {svg:crate_resource("self:resources/gallery/Search.svg")}
         sync_upload_icon +: {svg:crate_resource("self:resources/gallery/CloudUpload.svg")}
         update_download_icon +: {svg:crate_resource("self:resources/gallery/Download.svg")}
+        offline_icon +: {svg:crate_resource("self:resources/gallery/WifiOff.svg")}
+        lock_icon +: {svg:crate_resource("self:resources/gallery/Lock.svg")}
+        lock_key_icon +: {svg:crate_resource("self:resources/gallery/KeyRound.svg")}
+        lock_biometric_icon +: {svg:crate_resource("self:resources/gallery/ScanFace.svg")}
+        lock_delete_icon +: {svg:crate_resource("self:resources/gallery/Delete.svg")}
+        lock_heading +: {text_style:theme.font_bold{font_family:semibold font_size:15}}
+        lock_digit +: {text_style:theme.font_regular{font_family:regular font_size:21}}
         keep_icon +: {svg:crate_resource("self:resources/gallery/CloudDownload.svg")}
         add_icon +: {svg:crate_resource("self:resources/gallery/ImagePlus.svg")}
         heading +: {color:#xffc87c text_style:theme.font_bold{font_family:display font_size:28.8}}
@@ -275,6 +310,9 @@ script_mod! {
             sdf.fill_keep(self.color)
             sdf.stroke(mix(#x555555,self.color,step(0.5,self.color.x)),1.0)
             return sdf.result
+        }}
+        page_fade +: {opacity: instance(1.0) pixel:fn(){
+            return self.image.sample(self.pos*self.scale)*self.opacity
         }}
         following_fold_fade +: {color:#x1a1a1a pixel:fn(){
             let alpha=clamp(self.pos.y,0.0,1.0)
@@ -322,7 +360,17 @@ script_mod! {
             sdf.fill(self.color)
             return sdf.result
         }}
+        nav_shade +: {pixel:fn(){
+            return vec4(0.0,0.0,0.0,mix(self.color.x,self.color.y,self.pos.x))
+        }}
+        nav_glyph +: {color:#xffffff text_style:theme.font_regular{font_family:regular font_size:33}}
         placeholder +: {color:#x222222}
+        tile_card +: {color:#x222222 pixel:fn(){
+            let sdf=Sdf2d.viewport(self.pos*self.rect_size)
+            sdf.box(0.0,0.0,self.rect_size.x,self.rect_size.y,8.0)
+            sdf.fill(self.color)
+            return sdf.result
+        }}
         title +: {color:#xffFFFF text_style: theme.font_bold{font_size:22}}
         info_title +: {color:#xffffff text_style:theme.font_bold{font_family:semibold font_size:13.2}}
         info_label +: {color:#xffffff text_style:theme.font_bold{font_family:semibold font_size:10.5}}
@@ -342,73 +390,76 @@ script_mod! {
                     flow: Overlay
                     event_order: EventOrder.Up
                     gallery := Gallery{}
-                    report_text_bar := View{visible:false report_text := AccountInput{empty_text:"What you did, what you expected and what you saw." is_multiline:true}}
-                    follow_add_bar := View{visible:false follow_add := AccountInput{empty_text:"tags · ~either · -not · score:>5"}}
-                    follow_filter_bar := View{visible:false follow_filter := AccountInput{empty_text:"Name"}}
-                    follow_text_bar := View{visible:false follow_text := AccountInput{empty_text:"One search per row" is_multiline:true}}
-                    dav_url_bar := View{visible:false dav_url := AccountInput{empty_text:"https://cloud.example.org/remote.php/dav/files/you/GoonCave"}}
-                    dav_user_bar := View{visible:false dav_user := AccountInput{}}
-                    dav_pass_bar := View{visible:false dav_pass := AccountInput{is_password:true}}
-                    account_address_bar := View{visible:false account_address := AccountInput{empty_text:"Any booru address"}}
-                    account_user_bar := View{visible:false account_user := AccountInput{}}
-                    account_api_bar := View{visible:false account_api := AccountInput{is_password:true}}
-                    account_session_bar := View{visible:false account_session := AccountInput{is_password:true}}
-                    account_a_bar := View{visible:false account_a := AccountInput{is_password:true}}
-                    account_b_bar := View{visible:false account_b := AccountInput{is_password:true}}
-                    account_engine_bar := View{visible:false account_engine := DropDown{width:Fill height:Fill margin:0 padding:Inset{left:12 right:26} draw_bg +: {border_radius:16.0 border_size:0.0}}}
-                    manual_bar := View{
-                        visible:false
-                        manual_tag := TextInput{width:Fill height:Fill empty_text:"Add tag"
-                            autocorrect:Disabled autocapitalize:None
-                            padding: Inset{left:12 right:12}
-                            draw_bg +: {pixel:fn(){return vec4(0.0)}}
-                            draw_text +: {color:#xffffff color_empty:#xa6a6a6 color_empty_focus:#xa6a6a6 text_style.font_family:regular text_style.font_size:9}
+                    app_controls := View{
+                        width: Fill height: Fill flow: Overlay
+                        event_order: EventOrder.Up
+                        clip_y: #(!cfg!(target_os = "android"))
+                        report_text_bar := View{visible:false report_text := AccountInput{empty_text:"What you did, what you expected and what you saw." is_multiline:true}}
+                        follow_add_bar := View{visible:false follow_add := AccountInput{empty_text:"tags · ~either · -not · score:>5"}}
+                        follow_filter_bar := View{visible:false follow_filter := AccountInput{empty_text:"Name"}}
+                        follow_text_bar := View{visible:false follow_text := AccountInput{empty_text:"One search per row" is_multiline:true}}
+                        dav_url_bar := View{visible:false dav_url := AccountInput{empty_text:"https://cloud.example.org/remote.php/dav/files/you/GoonCave"}}
+                        dav_user_bar := View{visible:false dav_user := AccountInput{}}
+                        dav_pass_bar := View{visible:false dav_pass := AccountInput{is_password:true}}
+                        account_address_bar := View{visible:false account_address := AccountInput{empty_text:"Any booru address"}}
+                        account_user_bar := View{visible:false account_user := AccountInput{}}
+                        account_api_bar := View{visible:false account_api := AccountInput{is_password:true}}
+                        account_session_bar := View{visible:false account_session := AccountInput{is_password:true}}
+                        account_a_bar := View{visible:false account_a := AccountInput{is_password:true}}
+                        account_b_bar := View{visible:false account_b := AccountInput{is_password:true}}
+                        account_engine_bar := View{visible:false account_engine := DropDown{width:Fill height:Fill margin:0 padding:Inset{left:12 right:26} draw_bg +: {border_radius:16.0 border_size:0.0}}}
+                        manual_bar := View{
+                            visible:false
+                            manual_tag := TextInput{width:Fill height:Fill empty_text:"Add tag"
+                                autocorrect:Disabled autocapitalize:None
+                                padding: Inset{left:12 right:12}
+                                draw_bg +: {pixel:fn(){return vec4(0.0)}}
+                                draw_text +: {color:#xffffff color_empty:#xa6a6a6 color_empty_focus:#xa6a6a6 text_style.font_family:regular text_style.font_size:9}
+                            }
+                        }
+                        category_bar := View{
+                            visible:false
+                            manual_category := DropDown{
+                                width:Fill height:Fill margin:0 padding:Inset{left:12 right:26}
+                                draw_bg +: {border_radius:16.0 border_size:0.0}
+                                draw_text +: {color:#xffffff text_style.font_family:regular text_style.font_size:9}
+                            }
+                        }
+                        edit_bar := View{
+                            visible:false
+                            edit_tags := TextInput{width:Fill height:Fill empty_text:"tags, separated by spaces"
+                                keep_focus_on_submit:true
+                                autocorrect:Disabled autocapitalize:None
+                                padding: Inset{left:15 right:15}
+                                draw_bg +: {pixel:fn(){return vec4(0.0)}}
+                                draw_text +: {color:#xffffff color_empty:#xa6a6a6 color_empty_focus:#xa6a6a6 text_style.font_family:regular text_style.font_size:9}
+                            }
+                        }
+                        toolbar := View{visible:false
+                            tags := TextInput{width:Fill height:Fill empty_text:"tags · ~either · -not · stars:>5"
+                                autocorrect:Disabled autocapitalize:None
+                                padding: Inset{left:20 right:20}
+                                draw_bg +: {pixel:fn(){return vec4(0.0)}}
+                                draw_text +: {color:#xffffff color_empty:#xa6a6a6 color_empty_focus:#xa6a6a6 text_style.font_family:regular text_style.font_size:12}
+                            }
+                        }
+                        bottom_bar := View{
+                            width: Fill height: Fill align: Align{x:0.5 y:1.0}
+                            padding: 12
+                        }
+                        playback := View{ visible:false width:Fill height:Fill player := VideoPlayer{visible:false} }
+                        window_strip := View{
+                            visible: false width: Fill height: 44 flow: Right
+                            window_left := View{width: 64 height: Fill}
+                            View{width: Fill height: Fill}
+                            window_keys := View{
+                                width: 124 height: Fill flow: Right align: Align{y: 0.5} padding: Inset{right: 8}
+                                window_min := DesktopButton{width: 36 height: 32 draw_bg.button_type: DesktopButtonType.WindowsMin}
+                                window_max := DesktopButton{width: 36 height: 32 draw_bg.button_type: DesktopButtonType.WindowsMax}
+                                window_close := DesktopButton{width: 36 height: 32 draw_bg.button_type: DesktopButtonType.WindowsClose}
+                            }
                         }
                     }
-                    category_bar := View{
-                        visible:false
-                        manual_category := DropDown{
-                            width:Fill height:Fill margin:0 padding:Inset{left:12 right:26}
-                            draw_bg +: {border_radius:16.0 border_size:0.0}
-                            draw_text +: {color:#xffffff text_style.font_family:regular text_style.font_size:9}
-                        }
-                    }
-                    edit_bar := View{
-                        visible:false
-                        edit_tags := TextInput{width:Fill height:Fill empty_text:"tags, separated by spaces"
-                            keep_focus_on_submit:true
-                            autocorrect:Disabled autocapitalize:None
-                            padding: Inset{left:15 right:15}
-                            draw_bg +: {pixel:fn(){return vec4(0.0)}}
-                            draw_text +: {color:#xffffff color_empty:#xa6a6a6 color_empty_focus:#xa6a6a6 text_style.font_family:regular text_style.font_size:9}
-                        }
-                    }
-                    trash_bar := View{
-                        visible:false width:Fill height:Fit flow:Down padding:12 spacing:6
-                        View{
-                            width:Fill height:38 flow:Right spacing:6 align:Align{y:0.5}
-                            trash_nav := Button{text:"‹ Library" height:Fill}
-                            reload_trash := Button{text:"Reload" height:Fill}
-                            restore_file := Button{visible:false text:"Restore" height:Fill}
-                            empty_trash := Button{visible:false text:"Empty trash" height:Fill}
-                        }
-                        Label{text:"Trash · Select a file to restore it."}
-                    }
-                    toolbar := View{visible:false
-                        tags := TextInput{width:Fill height:Fill empty_text:"tags · ~either · -not · stars:>5"
-                            autocorrect:Disabled autocapitalize:None
-                            padding: Inset{left:20 right:20}
-                            draw_bg +: {pixel:fn(){return vec4(0.0)}}
-                            draw_text +: {color:#xffffff color_empty:#xa6a6a6 color_empty_focus:#xa6a6a6 text_style.font_family:regular text_style.font_size:12}
-                        }
-                    }
-                    bottom_bar := View{
-                        width: Fill height: Fill align: Align{x:0.5 y:1.0}
-                        padding: 12
-                        flow: Down spacing: 6
-                        refresh := Button{visible:false text:"Refresh library"}
-                    }
-                    playback := View{ visible:false width:Fill height:Fill player := VideoPlayer{visible:false} }
                 }
             }
         }
@@ -419,12 +470,23 @@ script_mod! {
 pub struct App {
     #[live]
     ui: WidgetRef,
+    #[cfg(target_os = "linux")]
+    #[rust]
+    window_media_fullscreen: bool,
+    #[cfg(target_os = "android")]
+    #[rust]
+    window_background: Option<u32>,
+    #[cfg(target_os = "android")]
+    #[rust]
+    android_lock: app_lock::Controller,
     #[rust]
     playing: Option<(bool, usize)>,
     #[rust]
     playback_rect: Option<Rect>,
     #[rust]
     playback_margin: f64,
+    #[rust]
+    playback_bottom_inset: f64,
     #[rust]
     following_fields: following::Fields,
     #[rust]
@@ -494,6 +556,11 @@ fn style_field(cx: &mut Cx, mut field: TextInputRef, palette: crate::appearance:
     });
 }
 
+fn apply_video_sound(cx: &mut Cx, player: &VideoPlayerRef, sound: VideoSound) {
+    player.set_volume(cx, sound.volume);
+    player.set_muted(cx, sound.muted);
+}
+
 fn play(cx: &mut Cx, player: VideoPlayerRef, path: &std::path::Path) {
     #[cfg(target_os = "linux")]
     if path
@@ -534,16 +601,9 @@ impl App {
             gallery.edit(cx, &input, true);
         }
         let submit = input.returned(actions).is_some();
-        let mut query = gallery.query.clone();
         if submit {
             gallery.completion.dismiss(cx, true);
-            query.tags = input.text().trim().to_owned();
-            gallery.chrome.close_overlay(true);
-            gallery.area.redraw(cx);
-        }
-        let refresh = self.ui.button(cx, ids!(refresh)).clicked(actions);
-        if gallery.query != query || refresh || (submit && gallery.error.is_some()) {
-            gallery.search(cx, query);
+            gallery.submit_library_search(cx, input.text().trim(), true, false);
         }
     }
 }
@@ -606,11 +666,62 @@ fn single_line_enter_does_not_submit_pastes_or_composition() {
     assert!(!android_enter(&event, ""));
 }
 
-fn preserve_video_pause(cx: &mut Cx, player: &VideoPlayerRef) {
-    // Makepad handles the lifecycle on its Video, independently of VideoPlayer's controls.
-    // Reconcile after Resume, before the platform consumes the resume and pause operations.
-    if !player.is_playing() {
-        player.video(cx).pause_playback(cx);
+fn reconcile_video_playback(cx: &mut Cx, player: &VideoPlayerRef, covered: bool) {
+    // Makepad resumes its Video independently of the controls and view visibility.
+    let video = player.video(cx);
+    if covered || !player.is_playing() {
+        video.pause_playback(cx);
+    } else {
+        video.resume_playback(cx);
+    }
+}
+
+#[test]
+fn new_video_prepares_with_saved_sound_even_if_volume_is_explicitly_zero() {
+    let mut cx = Cx::new(Box::new(|_, _| {}));
+    for (sound, effective_volume) in [
+        (
+            VideoSound {
+                volume: 0.35,
+                muted: true,
+            },
+            0.0,
+        ),
+        (
+            VideoSound {
+                volume: 0.0,
+                muted: false,
+            },
+            0.0,
+        ),
+        (
+            VideoSound {
+                volume: 0.35,
+                muted: false,
+            },
+            0.35,
+        ),
+    ] {
+        let widget = cx.with_vm(|vm| {
+            makepad_widgets::script_mod(vm);
+            let value = script_eval!(vm, { use mod.widgets.* VideoPlayer{} });
+            WidgetRef::script_from_value(vm, value)
+        });
+        let player = widget.as_video_player();
+        apply_video_sound(&mut cx, &player, sound);
+        assert_eq!(player.is_muted(), sound.muted);
+        assert_eq!(player.volume(), sound.volume);
+
+        player.open(&mut cx, "/fixture.mp4");
+        let operations = cx.take_platform_ops();
+        let prepare = operations
+            .iter()
+            .position(|op| matches!(op, CxOsOp::PrepareVideoPlayback(..)))
+            .unwrap();
+        assert!(matches!(
+            operations.get(prepare + 1),
+            Some(CxOsOp::SetVideoVolume(_, volume)) if *volume == effective_volume
+        ));
     }
 }
 
@@ -650,13 +761,19 @@ fn resuming_an_app_preserves_both_manual_pause_and_playback_intent() {
     widget.handle_event(&mut cx, &Event::Pause, &mut Scope::empty());
     assert!(player.is_playing(), "backgrounding kept the intent to play");
     widget.handle_event(&mut cx, &Event::Resume, &mut Scope::empty());
-    preserve_video_pause(&mut cx, &player);
+    reconcile_video_playback(&mut cx, &player, false);
+    assert!(player.video(&mut cx).is_playing());
+
+    reconcile_video_playback(&mut cx, &player, true);
+    assert!(player.is_playing(), "the lock preserves playback intent");
+    assert!(player.video(&mut cx).is_paused());
+    reconcile_video_playback(&mut cx, &player, false);
     assert!(player.video(&mut cx).is_playing());
 
     player.pause(&mut cx);
     widget.handle_event(&mut cx, &Event::Pause, &mut Scope::empty());
     widget.handle_event(&mut cx, &Event::Resume, &mut Scope::empty());
-    preserve_video_pause(&mut cx, &player);
+    reconcile_video_playback(&mut cx, &player, false);
     assert!(!player.is_playing());
     assert!(player.video(&mut cx).is_paused());
 }
@@ -672,9 +789,153 @@ impl AppMain for App {
     }
 
     fn handle_event(&mut self, cx: &mut Cx, event: &Event) {
+        #[cfg(target_os = "linux")]
+        if system_appearance::wayland_only() {
+            if matches!(event, Event::Startup) {
+                self.ui.view(cx, ids!(window_strip)).set_visible(cx, true);
+                let rail = self.ui.widget(cx, ids!(window_strip));
+                let clients = vec![
+                    self.ui.widget(cx, ids!(window_left)),
+                    self.ui.widget(cx, ids!(window_keys)),
+                ];
+                self.ui.window(cx, ids!(main_window)).set_drag_region(cx, Some((rail, clients)));
+            }
+            if matches!(event, Event::Draw(_)) {
+                let gallery = self.ui.widget(cx, ids!(gallery));
+                let fullscreen = gallery.borrow::<Gallery>().is_some_and(|gallery| {
+                    !gallery.welcome_open()
+                        && !gallery.settings.open
+                        && !gallery.following.open
+                        && !gallery.accounts.open
+                        && if gallery.explore.open {
+                            gallery.explore.detail.as_ref().is_some_and(|d| d.fullscreen)
+                        } else {
+                            gallery.detail.as_ref().is_some_and(|d| d.fullscreen)
+                        }
+                });
+                if self.window_media_fullscreen != fullscreen {
+                    self.window_media_fullscreen = fullscreen;
+                    self.ui.view(cx, ids!(window_keys)).set_visible(cx, !fullscreen);
+                    let clients = if fullscreen {
+                        vec![self.ui.widget(cx, ids!(window_strip))]
+                    } else {
+                        vec![self.ui.widget(cx, ids!(window_left)), self.ui.widget(cx, ids!(window_keys))]
+                    };
+                    let rail = self.ui.widget(cx, ids!(window_strip));
+                    self.ui.window(cx, ids!(main_window)).set_drag_region(cx, Some((rail, clients)));
+                }
+            }
+            if let Event::Actions(actions) = event {
+                let window = self.ui.window(cx, ids!(main_window));
+                if self.ui.desktop_button(cx, ids!(window_min)).clicked(actions) {
+                    window.minimize(cx);
+                    return;
+                }
+                if self.ui.desktop_button(cx, ids!(window_max)).clicked(actions) {
+                    if window.is_maximized(cx) { window.restore(cx); } else { window.maximize(cx); }
+                    return;
+                }
+                if self.ui.desktop_button(cx, ids!(window_close)).clicked(actions) {
+                    window.close(cx);
+                    return;
+                }
+            }
+        }
+        #[cfg(target_os = "android")]
+        if matches!(event, Event::Draw(_)) {
+            let widget = self.ui.widget(cx, ids!(gallery));
+            let background = widget.borrow_mut::<Gallery>().map(|gallery| {
+                let colors = gallery.palette();
+                let locked = gallery.android_lock_view.is_some();
+                let fullscreen = !gallery.welcome_open()
+                    && !gallery.settings.open
+                    && !gallery.following.open
+                    && !gallery.accounts.open
+                    && if gallery.explore.open {
+                        gallery
+                            .explore
+                            .detail
+                            .as_ref()
+                            .is_some_and(|d| d.fullscreen)
+                    } else {
+                        gallery.detail.as_ref().is_some_and(|d| d.fullscreen)
+                    };
+                if locked {
+                    colors.background
+                } else if fullscreen {
+                    0x000000ff
+                } else {
+                    colors.page
+                }
+            });
+            if let Some(background) =
+                background.filter(|color| self.window_background != Some(*color))
+            {
+                let color = Vec4f::from_u32(background);
+                let mut window = self.ui.widget(cx, ids!(main_window));
+                script_apply_eval!(cx, window, { pass +: { clear_color: #(color) } });
+                self.window_background = Some(background);
+            }
+        }
+        if matches!(
+            event,
+            Event::Startup | Event::Signal | Event::Resume | Event::WindowGeomChange(_)
+        ) {
+            #[cfg(target_os = "linux")]
+            system_appearance::sync_reduced_motion(cx);
+            #[cfg(target_os = "linux")]
+            if let Some(id) = self.ui.window(cx, ids!(main_window)).window_id() {
+                let window = &cx.windows[id];
+                let scale = system_appearance::scale();
+                let dpi = window.native_dpi_factor() * scale;
+                if window.is_created && (window.effective_dpi_factor() - dpi).abs() > f64::EPSILON {
+                    cx.set_window_dpi_override(id, (scale != 1.).then_some(dpi));
+                }
+            }
+            let widget = self.ui.widget(cx, ids!(gallery));
+            if let Some(mut gallery) = widget.borrow_mut::<Gallery>() {
+                let dark = crate::appearance::system_dark(cx);
+                if std::mem::replace(&mut gallery.system_dark, dark) != dark
+                    && gallery.welcome.appearance.mode == crate::appearance::Mode::System
+                {
+                    if self.input_rect.is_some() {
+                        style_field(cx, self.ui.text_input(cx, ids!(tags)), gallery.palette());
+                    }
+                    cx.redraw_all();
+                }
+            };
+        }
+        #[cfg(target_os = "android")]
+        if self.android_lock_event(cx, event) {
+            // Hidden Makepad views still receive keyboard and clipboard events.
+            if matches!(
+                event,
+                Event::KeyDown(_)
+                    | Event::KeyUp(_)
+                    | Event::TextInput(_)
+                    | Event::TextCopy(_)
+                    | Event::TextCut(_)
+                    | Event::ImeAction(_)
+                    | Event::A11yAction(_)
+            ) {
+                self.ui
+                    .widget(cx, ids!(gallery))
+                    .handle_event(cx, event, &mut Scope::empty());
+            } else {
+                self.ui.handle_event(cx, event, &mut Scope::empty());
+            }
+            if matches!(event, Event::Resume) && self.playing.is_some() {
+                reconcile_video_playback(cx, &self.ui.video_player(cx, ids!(player)), true);
+            }
+            return;
+        }
         let widget = self.ui.widget(cx, ids!(gallery));
         if let Some(mut gallery) = widget.borrow_mut::<Gallery>() {
             if gallery.update_dialog_input(cx, event) {
+                return;
+            }
+            if !gallery.welcome_open() && gallery.notice_key(cx, event) {
+                self.notice_events(cx, event, &mut gallery);
                 return;
             }
         }
@@ -744,6 +1005,9 @@ impl AppMain for App {
                     gallery.welcome_input(cx, event);
                     return;
                 }
+                if gallery.setup_hint_keys(cx, event) || gallery.offline_prompt_keys(cx, e) {
+                    return;
+                }
                 let input = self.tag_input(cx, &gallery);
                 if gallery.accounts.open {
                     handled = self.account_key(cx, e, &mut gallery);
@@ -780,9 +1044,10 @@ impl AppMain for App {
                         gallery.area.redraw(cx);
                         handled = true;
                     }
+                } else if gallery.explore.open {
+                    handled = gallery.explore_grid_key(cx, e);
                 } else if !gallery.accounts.open
                     && !gallery.following.open
-                    && !gallery.explore.open
                     && !gallery.settings.open
                 {
                     handled = gallery.chrome_key(cx, e, &input);
@@ -802,20 +1067,48 @@ impl AppMain for App {
         {
             self.ui.widget(cx, ids!(gallery)).set_key_focus(cx);
         }
+        {
+            let widget = self.ui.widget(cx, ids!(gallery));
+            if let Some(mut gallery) = widget.borrow_mut::<Gallery>() {
+                if !gallery.welcome_open() && self.notice_events(cx, event, &mut gallery) {
+                    return;
+                }
+            };
+        }
         if !handled && !self.video_overlay_event(cx, event) {
             self.ui.handle_event(cx, event, &mut Scope::empty());
         }
         if matches!(event, Event::Resume) && self.playing.is_some() {
-            preserve_video_pause(cx, &self.ui.video_player(cx, ids!(player)));
+            reconcile_video_playback(cx, &self.ui.video_player(cx, ids!(player)), false);
         }
         let gallery = self.ui.widget(cx, ids!(gallery));
         let Some(mut gallery) = gallery.borrow_mut::<Gallery>() else {
             return;
         };
+        #[cfg(target_os = "linux")]
+        if let Event::WindowDragQuery(query) = event {
+            use makepad_platform::event::WindowDragQueryResponse::{Caption, Client};
+            if matches!(query.response.get(), Caption) && gallery.control_at(cx, query.abs) {
+                query.response.set(Client);
+            }
+        }
         if gallery.welcome_open() {
             return;
         }
-        self.notice_events(cx, event, &mut gallery);
+        if self.playing.is_some() {
+            let player = self.ui.video_player(cx, ids!(player));
+            let sound = VideoSound {
+                volume: player.volume(),
+                muted: player.is_muted(),
+            };
+            if sound != gallery.video_sound {
+                gallery.video_sound = sound;
+                gallery.request(cx, Request::SaveVideoSound(sound));
+            }
+        }
+        if matches!(event, Event::Signal) {
+            gallery.finish_post_link(cx, &self.ui.text_input(cx, ids!(tags)));
+        }
         if self.following_events(cx, event, &mut gallery) {
             return;
         }
@@ -932,15 +1225,6 @@ impl AppMain for App {
                 self.filters(cx, actions, &mut gallery);
             }
         }
-        self.ui.button(cx, ids!(refresh)).set_visible(
-            cx,
-            !gallery.trash.open
-                && !gallery.explore.open
-                && gallery.refresh
-                && gallery.selection.ids.is_empty()
-                && gallery.detail.is_none()
-                && gallery.bulk.adding.is_none(),
-        );
         let frame = gallery.area.rect(cx);
         if gallery.chrome.animate(cx, event, frame) {
             gallery.area.redraw(cx);
@@ -1046,14 +1330,22 @@ impl App {
         };
         let generation = video.map(|(id, _)| id);
         let layout = video.and_then(|_| gallery.video_layout(frame));
-        let bounds = layout.map(|layout| layout.media);
+        let bounds = layout.map(|layout| gallery.video_bounds.unwrap_or_else(|| gallery.media_frame(layout)));
+        let bottom_inset = layout.map_or(0., |layout| {
+            let bounds = gallery.media_frame(layout);
+            (bounds.pos.y + bounds.size.y) - (layout.media.pos.y + layout.media.size.y)
+        });
         let margin = layout.map_or(0., |layout| {
             video_overlay::transport_margin(layout, gallery.settings.fullscreen_actions)
         });
-        if self.playback_margin != margin || self.playback_rect != bounds {
+        if self.playback_margin != margin
+            || self.playback_rect != bounds
+            || self.playback_bottom_inset != bottom_inset
+        {
             let bar = self.ui.widget(cx, ids!(player.controls.bottom_row.bar));
             if let Some(mut bar) = bar.borrow_mut::<GaussRoundedView>() {
                 bar.walk.margin.right = margin;
+                bar.walk.margin.bottom = bottom_inset;
                 bar.redraw(cx);
             }
             if let Some(rect) = bounds {
@@ -1062,6 +1354,7 @@ impl App {
                 bar.widget(cx, ids!(elapsed)).set_visible(cx, elapsed);
             }
             self.playback_margin = margin;
+            self.playback_bottom_inset = bottom_inset;
         }
         if self.playback_rect != bounds {
             let playback = self.ui.view(cx, ids!(playback));
@@ -1088,6 +1381,7 @@ impl App {
                 .widget(cx, ids!(player))
                 .set_visible(cx, video.is_some());
             if let Some((_, path)) = video {
+                apply_video_sound(cx, &player, gallery.video_sound);
                 let mut controls = self.ui.widget(cx, ids!(player.controls));
                 let seconds = f64::from(gallery.settings.video_skip);
                 script_apply_eval!(cx, controls, {skip_secs: #(seconds)});
@@ -1157,8 +1451,17 @@ struct Detail {
     fullscreen: bool,
     pull: FullscreenPull,
     info: info::Rows,
+    site_info: Option<gooncave_core::files::FileSiteInfo>,
+    info_height: f64,
     tags: Option<Result<tags::Panel, String>>,
     tags_height: f64,
+    sections: library_sections::LibrarySections,
+    related_pending: HashSet<usize>,
+    source_text: info::SourceText,
+    source_text_height: f64,
+    source_comments: info::SourceComments,
+    source_comments_offline: bool,
+    source_comments_height: f64,
     editor: tags::Editor,
     tag_menu: Option<tag_menu::Menu>,
     sources: Option<sources::Dialog>,
@@ -1247,6 +1550,44 @@ pub struct Gallery {
     area: Area,
     #[rust]
     video_overlay: video_overlay::Overlay,
+    #[rust]
+    video_bounds: Option<Rect>,
+    #[rust]
+    library_video: library_video::LibraryVideo,
+    #[rust]
+    grid_motion: grid_motion::Motion,
+    #[live]
+    page_fade: DrawCachedQuad,
+    #[rust]
+    page_motion: page_motion::Motion,
+    #[rust]
+    library_stacks: crate::library_stacks::LibraryStacks,
+    #[rust]
+    library_stack_members: HashMap<usize, Vec<String>>,
+    #[rust]
+    library_duplicates_requested: bool,
+    #[rust]
+    library_duplicates_pending: bool,
+    #[rust]
+    video_sound: VideoSound,
+    #[rust]
+    library_navigation: library_navigation::LibraryNavigation,
+    #[rust]
+    post_link: search::PostLink,
+    #[rust]
+    offline: bool,
+    #[rust(true)]
+    system_dark: bool,
+    #[rust]
+    offline_query_dirty: bool,
+    #[rust]
+    offline_action: Option<Rect>,
+    #[rust]
+    offline_action_focused: bool,
+    #[rust]
+    offline_badge: Option<Rect>,
+    #[rust]
+    page_count: Option<(Rect, String)>,
     #[live]
     picture: makepad_widgets::image::DrawImage,
     #[live]
@@ -1362,8 +1703,6 @@ pub struct Gallery {
     #[live]
     pool_play_icon: DrawSvg,
     #[live]
-    video_icon: DrawSvg,
-    #[live]
     explore_icon: DrawSvg,
     #[live]
     rss_icon: DrawSvg,
@@ -1418,6 +1757,37 @@ pub struct Gallery {
     #[live]
     update_download_icon: DrawSvg,
     #[live]
+    offline_icon: DrawSvg,
+    #[live]
+    lock_icon: DrawSvg,
+    #[live]
+    lock_key_icon: DrawSvg,
+    #[live]
+    lock_biometric_icon: DrawSvg,
+    #[live]
+    lock_delete_icon: DrawSvg,
+    #[live]
+    lock_heading: DrawText,
+    #[live]
+    lock_digit: DrawText,
+    #[cfg(target_os = "android")]
+    #[rust]
+    android_lock_options: Option<app_lock::Options>,
+    #[cfg(target_os = "android")]
+    #[rust]
+    android_lock_view: Option<app_lock::LockView>,
+    #[cfg(target_os = "android")]
+    #[rust]
+    android_lock_targets: Vec<(Rect, app_lock::Input)>,
+    #[cfg(target_os = "android")]
+    #[rust]
+    android_lock_pin_bounds: Option<Rect>,
+    #[cfg(target_os = "android")]
+    #[rust]
+    android_lock_focus: Option<app_lock::Input>,
+    #[rust]
+    setup_hints: setup_hint::State,
+    #[live]
     add_icon: DrawSvg,
     #[live]
     heading: DrawText,
@@ -1464,6 +1834,8 @@ pub struct Gallery {
     #[live]
     placeholder: DrawColor,
     #[live]
+    tile_card: DrawColor,
+    #[live]
     info_title: DrawText,
     #[live]
     info_label: DrawText,
@@ -1475,6 +1847,10 @@ pub struct Gallery {
     message: DrawText,
     #[live]
     title: DrawText,
+    #[live]
+    nav_shade: DrawColor,
+    #[live]
+    nav_glyph: DrawText,
     #[rust]
     detail: Option<Detail>,
     #[rust]
@@ -1531,6 +1907,9 @@ pub struct Gallery {
     original_loading: Option<usize>,
     #[rust]
     viewport: Rect,
+    #[cfg(any(target_os = "android", test))]
+    #[rust]
+    vertical_safe_insets: Vec2d,
     #[rust]
     worker: Option<Worker>,
     #[rust]
@@ -1554,7 +1933,11 @@ pub struct Gallery {
     #[rust]
     importing: std::collections::VecDeque<imports::Notice>,
     #[rust]
+    clipboard_read: Option<u64>,
+    #[rust]
     notice_timer: Option<Timer>,
+    #[rust]
+    notice_interaction: imports::NoticeInteraction,
     #[rust]
     notices: std::collections::VecDeque<imports::Notice>,
     #[rust]
@@ -1578,17 +1961,46 @@ pub struct Gallery {
     #[rust]
     error: Option<String>,
     #[rust]
-    pending: HashSet<usize>,
+    pending: HashSet<String>,
     #[rust]
     images: HashMap<String, Option<Texture>>,
+    #[rust]
+    nav_arrows: nav_arrows::NavArrows,
 }
 
 impl Gallery {
+    /// Expand the safe window frame into the Android status and navigation areas for drawing.
+    pub(super) fn edge_frame(&self, frame: Rect) -> Rect {
+        #[cfg(any(target_os = "android", test))]
+        let frame = Rect {
+            pos: frame.pos - dvec2(0., self.vertical_safe_insets.x),
+            size: frame.size
+                + dvec2(
+                    0.,
+                    self.vertical_safe_insets.x + self.vertical_safe_insets.y,
+                ),
+        };
+        frame
+    }
+
+    pub(super) fn media_frame(&self, layout: MediaLayout) -> Rect {
+        if layout.back.is_none() {
+            self.edge_frame(layout.media)
+        } else {
+            layout.media
+        }
+    }
+
     fn search(&mut self, cx: &mut Cx, query: Query) {
         self.reload(cx, query, PageMode::Append);
     }
 
     fn reload(&mut self, cx: &mut Cx, query: Query, mode: PageMode) {
+        self.clear_library_video(cx);
+        if self.library_duplicates_pending || self.query == query || mode == PageMode::Imported {
+            self.library_duplicates_requested = false;
+            self.library_duplicates_pending = false;
+        }
         if self.query.order != query.order {
             self.request(cx, Request::SaveOrder(query.order));
         }
@@ -1602,7 +2014,10 @@ impl Gallery {
         self.area.redraw(cx);
         self.loading = mode == PageMode::Imported;
         if self.loading {
-            self.request(cx, Request::Page(self.revision, query.clone(), 0));
+            self.request(
+                cx,
+                Request::Page(self.revision, query.clone(), 0, self.offline),
+            );
         } else {
             if self.query != query && !self.trash.open {
                 self.images.retain(|_, texture| texture.is_some());
@@ -1635,8 +2050,12 @@ impl Gallery {
             if let Some(timer) = detail.timer {
                 cx.stop_timer(timer);
             }
-            self.request(cx, Request::ReleaseOriginal(detail.file_id));
+            self.request(
+                cx,
+                Request::ReleaseOriginal(OriginalTarget::Viewer(detail.generation), detail.file_id),
+            );
         }
+        self.restore_library_navigation();
         self.restore_local_history(cx, return_to_history);
     }
     fn open(&mut self, cx: &mut Cx, index: usize) {
@@ -1645,13 +2064,14 @@ impl Gallery {
             && index < self.files.len()
             && !self.viewer_file_hidden(index)
         {
+            self.prepare_library_hero(index);
             self.close(cx);
             self.generation = self.generation.wrapping_add(1);
             self.detail = Some(Detail {
                 file_id: self.files[index].id.clone(),
                 generation: self.generation,
                 info: if self.welcome.appearance.shows(Section::Info) {
-                    info::rows(&self.files[index], self.stars_enabled)
+                    info::rows(&self.files[index], None, self.stars_enabled)
                 } else {
                     Vec::new()
                 },
@@ -1671,7 +2091,178 @@ impl Gallery {
                     Request::Tags(self.generation, self.files[index].id.clone()),
                 );
             }
+            if self.welcome.appearance.shows(Section::Info) {
+                let read = LibraryRead::SiteInfo(self.files[index].id.clone());
+                self.request(cx, Request::LibraryRead(self.generation, read));
+            }
+            self.request_library_sections(cx);
+            if self.welcome.appearance.shows(Section::Description) {
+                self.request_source_text(cx);
+            }
         }
+    }
+
+    fn activate_library_tile(&mut self, cx: &mut Cx, index: usize, select: bool) {
+        if let Some(file) = self
+            .files
+            .get(index)
+            .filter(|_| !self.viewer_file_hidden(index))
+        {
+            if select || !self.selection.ids.is_empty() {
+                self.selection.toggle(file.id.clone());
+            } else {
+                self.open(cx, index);
+            }
+        }
+    }
+
+    fn clear_library_video(&mut self, cx: &mut Cx) {
+        for (id, token) in self.library_video.clear(cx) {
+            self.request(
+                cx,
+                Request::ReleaseOriginal(OriginalTarget::Tile(token), id),
+            );
+        }
+    }
+
+    fn inline_video_input(&self) -> bool {
+        self.main_page()
+            && !self.settings.open
+            && !self.chrome.drawer
+            && !self.chrome.showing_search()
+            && self.selection.ids.is_empty()
+    }
+
+    fn tap_inline_video(&mut self, cx: &mut Cx, start: DVec2, end: DVec2) -> bool {
+        if !self.inline_video_input() || self.chrome.covers_header(end) {
+            return false;
+        }
+        match self.library_video.tap(cx, start, end) {
+            library_video::VideoTap::Miss => false,
+            library_video::VideoTap::Handled => true,
+            library_video::VideoTap::Resolve { id, token } => {
+                self.request(
+                    cx,
+                    Request::ResolveOriginal(OriginalTarget::Tile(token), id, self.offline),
+                );
+                true
+            }
+        }
+    }
+
+    fn visible_grid_tiles(&self) -> impl Iterator<Item = &Tile> {
+        self.grid_tiles_in(self.viewport)
+    }
+
+    fn grid_tiles_in(&self, rect: Rect) -> impl Iterator<Item = &Tile> {
+        let start = self.grid_scroll + rect.pos.y - self.viewport.pos.y;
+        self.grid
+            .iter()
+            .flat_map(move |grid| grid.visible(start, start + rect.size.y))
+            .filter(|tile| !self.viewer_file_hidden(tile.index))
+    }
+
+    fn grid_tile_bounds(&self, tile: &Tile) -> Rect {
+        Rect {
+            pos: self.viewport.pos + dvec2(tile.x, tile.y - self.grid_scroll),
+            size: dvec2(tile.width, tile.height),
+        }
+    }
+
+    fn request_library_sections(&mut self, cx: &Cx) {
+        let Some(detail) = &mut self.detail else {
+            return;
+        };
+        let generation = detail.generation;
+        let id = detail.file_id.clone();
+        let show_pools =
+            self.welcome.appearance.shows(Section::Pools) && detail.sections.pools.items.is_empty();
+        let show_related = self.welcome.appearance.shows(Section::Related)
+            && detail.sections.related.posts.is_empty();
+        detail.sections.related.pending = show_related
+            && detail.sections.related.posts.is_empty()
+            && self
+                .files
+                .get(detail.index)
+                .is_some_and(|file| file.has_relations);
+        if show_pools {
+            self.request(
+                cx,
+                Request::LibraryRead(generation, LibraryRead::Pools(id.clone(), self.offline)),
+            );
+        }
+        if show_related {
+            self.request(
+                cx,
+                Request::LibraryRead(generation, LibraryRead::Related(id, self.offline)),
+            );
+        }
+    }
+
+    fn load_library_related_thumbnails(&mut self, cx: &Cx) {
+        let Some(detail) = &mut self.detail else {
+            return;
+        };
+        let generation = detail.generation;
+        let related = &detail.sections.related;
+        let jobs = related
+            .visible_indices()
+            .filter(|index| {
+                !related.images.contains_key(index) && !detail.related_pending.contains(index)
+            })
+            .take(worker::EXPLORE_THUMB_LIMIT.saturating_sub(detail.related_pending.len()))
+            .map(|index| {
+                let post = &related.posts[index].post;
+                (
+                    index,
+                    post.preview_url
+                        .as_ref()
+                        .or(post.sample_url.as_ref())
+                        .cloned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        for (index, path) in jobs {
+            if let Some(path) = path {
+                self.detail.as_mut().unwrap().related_pending.insert(index);
+                self.request(
+                    cx,
+                    Request::LibraryRead(generation, LibraryRead::Thumbnail(index, path)),
+                );
+            } else {
+                self.detail
+                    .as_mut()
+                    .unwrap()
+                    .sections
+                    .related
+                    .images
+                    .insert(index, None);
+            }
+        }
+    }
+
+    fn request_source_text(&mut self, cx: &Cx) {
+        let Some(detail) = &mut self.detail else {
+            return;
+        };
+        detail.source_text.retrying = true;
+        let request = Request::LibraryRead(
+            detail.generation,
+            LibraryRead::SourceText(detail.file_id.clone(), self.offline),
+        );
+        self.request(cx, request);
+    }
+
+    fn request_library_comments(&mut self, cx: &Cx) {
+        let Some(detail) = &mut self.detail else {
+            return;
+        };
+        detail.source_comments.retrying = true;
+        let request = Request::LibraryRead(
+            detail.generation,
+            LibraryRead::Comments(detail.file_id.clone(), self.offline),
+        );
+        self.request(cx, request);
     }
 
     fn step(&mut self, cx: &mut Cx, direction: isize) {
@@ -1679,7 +2270,7 @@ impl Gallery {
             if let Some(index) = self.viewer_step_index(detail.index, direction) {
                 if direction != 0 {
                     let fullscreen = detail.fullscreen;
-                    self.open(cx, index);
+                    self.open_library_list_file(cx, index);
                     if let Some(detail) = &mut self.detail {
                         detail.fullscreen = fullscreen;
                     }
@@ -1694,7 +2285,7 @@ impl Gallery {
             .detail
             .as_ref()
             .map(|d| d.layout(frame, &self.files[d.index]));
-        let media = layout.map_or(frame, |l| l.media);
+        let media = layout.map_or(frame, |layout| self.media_frame(layout));
         let center = media.pos + media.size * 0.5;
         let hit = event.hits(cx, self.area);
         if self.suggestion_gesture(cx, &hit) {
@@ -1706,6 +2297,9 @@ impl Gallery {
                     return;
                 }
                 self.chrome.pointer(e.device.is_touch());
+                let seeking = self.inline_video_input()
+                    && !self.chrome.covers_header(e.abs)
+                    && self.library_video.seek(cx, e.abs, e.abs);
                 if self.chrome.filters
                     && self.chrome.has_text
                     && self.chrome.panel(frame).clear().contains(e.abs)
@@ -1715,7 +2309,11 @@ impl Gallery {
                     cx.set_key_focus(self.area);
                 }
                 if self.points.is_empty() {
-                    if e.device.is_touch() && self.main_page() && self.selection.ids.is_empty() {
+                    if !seeking
+                        && e.device.is_touch()
+                        && self.main_page()
+                        && self.selection.ids.is_empty()
+                    {
                         self.chrome.start_drag(frame, e.abs, e.time);
                     }
                     self.pinching = false;
@@ -1742,7 +2340,9 @@ impl Gallery {
                 }
                 self.points.push((e.digit_id, e.abs));
                 self.pinching |= self.points.len() > 1;
-                self.start_press(cx, e.abs);
+                if !seeking {
+                    self.start_press(cx, e.abs);
+                }
             }
             Hit::FingerMove(e) => {
                 let Some(i) = self.points.iter().position(|p| p.0 == e.digit_id) else {
@@ -1754,7 +2354,22 @@ impl Gallery {
                     self.selection.cancel(cx);
                 }
                 self.moved |= (e.abs - e.abs_start).length() >= AXIS_THRESHOLD;
+                if self.inline_video_input() && self.library_video.seek(cx, e.abs_start, e.abs) {
+                    self.selection.cancel(cx);
+                    self.area.redraw(cx);
+                    return;
+                }
                 if let Some(detail) = &mut self.detail {
+                    let delta = e.abs - e.abs_start;
+                    if !self.pinching
+                        && !detail.fullscreen
+                        && delta.x.abs() > delta.y.abs()
+                        && detail.sections.contains_related(e.abs_start)
+                    {
+                        detail.sections.scroll(e.abs_start, old.x - e.abs.x);
+                        self.area.redraw(cx);
+                        return;
+                    }
                     if self.points.len() == 2 {
                         let other = self.points[1 - i].1;
                         let factor = e.abs.distance(&other) / old.distance(&other).max(1.);
@@ -1826,14 +2441,38 @@ impl Gallery {
                 if tap && self.viewer_action_tap(cx, frame, e.abs_start, e.abs) {
                     return;
                 }
+                let sides = self.library_sides();
                 if let Some(detail) = &mut self.detail {
                     let layout = layout.unwrap();
-                    if tap
+                    if let Some(action) = (tap && !detail.fullscreen)
+                        .then(|| detail.sections.tap(e.abs_start, e.abs))
+                        .flatten()
+                    {
+                        self.library_section_action(cx, action);
+                    } else if tap
                         && detail
                             .retry_original
                             .is_some_and(|r| r.contains(e.abs) && r.contains(e.abs_start))
                     {
                         detail.retry_failed_original();
+                    } else if tap
+                        && !detail.fullscreen
+                        && self.welcome.appearance.shows(Section::Description)
+                        && detail.source_text.hit_at(e.abs_start)
+                        && detail.source_text.hit_at(e.abs)
+                    {
+                        if detail.source_text.tap(cx, e.abs) {
+                            self.request_source_text(cx);
+                        }
+                    } else if tap
+                        && !detail.fullscreen
+                        && self.welcome.appearance.shows(Section::Comments)
+                        && detail.source_comments.hit_at(e.abs_start)
+                        && detail.source_comments.hit_at(e.abs)
+                    {
+                        if detail.source_comments.tap(cx, e.abs) {
+                            self.request_library_comments(cx);
+                        }
                     } else if tap
                         && self.welcome.appearance.shows(Section::Tags)
                         && !detail.fullscreen
@@ -1844,6 +2483,13 @@ impl Gallery {
                         detail.toggle_fullscreen();
                     } else if tap && layout.back.is_some_and(|r| r.contains(e.abs)) {
                         self.close(cx);
+                    } else if let Some(direction) = (tap
+                        && !e.device.is_touch()
+                        && layout.back.is_some())
+                    .then(|| nav_arrows::at(media, e.abs, sides))
+                    .flatten()
+                    {
+                        self.step(cx, direction);
                     } else if tap && e.tap_count == 2 && media.contains(e.abs) {
                         detail.zoom = detail.zoom.double_tap(
                             &mut detail.fullscreen,
@@ -1851,27 +2497,36 @@ impl Gallery {
                             e.abs - center,
                             media.size,
                         );
-                    } else if !tap && detail.zoom.scale == 1. {
+                    } else if !tap
+                        && detail.zoom.scale == 1.
+                        && (detail.fullscreen || !detail.sections.contains_related(e.abs_start))
+                    {
                         self.step(cx, swipe(delta, e.time - e.capture_time, frame.size.x));
                     }
+                } else if tap
+                    && !self.selection.consumed
+                    && self.trash.open
+                    && self.tap_trash(cx, e.abs)
+                {
+                    // The trash page's own controls handled the tap.
                 } else if tap && !self.selection.consumed && self.chrome_tap(cx, frame, e.abs) {
                     self.pointer_opened(was_drawer, was_filters);
                     if !self.chrome.filters {
                         self.completion.dismiss(cx, true);
                     }
-                } else if tap && !self.selection.consumed && self.viewport.contains(e.abs) {
-                    if let Some(index) = self.tile_at(e.abs) {
-                        if self.trash.open {
-                            self.trash.selected = Some(index);
-                        } else if !self.selection.ids.is_empty()
-                            || e.modifiers.control
-                            || e.modifiers.logo
-                            || e.modifiers.shift
-                        {
-                            self.selection.toggle(self.files[index].id.clone());
-                        } else {
-                            self.open(cx, index);
-                        }
+                } else if tap
+                    && !self.selection.consumed
+                    && self.viewport.contains(e.abs)
+                    && (self.trash.open
+                        || !self.tap_library_star(cx, e.abs)
+                            && !self.tap_inline_video(cx, e.abs_start, e.abs))
+                {
+                    if let Some(index) = self.tile_at(e.abs).filter(|_| !self.trash.open) {
+                        self.activate_library_tile(
+                            cx,
+                            index,
+                            e.modifiers.control || e.modifiers.logo || e.modifiers.shift,
+                        );
                     }
                 }
             }
@@ -1917,8 +2572,169 @@ impl Gallery {
         }
     }
 }
+#[cfg(target_os = "linux")]
+impl Gallery {
+    /// Whether a control lies at `point`, so that the strip that moves the window leaves it its
+    /// clicks. A tile scrolled under the strip is taller than any control and does not count.
+    fn control_at(&self, cx: &Cx, point: Vec2d) -> bool {
+        use makepad_platform::a11y_tree::Actions;
+        const TALLEST_CONTROL: f32 = 48.;
+        let mut parts = Vec::new();
+        self.semantics_parts(cx, &mut parts);
+        let (x, y) = (point.x as f32, point.y as f32);
+        parts.iter().any(|(_, _, node)| {
+            let bounds = &node.bounds;
+            node.actions.contains(Actions::PRESS)
+                && bounds.h <= TALLEST_CONTROL
+                && (bounds.x..bounds.x + bounds.w).contains(&x)
+                && (bounds.y..bounds.y + bounds.h).contains(&y)
+        })
+    }
+}
+
+const OFFLINE_LIBRARY_ACTION: u64 = live_id!(offline_library_action).0;
+const OFFLINE_STATUS: u64 = live_id!(offline_status).0;
+
 impl Widget for Gallery {
+    #[cfg(target_os = "android")]
+    fn semantics(&self, _cx: &Cx, node: &mut makepad_platform::a11y_tree::Node) {
+        self.android_lock_semantics(node);
+    }
+
+    fn semantics_parts(
+        &self,
+        cx: &Cx,
+        out: &mut Vec<(u64, Option<u64>, makepad_platform::a11y_tree::Node)>,
+    ) {
+        #[cfg(target_os = "android")]
+        if self.android_lock_view.is_some() {
+            self.android_lock_semantics_parts(out);
+            return;
+        }
+        self.setup_hint_semantics(out);
+        self.settings_root_semantics(out);
+        self.accounts_semantics(out);
+        self.appearance_semantics(out);
+        self.explore_grid_semantics(out);
+        self.explore_detail_menu_semantics(cx, out);
+        self.explore_pool_semantics(cx, out);
+        self.library_empty_semantics(out);
+        self.library_more_semantics(out);
+        self.trash_semantics(out);
+        self.library_tile_semantics(out);
+        self.selection_bar_semantics(out);
+        self.library_viewer_semantics(cx, out);
+        use makepad_platform::{
+            a11y,
+            a11y_tree::{Actions, Node, Role, States},
+        };
+        if let Some(bounds) = self.offline_badge {
+            out.push((
+                OFFLINE_STATUS,
+                None,
+                Node {
+                    role: Role::StaticText,
+                    name: "Offline".into(),
+                    bounds: a11y::semantic_rect(bounds),
+                    ..Default::default()
+                },
+            ));
+        }
+        if let Some((bounds, label)) = self.page_count.as_ref().filter(|_| !self.chrome.drawer) {
+            out.push((
+                live_id!(page_heading_count).0,
+                None,
+                Node {
+                    role: Role::StaticText,
+                    name: label.clone(),
+                    bounds: a11y::semantic_rect(*bounds),
+                    ..Default::default()
+                },
+            ));
+        }
+        if let Some(bounds) = self.offline_action.filter(|_| !self.chrome.drawer) {
+            out.push((
+                OFFLINE_LIBRARY_ACTION,
+                None,
+                Node {
+                    role: Role::Button,
+                    name: "Show downloaded files".into(),
+                    bounds: a11y::semantic_rect(bounds),
+                    states: States::FOCUSABLE,
+                    actions: Actions::PRESS,
+                    ..Default::default()
+                },
+            ));
+        }
+        self.notice_semantics(out);
+    }
+
+    fn handle_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &makepad_platform::a11y_tree::ActionRequest,
+        _scope: &mut Scope,
+    ) -> makepad_platform::a11y_tree::ActionResult {
+        #[cfg(target_os = "android")]
+        if self.android_lock_view.is_some() {
+            return self.android_lock_accessibility_action(cx, request);
+        }
+        use makepad_platform::a11y_tree::{ActionResult, Actions};
+        if self.notice_accessibility_action(cx, request) {
+            return ActionResult::Handled;
+        }
+        if self.offline_action.is_some()
+            && !self.chrome.drawer
+            && request.action == Actions::PRESS
+            && cx.a11y.action_part_key(request.node) == Some(OFFLINE_LIBRARY_ACTION)
+        {
+            self.close_explore(cx);
+            return ActionResult::Handled;
+        }
+        for dispatch in [
+            Self::settings_root_action,
+            Self::accounts_action,
+            Self::appearance_action,
+            Self::explore_detail_menu_action,
+            Self::explore_pool_action,
+            Self::explore_grid_action,
+            Self::library_empty_action,
+            Self::library_more_action,
+            Self::trash_action,
+            Self::library_tile_action,
+            Self::selection_bar_action,
+            Self::library_viewer_action,
+        ] {
+            let result = dispatch(self, cx, request);
+            if !matches!(result, ActionResult::Unhandled) {
+                return result;
+            }
+        }
+        self.setup_hint_action(cx, request)
+    }
+
     fn handle_event(&mut self, cx: &mut Cx, event: &Event, _scope: &mut Scope) {
+        if self.page_motion.frame.is_event(event).is_some() {
+            self.page_motion.on_frame();
+            self.area.redraw(cx);
+        }
+        // A slow site was listed or taken off the list.
+        if matches!(event, Event::Signal) && self.explore.open && self.explore.loading {
+            self.area.redraw(cx);
+        }
+        if self.nav_arrows.frame.is_event(event).is_some()
+            || (self.nav_arrows.follow(event)
+                && (self.detail.is_some() || self.explore.detail.is_some()))
+        {
+            self.area.redraw(cx);
+        }
+        #[cfg(target_os = "android")]
+        if self.android_lock_view.is_some()
+            && !matches!(event, Event::Signal | Event::Pause | Event::Resume)
+        {
+            self.android_lock_input(cx, event);
+            return;
+        }
         #[cfg(target_os = "ios")]
         if matches!(event, Event::Startup) && self.worker.is_none() {
             self.worker = Some(Worker::start(cx));
@@ -1932,7 +2748,48 @@ impl Widget for Gallery {
             self.request(cx, Request::ImportShared);
         }
 
+        if matches!(event, Event::Startup | Event::Signal | Event::Resume) {
+            let offline = !network::online();
+            if offline != self.offline {
+                self.offline = offline;
+                if self.ready {
+                    use makepad_platform::a11y_tree::Live;
+                    cx.a11y_announce(if offline { "Offline" } else { "Connected" }, Live::Polite);
+                }
+                self.offline_query_dirty |= self.ready && !self.query.downloaded;
+                if !offline {
+                    self.explore_reconnected(cx);
+                    if let Some(detail) = &mut self.detail {
+                        if detail.original_error.as_deref() == Some(worker::OFFLINE_ORIGINAL) {
+                            detail.retry_failed_original();
+                        }
+                        detail
+                            .sections
+                            .related
+                            .images
+                            .retain(|_, image| image.is_some());
+                    }
+                    self.request_library_sections(cx);
+                    if self.welcome.appearance.shows(Section::Description)
+                        && self
+                            .detail
+                            .as_ref()
+                            .is_some_and(|detail| !detail.source_text.retrying)
+                    {
+                        self.request_source_text(cx);
+                    }
+                }
+                self.area.redraw(cx);
+            }
+        }
+        if self.offline_action_focused
+            && matches!(event, Event::MouseDown(_) | Event::TouchUpdate(_))
+        {
+            self.offline_action_focused = false;
+            self.area.redraw(cx);
+        }
         self.update_tick(cx, event);
+        self.setup_hint_tick(cx, event);
         if self.welcome_open() && !matches!(event, Event::Signal) {
             self.welcome_input(cx, event);
             return;
@@ -1957,6 +2814,28 @@ impl Widget for Gallery {
             return;
         }
         self.viewer_action_event(cx, event);
+        self.grid_motion_event(cx, event);
+        if matches!(event, Event::QuitRequested(_) | Event::Shutdown) {
+            self.clear_library_video(cx);
+            self.clear_explore_inline_video(cx);
+        } else if self.library_video.handle_event(cx, event) {
+            self.area.redraw(cx);
+        }
+        self.explore_inline_video_event(cx, event);
+        let video_failures = self.library_video.take_failures();
+        if !video_failures.is_empty() {
+            for (file, token) in video_failures {
+                self.request(
+                    cx,
+                    Request::ReleaseOriginal(OriginalTarget::Tile(token), file),
+                );
+            }
+            self.notices.push_back(imports::Notice::Error(
+                "Could not play this video. Tap Play to try again.".into(),
+            ));
+            self.area.redraw(cx);
+        }
+        self.library_star_clock_event(cx, event);
         self.favorites_event(cx, event);
         self.post_favorite_event(cx, event);
         self.read_event(cx, event);
@@ -2016,9 +2895,14 @@ impl Widget for Gallery {
             self.area.redraw(cx);
         }
         if matches!(event, Event::Pause | Event::FingerCancel(_)) {
+            let frame = self.area.rect(cx);
+            let edge = self.edge_frame(frame);
             if let Some(detail) = &mut self.detail {
-                let frame = self.area.rect(cx);
-                let media = detail.layout(frame, &self.files[detail.index]).media;
+                let media = if detail.fullscreen {
+                    edge
+                } else {
+                    detail.layout(frame, &self.files[detail.index]).media
+                };
                 detail.finish_pull(frame, media, 0., true);
             }
             self.chrome.end_drag(None);
@@ -2050,17 +2934,33 @@ impl Widget for Gallery {
                                 self.following_cover_reply(cx, id, url, result)
                             }
                             Reply::Accounts(id, result) => self.accounts_reply(cx, id, *result),
+                            Reply::AccountSites(sites) => self.account_sites_loaded(cx, sites),
+                            Reply::LibraryDuplicateGroups(_, result) => {
+                                self.library_duplicates_pending = false;
+                                match result {
+                                    Ok(groups) => {
+                                        self.library_stacks.replace(groups);
+                                        self.grid = None;
+                                    }
+                                    Err(error) => {
+                                        eprintln!("[developer] Could not load Library duplicates: {error}");
+                                        self.notices.push_back(imports::Notice::Error(format!(
+                                            "Duplicate stacks unavailable: {error}"
+                                        )));
+                                    }
+                                }
+                            }
                             Reply::Appearance(result) => self.welcome.appearance_reply(result),
+                            Reply::VideoSound(sound) => self.video_sound = sound,
+                            Reply::SetupHints(saved) => self.setup_hints_loaded(cx, saved),
+                            Reply::SetupSources(result) => self.setup_sources_read(cx, result),
+                            Reply::SetupAccountTip(token, tip, result) => {
+                                self.setup_account_tip_reply(cx, token, tip, result);
+                            }
                             Reply::Saved(result) if self.welcome.pending.is_some() => {
                                 self.welcome_saved(cx, result)
                             }
                             Reply::Saved(result) => self.settings.saved.push(result),
-                            Reply::TrashSetting(result) => match result {
-                                Ok(enabled) => self.trash.enabled = Some(enabled),
-                                Err(message) => {
-                                    self.notices.push_back(imports::Notice::Error(message))
-                                }
-                            },
                             Reply::TrashChanged(result) => self.trash.result = Some(result),
                             Reply::TrashPurged => self.trash.refresh = self.trash.open,
                             Reply::TagChanged(generation, result) => {
@@ -2115,11 +3015,20 @@ impl Widget for Gallery {
                             Reply::Suggestions(revision, result) => {
                                 self.completion.receive(revision, result);
                             }
-                            Reply::Edited((report, votes)) => {
+                            Reply::Edited(bulk::BatchResult {
+                                notice,
+                                votes,
+                                deleted,
+                            }) => {
                                 if !votes.is_empty() {
-                                    for file in self.files.iter_mut().chain(
-                                        self.explore.local_history.library.iter_mut().flatten(),
-                                    ) {
+                                    for file in self
+                                        .files
+                                        .iter_mut()
+                                        .chain(
+                                            self.explore.local_history.library.iter_mut().flatten(),
+                                        )
+                                        .chain(self.library_navigation.library.iter_mut().flatten())
+                                    {
                                         if let Some(values) = votes.get(&file.id) {
                                             values.apply(file);
                                         }
@@ -2127,8 +3036,18 @@ impl Widget for Gallery {
                                     self.update_viewer_info(cx);
                                 }
                                 self.bulk.running = false;
-                                self.notices.push_back(report);
-                                if !self.query.tags.is_empty() || self.query.order == Order::Stars {
+                                self.notices.push_back(notice);
+                                if !deleted.is_empty() {
+                                    if self.trash.open {
+                                        self.trash.refresh = true;
+                                    } else {
+                                        self.remove_library_files(cx, |hash| {
+                                            deleted.contains(hash)
+                                        });
+                                    }
+                                } else if !self.query.tags.is_empty()
+                                    || self.query.order == Order::Stars
+                                {
                                     self.refresh = true;
                                 }
                             }
@@ -2136,6 +3055,9 @@ impl Widget for Gallery {
                             Reply::SharedImported(result) => match result {
                                 Ok((changed, messages)) => {
                                     imported |= changed;
+                                    if changed {
+                                        self.note_setup_import(cx);
+                                    }
                                     self.notices.extend(messages);
                                 }
                                 Err(error) => self.notices.push_back(imports::Notice::Error(
@@ -2147,6 +3069,9 @@ impl Widget for Gallery {
                                 match result {
                                     Ok((changed, messages)) => {
                                         imported |= changed;
+                                        if changed {
+                                            self.note_setup_import(cx);
+                                        }
                                         self.notices.extend(messages);
                                     }
                                     Err(e) => self.notices.push_back(imports::Notice::Error(
@@ -2212,9 +3137,14 @@ impl Widget for Gallery {
                             Reply::ViewerDeleted(sha, result) => {
                                 self.viewer_delete_reply(cx, sha, result)
                             }
+                            Reply::SearchPostLink(revision, result) => {
+                                self.receive_post_link(revision, result);
+                            }
                             reply @ (Reply::SubscriptionCount(..)
+                            | Reply::SubscriptionProgress(..)
                             | Reply::ExploreSites(..)
                             | Reply::ExplorePage(..)
+                            | Reply::ExploreTotals(..)
                             | Reply::ExploreGalleryFavorites(..)
                             | Reply::Pool(..)
                             | Reply::ExploreRelations(..)
@@ -2223,6 +3153,7 @@ impl Widget for Gallery {
                             | Reply::ExploreText(..)
                             | Reply::ExploreComments(..)
                             | Reply::ExploreDetailMedia(..)
+                            | Reply::ExploreTileVideo(..)
                             | Reply::ExploreThumb(..)) => self.explore_reply(cx, reply),
                             Reply::Subscriptions(tags, searches, message) => {
                                 self.saved_searches = searches;
@@ -2269,6 +3200,7 @@ impl Widget for Gallery {
                                 self.updated |= changed;
                             }
                             Reply::Preferences(prefs) => {
+                                self.trash.enabled = Some(prefs.trash_enabled);
                                 self.viewer_actions.keep_all = prefs.keep_all;
                                 self.favorites.has_sites = prefs.has_sites;
                                 self.settings.statistics = prefs.statistics;
@@ -2283,6 +3215,8 @@ impl Widget for Gallery {
                                 self.settings.cache_limit = prefs.cache_limit_gb;
                                 self.settings.video_skip = prefs.video_skip_seconds;
                                 self.post_favorites.auto_vote = prefs.auto_vote_on_favorite;
+                                self.setup_hints.explore_blacklist =
+                                    Some(prefs.blacklist.apply_to_explore);
                                 self.blacklist = prefs.blacklist.tags.into_iter().collect();
                                 if !self.ready {
                                     self.shortcuts_request(cx, settings::shortcuts::Job::Read);
@@ -2309,9 +3243,13 @@ impl Widget for Gallery {
                                 };
                                 let mode = std::mem::take(&mut self.page_mode);
                                 if mode == PageMode::Imported {
-                                    // Thumbnail replies still in flight refer to the old tile indices.
+                                    // Start a new generation for the imported page.
                                     self.revision = self.revision.wrapping_add(1);
                                     self.pending.clear();
+                                    if self.library_duplicates_pending {
+                                        self.library_duplicates_requested = false;
+                                        self.library_duplicates_pending = false;
+                                    }
                                     self.images.retain(|_, image| image.is_some());
                                     self.scroll = 0.;
                                 }
@@ -2320,6 +3258,7 @@ impl Widget for Gallery {
                                     .local_history
                                     .library
                                     .as_mut()
+                                    .or(self.library_navigation.library.as_mut())
                                     .unwrap_or(&mut self.files);
                                 self.total =
                                     Some(if page.files.is_empty() && mode != PageMode::Imported {
@@ -2332,7 +3271,127 @@ impl Widget for Gallery {
                                 self.loading = false;
                                 self.grid = None;
                             }
-                            Reply::OriginalPath(generation, result) => {
+                            Reply::LibrarySiteInfo(generation, result) => {
+                                if let Some(detail) = self
+                                    .detail
+                                    .as_mut()
+                                    .filter(|detail| detail.generation == generation)
+                                {
+                                    match result {
+                                        Ok(info) => {
+                                            detail.site_info = info;
+                                            self.update_viewer_info(cx);
+                                        }
+                                        Err(error) => gooncave_core::eprintln!(
+                                            "[developer] Could not load the saved site info: {error}"
+                                        ),
+                                    }
+                                }
+                            }
+                            Reply::LibraryPools(generation, result) => {
+                                if let Some(detail) = self
+                                    .detail
+                                    .as_mut()
+                                    .filter(|detail| detail.generation == generation)
+                                {
+                                    match result {
+                                        Ok(pools) => detail.sections.pools.items = pools,
+                                        Err(error) => gooncave_core::eprintln!(
+                                            "[developer] Could not load Library pools: {error}"
+                                        ),
+                                    }
+                                }
+                            }
+                            Reply::LibraryRelated(generation, result) => {
+                                if let Some(detail) = self
+                                    .detail
+                                    .as_mut()
+                                    .filter(|detail| detail.generation == generation)
+                                {
+                                    detail.sections.related.pending = false;
+                                    match result {
+                                        Ok(posts) => detail.sections.related.posts = posts,
+                                        Err(error) => gooncave_core::eprintln!(
+                                            "[developer] Could not load Library related posts: {error}"
+                                        ),
+                                    }
+                                }
+                            }
+                            Reply::LibraryRelatedThumb(generation, index, result) => {
+                                if let Some(detail) = self
+                                    .detail
+                                    .as_mut()
+                                    .filter(|detail| detail.generation == generation)
+                                {
+                                    detail.related_pending.remove(&index);
+                                    let texture = match result {
+                                        Ok(image) => Some(image.into_new_texture(cx)),
+                                        Err(error) => {
+                                            gooncave_core::eprintln!(
+                                                "[developer] Could not load a related thumbnail: {error}"
+                                            );
+                                            None
+                                        }
+                                    };
+                                    detail.sections.related.images.insert(index, texture);
+                                }
+                            }
+                            Reply::LibraryPost(generation, result) => {
+                                if let Some(detail) = self
+                                    .detail
+                                    .as_mut()
+                                    .filter(|detail| detail.generation == generation)
+                                {
+                                    detail.sections.pools.busy = false;
+                                    match result {
+                                        Ok(post) => self.open_library_neighbor(cx, *post, None),
+                                        Err(error) => {
+                                            self.notices.push_back(imports::Notice::Error(error))
+                                        }
+                                    }
+                                }
+                            }
+                            Reply::LibraryAsideFile(generation, token, result) => {
+                                self.library_aside_reply(cx, generation, token, result);
+                            }
+                            Reply::SourceText(generation, offline, result) => {
+                                if let Some(detail) = self
+                                    .detail
+                                    .as_mut()
+                                    .filter(|detail| detail.generation == generation)
+                                {
+                                    detail.source_text.retrying = false;
+                                    detail.source_text.result = Some(result);
+                                    if offline && !self.offline {
+                                        self.request_source_text(cx);
+                                    }
+                                }
+                            }
+                            Reply::LibraryComments(generation, offline, result) => {
+                                if let Some(detail) = self
+                                    .detail
+                                    .as_mut()
+                                    .filter(|detail| detail.generation == generation)
+                                {
+                                    detail.source_comments.retrying = false;
+                                    detail.source_comments.result = Some(result);
+                                    detail.source_comments_offline = offline;
+                                }
+                            }
+                            Reply::OriginalPath(OriginalTarget::Tile(token), id, result) => {
+                                let error = result.as_ref().err().cloned();
+                                let handled = self.library_video.reply(cx, &id, token, result);
+                                if !handled || error.is_some() {
+                                    self.request(
+                                        cx,
+                                        Request::ReleaseOriginal(OriginalTarget::Tile(token), id),
+                                    );
+                                }
+                                if let Some(error) = error.filter(|_| handled) {
+                                    self.notices.push_back(imports::Notice::Error(error));
+                                }
+                            }
+                            Reply::OriginalPath(OriginalTarget::Viewer(generation), _, result) => {
                                 if let Some(detail) =
                                     self.detail.as_mut().filter(|d| d.generation == generation)
                                 {
@@ -2341,8 +3400,10 @@ impl Widget for Gallery {
                                             self.request(cx, Request::Original(generation, path))
                                         }
                                         Err(error) => {
-                                            detail.failed = true;
-                                            detail.original_error = Some(error);
+                                            if self.offline || error != worker::OFFLINE_ORIGINAL {
+                                                detail.failed = true;
+                                                detail.original_error = Some(error);
+                                            }
                                             self.original_loading = None;
                                         }
                                     }
@@ -2357,6 +3418,12 @@ impl Widget for Gallery {
                                 {
                                     detail.video = Some(path);
                                 }
+                            }
+                            Reply::GridMotion(token, result) => {
+                                self.grid_motion_reply(cx, token, result)
+                            }
+                            Reply::GridMotionFrame(token, result) => {
+                                self.grid_motion_frame(cx, token, result)
                             }
                             Reply::Motion(generation, result) => {
                                 if self.original_loading == Some(generation) {
@@ -2405,8 +3472,8 @@ impl Widget for Gallery {
                                 self.error = Some(e);
                                 self.scanning = false;
                             }
-                            Reply::Thumb(_, i, image) => {
-                                self.pending.remove(&i);
+                            Reply::Thumb(_, name, image) => {
+                                self.pending.remove(&name);
                                 let texture = match image {
                                     Ok(data) => Some(data.into_new_texture(cx)),
                                     Err(e) => {
@@ -2416,15 +3483,7 @@ impl Widget for Gallery {
                                         None
                                     }
                                 };
-                                let library = self
-                                    .explore
-                                    .local_history
-                                    .library
-                                    .as_ref()
-                                    .unwrap_or(&self.files);
-                                if let Some(file) = library.get(i) {
-                                    self.images.insert(file.sha256.clone(), texture);
-                                }
+                                self.images.insert(name, texture);
                             }
                         }
                         self.area.redraw(cx);
@@ -2445,10 +3504,27 @@ impl Widget for Gallery {
             Event::MouseMove(e) if self.completion.hover(e.abs) => self.area.redraw(cx),
             _ if self.bulk.adding.is_some() => self.prompt_input(cx, event),
             Event::Scroll(e) if !self.chrome.drawer && !self.chrome.filters => {
+                let frame = self.area.rect(cx);
+                let edge = self.edge_frame(frame);
                 if let Some(detail) = &mut self.detail {
-                    let rect = detail
-                        .layout(self.area.rect(cx), &self.files[detail.index])
-                        .media;
+                    let horizontal = if e.modifiers.shift && e.scroll.x == 0. {
+                        e.scroll.y
+                    } else {
+                        e.scroll.x
+                    };
+                    if !detail.fullscreen && detail.sections.scroll(e.abs, horizontal) {
+                        e.handled_x.set(true);
+                        if e.modifiers.shift {
+                            e.handled_y.set(true);
+                        }
+                        self.area.redraw(cx);
+                        return;
+                    }
+                    let rect = if detail.fullscreen {
+                        edge
+                    } else {
+                        detail.layout(frame, &self.files[detail.index]).media
+                    };
                     if !detail.fullscreen && detail.zoom.scale == 1. && !e.modifiers.control {
                         detail.scroll += e.scroll.y;
                     } else {
@@ -2498,9 +3574,120 @@ impl Widget for Gallery {
         }
     }
     fn draw_walk(&mut self, cx: &mut Cx2d, _scope: &mut Scope, walk: Walk) -> DrawStep {
-        cx.begin_turtle(walk, Layout::default());
+        cx.begin_turtle(
+            walk,
+            Layout {
+                clip_y: !cfg!(target_os = "android"),
+                ..Layout::default()
+            },
+        );
         let frame = cx.turtle().rect();
+        #[cfg(target_os = "android")]
+        {
+            let insets = cx.display_context.safe_area_insets;
+            self.vertical_safe_insets = dvec2(insets.top, insets.bottom);
+        }
+        self.setup_hints.clear_frame();
+        self.video_bounds = None;
+        self.clear_library_star_frame();
+        self.offline_action = None;
+        self.offline_badge = None;
+        self.page_count = None;
+        self.chrome.notice = None;
+        #[cfg(target_os = "android")]
+        if let Some(view) = self.android_lock_view.clone() {
+            self.finish_grid_motion(cx, false);
+            self.clear_library_video(cx);
+            self.clear_explore_inline_video(cx);
+            self.schedule_library_star_clock(cx);
+            self.draw_android_lock(cx, frame, &view);
+            cx.end_turtle_with_area(&mut self.area);
+            return DrawStep::done();
+        }
+        let library_visible_or_under_detail =
+            self.main_page() || (self.detail.is_some() && !self.explore.open && !self.trash.open);
+        if !self.main_page() || self.settings.open || self.chrome.settings {
+            self.library_duplicates_requested = false;
+        }
+        if library_visible_or_under_detail && !self.settings.open {
+            self.library_video.begin_frame();
+        } else {
+            self.clear_library_video(cx);
+        }
+        self.begin_explore_inline_video_frame();
+        let motion_enabled = !tween::tween_ticker_ref(cx).reduced_motion;
+        let page = self.motion_page();
+        let (transform, leaving_transform, leaving_in_front) =
+            self.page_motion.advance(cx, page, frame, motion_enabled);
+        let moving = self.page_motion.moving();
+        if moving {
+            self.surface.color = Vec4f::from_u32(self.palette().page);
+            self.surface.draw_abs(cx, frame);
+        }
+        let settings_clip = moving
+            && matches!(page, page_motion::Page::Settings(_))
+            && frame.size.x >= chrome::WIDE;
+        if settings_clip {
+            let sidebar = chrome::menu_width(frame.size.x);
+            cx.push_clip_rect(chrome::rect(
+                frame.pos + dvec2(sidebar, 0.),
+                frame.size.x - sidebar,
+                frame.size.y,
+            ));
+        }
+        if moving && !leaving_in_front {
+            self.page_motion.draw_leaving(cx, &leaving_transform);
+        }
+        let fade = if leaving_in_front {
+            None
+        } else {
+            self.page_motion.begin_fade(cx)
+        };
+        if fade.is_some() {
+            cx.begin_turtle(
+                Walk {
+                    abs_pos: Some(frame.pos),
+                    width: Size::Fixed(frame.size.x),
+                    height: Size::Fixed(frame.size.y),
+                    ..Default::default()
+                },
+                Layout::flow_overlay(),
+            );
+        }
+        let mut list = self.page_motion.list.take().unwrap_or_else(|| DrawList2d::new(cx));
+        list.begin_always(cx);
+        list.set_view_transform_self_only(cx, &transform);
+        self.page_motion.recording = true;
         self.draw_page(cx, frame);
+        self.page_motion.recording = false;
+        list.end(cx);
+        list.set_view_transform(cx, &transform);
+        self.page_motion.list = Some(list);
+        if let Some(fade) = fade {
+            cx.end_turtle();
+            self.page_motion.end_fade(cx, &mut self.page_fade, fade);
+        }
+        if moving && leaving_in_front {
+            let fade = self.page_motion.begin_fade(cx);
+            self.page_motion.draw_leaving(cx, &leaving_transform);
+            if let Some(fade) = fade {
+                self.page_motion.end_fade(cx, &mut self.page_fade, fade);
+            }
+        }
+        if settings_clip {
+            cx.pop_clip_rect();
+        }
+        self.draw_motion_shell(cx, frame);
+        self.draw_page_hero(cx, frame);
+        self.finish_grid_motion(cx, motion_enabled);
+        self.finish_explore_inline_video_frame(cx);
+        if !self.chrome.drawer {
+            self.library_video.finish_frame(cx);
+        }
+        self.schedule_library_star_clock(cx);
+        if self.offline_action.is_none() {
+            self.offline_action_focused = false;
+        }
         self.draw_update_dialog(cx, frame);
         cx.end_turtle_with_area(&mut self.area);
         DrawStep::done()
@@ -2513,6 +3700,10 @@ impl Gallery {
             self.worker = Some(Worker::start(cx));
         }
         self.chrome.wave_frame = NextFrame::default();
+        if self.offline_query_dirty && self.detail.is_none() && !self.trash.open {
+            self.offline_query_dirty = false;
+            self.search(cx, self.query.clone());
+        }
         if self.welcome_open() {
             if self.ready {
                 self.draw_welcome(cx, frame);
@@ -2591,12 +3782,18 @@ impl Gallery {
             ) = previous;
             return;
         }
+        let edge = self.edge_frame(frame);
         if let Some(detail) = &mut self.detail {
             let video = detail.video.is_some();
             let layout = detail.layout(frame, &self.files[detail.index]);
+            let picture_frame = if detail.fullscreen {
+                edge
+            } else {
+                layout.media
+            };
             layout.draw_background(
                 cx,
-                frame,
+                edge,
                 colors,
                 &mut self.surface,
                 &mut self.account_card_surface,
@@ -2609,7 +3806,23 @@ impl Gallery {
                         .media,
                 );
                 let mut pos = layout.media.pos + dvec2(0., layout.media.size.y + 16.);
+                let mut sections = std::mem::take(&mut detail.sections);
+                pos.y = sections.draw(self, cx, pos.x, pos.y, layout.media.size.x);
+                self.detail.as_mut().unwrap().sections = sections;
+                self.load_library_related_thumbnails(cx);
+                let mut source_text =
+                    std::mem::take(&mut self.detail.as_mut().unwrap().source_text);
+                let next_y = if self.welcome.appearance.shows(Section::Description) {
+                    source_text.draw(self, cx, pos.x, pos.y, layout.media.size.x)
+                } else {
+                    pos.y
+                };
+                let detail = self.detail.as_mut().unwrap();
+                detail.source_text = source_text;
+                detail.source_text_height = next_y - pos.y;
+                pos.y = next_y;
                 detail.tags_height = if self.welcome.appearance.shows(Section::Tags) {
+                    let form = detail.tag_form(layout.media);
                     tags::draw(
                         cx,
                         colors,
@@ -2621,7 +3834,7 @@ impl Gallery {
                         &mut self.user_round_icon,
                         &mut self.pencil_icon,
                         &mut self.refresh_icon,
-                        tags::Form::new(layout.media),
+                        form,
                         &mut self.empty_label,
                         pos,
                         layout.media.size.x,
@@ -2633,30 +3846,56 @@ impl Gallery {
                 } else {
                     0.
                 };
+                pos.y += detail.tags_height;
+                let show_comments = self.welcome.appearance.shows(Section::Comments);
+                let request_comments = show_comments
+                    && !detail.source_comments.retrying
+                    && (detail.source_comments.result.is_none()
+                        || (detail.source_comments_offline && !self.offline))
+                    && explore::detail::comments_near_screen(pos.y, frame);
+                if request_comments {
+                    self.request_library_comments(cx);
+                }
+                let detail = self.detail.as_mut().unwrap();
+                let mut comments = std::mem::take(&mut detail.source_comments);
+                let end = if show_comments {
+                    comments.draw(self, cx, pos.x, pos.y, layout.media.size.x, self.offline)
+                } else {
+                    pos.y
+                };
+                let detail = self.detail.as_mut().unwrap();
+                detail.source_comments = comments;
+                detail.source_comments_height = end - pos.y;
+                pos.y = end;
+                let info_start = pos.y;
                 if !detail.info.is_empty() {
-                    pos.y += detail.tags_height;
                     self.info_title
                         .draw_abs(cx, pos + dvec2(0., 4.), "FILE INFO");
                     pos.y += 37.4;
                     for (label, value) in &detail.info {
                         self.info_label.draw_abs(cx, pos, label);
-                        let width = self
-                            .info_label
-                            .layout(cx, 0., 0., None, false, Align::default(), label)
-                            .size_in_lpxs
-                            .width;
-                        self.info_value
-                            .draw_abs(cx, pos + dvec2(width as f64 + 4., 0.), value);
-                        pos.y += 20.;
+                        let indent = tags::measure(cx, &mut self.info_label, label) + 4.;
+                        let width = (layout.media.size.x - indent).max(1.);
+                        let lines = chrome::notice_lines(value, width, |line| {
+                            tags::measure(cx, &mut self.info_value, line)
+                        });
+                        for line in lines {
+                            self.info_value.draw_abs(cx, pos + dvec2(indent, 0.), line);
+                            pos.y += 20.;
+                        }
                     }
                 }
+                detail.info_height = pos.y - info_start;
             }
+            let detail = self.detail.as_mut().unwrap();
             if video {
+                let (bounds, _) = detail.pull.picture(cx, picture_frame, detail.fullscreen, frame.size.y);
+                self.video_bounds = Some(bounds);
                 self.surface.color = Vec4f::from_u32(0x000000ff);
-                self.surface.draw_abs(cx, layout.media);
+                self.surface.draw_abs(cx, bounds);
             } else if let Some((texture, size)) = &detail.image {
                 self.picture.draw_vars.set_texture(0, texture);
-                let fitted = detail.zoom.fit(layout.media, *size);
+                let fitted = detail.zoom.fit(picture_frame, *size);
                 self.picture.border_radius =
                     if !detail.fullscreen && (fitted.size.x - layout.media.size.x).abs() < 0.5 {
                         8.
@@ -2667,7 +3906,7 @@ impl Gallery {
                     detail
                         .pull
                         .picture(cx, fitted, detail.fullscreen, frame.size.y);
-                let clip = if moving { frame } else { layout.media };
+                let clip = if moving { edge } else { picture_frame };
                 cx.begin_turtle(
                     Walk {
                         abs_pos: Some(clip.pos),
@@ -2677,7 +3916,9 @@ impl Gallery {
                     },
                     Layout::default(),
                 );
-                self.picture.draw_abs(cx, picture);
+                if !self.page_motion.hero_active() {
+                    self.picture.draw_abs(cx, picture);
+                }
                 cx.end_turtle();
             } else {
                 let pos = layout.media.pos + dvec2(PADDING, HEADER_HEIGHT);
@@ -2719,16 +3960,51 @@ impl Gallery {
                     self.bar_text.color = ink;
                     self.detail.as_mut().unwrap().retry_original = Some(retry);
                 } else {
-                    self.message.draw_abs(cx, pos, "Loading…");
+                    if let Some(texture) = self.page_motion.hero_texture() {
+                        if !self.page_motion.hero_active() {
+                            let file = &self.files[detail.index];
+                            if let Some((width, height)) = file.width.zip(file.height) {
+                                let fitted = detail.zoom.fit(picture_frame, dvec2(width as f64, height as f64));
+                                self.picture.draw_vars.set_texture(0, texture);
+                                self.picture.border_radius =
+                                    if !detail.fullscreen && (fitted.size.x - layout.media.size.x).abs() < 0.5 { 8. } else { 0. };
+                                cx.begin_turtle(
+                                    Walk {
+                                        abs_pos: Some(picture_frame.pos),
+                                        width: Size::Fixed(picture_frame.size.x),
+                                        height: Size::Fixed(picture_frame.size.y),
+                                        ..Default::default()
+                                    },
+                                    Layout::default(),
+                                );
+                                self.picture.draw_abs(cx, fitted);
+                                cx.end_turtle();
+                            }
+                        }
+                    } else if !self.page_motion.hero_active() {
+                        self.message.draw_abs(cx, pos, "Loading…");
+                    }
                     if self.original_loading != Some(detail.generation) {
                         let id = detail.file_id.clone();
                         let generation = detail.generation;
                         self.original_loading = Some(generation);
-                        self.request(cx, Request::ResolveOriginal(generation, id));
+                        self.request(
+                            cx,
+                            Request::ResolveOriginal(
+                                OriginalTarget::Viewer(generation),
+                                id,
+                                self.offline,
+                            ),
+                        );
                     }
                 }
             }
             let mut overlay = video.then(|| self.begin_video_overlay(cx));
+            if layout.back.is_some() {
+                let sides = self.library_sides();
+                let id = self.detail.as_ref().map(|detail| detail.file_id.clone());
+                self.draw_nav_arrows(cx, layout.media, sides, video, id.as_deref());
+            }
             self.draw_media_buttons(cx, layout);
             self.draw_viewer_actions(cx, frame);
             if self.detail.as_ref().is_some_and(|d| d.sources.is_some()) {
@@ -2758,40 +4034,60 @@ impl Gallery {
             return;
         }
 
-        let rect = Rect {
-            pos: frame.pos + dvec2(PADDING, HEADER_HEIGHT),
-            size: frame.size - dvec2(PADDING * 2., HEADER_HEIGHT + PADDING),
-        };
         let rect = if !self.trash.open {
             self.layout_filters(cx, frame)
         } else {
-            rect
+            self.surface.color = Vec4f::from_u32(self.palette().page);
+            self.surface.draw_abs(cx, frame);
+            let top = frame.pos + dvec2(PADDING, PADDING);
+            let width = frame.size.x - PADDING * 2.;
+            let header = self.draw_trash_header(cx, top, width);
+            Rect {
+                pos: top + dvec2(0., header),
+                size: dvec2(width, frame.size.y - PADDING * 2. - header),
+            }
         };
         // Makepad's Sdf2d.box draws a radius twice the value passed to DrawImage.
-        self.picture.border_radius = if self.trash.open { 0. } else { 8. };
+        self.picture.border_radius = if self.trash.open { 6. } else { 8. };
         if self.grid_width != rect.size.x || self.grid.is_none() {
             if let Some(mut grid) = Grid::new(
                 rect.size.x,
                 GAP,
                 if self.trash.open { 1 } else { self.max_columns },
             ) {
-                for file in &self.files {
-                    if self.trash.open {
+                self.library_stack_members.clear();
+                if self.trash.open {
+                    for _ in &self.files {
                         grid.append_height(trash::ROW);
-                    } else {
-                        grid.append(file.thumb_path.as_ref().and(file.width.zip(file.height)));
+                    }
+                } else {
+                    for stack in self.library_stacks.stacks(&self.files) {
+                        let file = &self.files[stack.anchor];
+                        grid.append_at(stack.anchor, file.width.zip(file.height));
+                        if stack.members.len() > 1 {
+                            self.library_stack_members
+                                .insert(stack.anchor, stack.members);
+                        }
                     }
                 }
                 self.grid = Some(grid);
                 self.grid_width = rect.size.x;
             }
         }
+        if !self.trash.open && !self.files.is_empty() && !self.library_duplicates_requested {
+            self.library_duplicates_requested = true;
+            self.library_duplicates_pending = true;
+            self.request(cx, Request::LibraryDuplicateGroups(self.revision));
+        }
         if self.updated && !self.trash.open && !self.loading && self.error.is_none() {
             self.updated = false;
             if self.files.len() < PAGE_SIZE {
                 self.page_mode = PageMode::Scan;
                 self.loading = true;
-                self.request(cx, Request::Page(self.revision, self.query.clone(), 0));
+                self.request(
+                    cx,
+                    Request::Page(self.revision, self.query.clone(), 0, self.offline),
+                );
             } else {
                 self.refresh = true;
             }
@@ -2801,8 +4097,26 @@ impl Gallery {
         } else {
             self.grid.as_ref().map_or(0., Grid::height) + 96.
         };
+        let tip = (!self.trash.open
+            && self.error.is_none()
+            && self.total.is_some_and(|count| self.files.len() >= count)
+            && self.setup_sources_tip())
+        .then(|| {
+            let width = rect.size.x;
+            let grid_end = if self.files.is_empty() {
+                content_height
+            } else {
+                self.grid.as_ref().map_or(0., Grid::height)
+            };
+            let y = grid_end + 16.;
+            let height = self.setup_tip_height(cx, setup_hint::Tip::Sources, width);
+            (y, height)
+        });
         let bottom = (content_height - rect.size.y).max(0.);
-        self.scroll = self.scroll.clamp(0., bottom);
+        let visual_end = tip.map_or(content_height, |(top, height)| {
+            (top + height + 96.).max(content_height)
+        });
+        self.scroll = self.scroll.clamp(0., (visual_end - rect.size.y).max(0.));
         let mut rect = rect;
         self.grid_scroll = if !self.trash.open {
             self.chrome.scroll_page(frame, &mut rect, self.scroll)
@@ -2810,96 +4124,123 @@ impl Gallery {
             self.scroll
         };
         self.viewport = rect;
-        let visible: Vec<_> = self
-            .grid
-            .iter()
-            .flat_map(|grid| grid.visible(self.grid_scroll, self.grid_scroll + rect.size.y))
-            .filter(|tile| !self.viewer_file_hidden(tile.index))
-            .copied()
-            .collect();
+        let clip = self.scroll_clip(frame, rect, !self.trash.open && self.chrome.header_hidden());
+        if !self.trash.open {
+            let top = self.grid_scroll;
+            let bottom = top + rect.size.y;
+            let sources: Vec<_> = self
+                .grid
+                .iter()
+                .flat_map(|grid| {
+                    grid.visible(
+                        (top - grid_motion::MARGIN).max(0.),
+                        bottom + grid_motion::MARGIN,
+                    )
+                })
+                .filter_map(|tile| {
+                    let file = self.files.get(tile.index)?;
+                    if self.library_video.has_entry(&file.id) {
+                        return None;
+                    }
+                    grid_motion::library_source(file)
+                })
+                .collect();
+            for source in sources {
+                self.grid_motion.observe(source);
+            }
+            // React's masonry keeps two extra tiles in each lane around its viewport.
+            const VIDEO_OVERSCAN: usize = 2;
+            let files = &self.files;
+            let nearby = self
+                .grid
+                .iter()
+                .flat_map(|grid| {
+                    grid.nearby(
+                        self.grid_scroll,
+                        self.grid_scroll + rect.size.y,
+                        VIDEO_OVERSCAN,
+                    )
+                })
+                .filter_map(|tile| files.get(tile.index).map(|file| file.id.as_str()));
+            for (id, token) in self.library_video.retain(cx, nearby) {
+                self.request(
+                    cx,
+                    Request::ReleaseOriginal(OriginalTarget::Tile(token), id),
+                );
+            }
+        }
+        let visible: Vec<_> = self.grid_tiles_in(clip).copied().collect();
         if !self.trash.open {
             self.draw_selection_layer(cx, &visible)
         }
         cx.begin_turtle(
             Walk {
-                abs_pos: Some(rect.pos),
-                width: Size::Fixed(rect.size.x.max(0.)),
-                height: Size::Fixed(rect.size.y.max(0.)),
+                abs_pos: Some(clip.pos),
+                width: Size::Fixed(clip.size.x.max(0.)),
+                height: Size::Fixed(clip.size.y.max(0.)),
                 ..Default::default()
             },
             Layout::default(),
         );
         if self.grid.is_some() {
             if self.total.is_some() || self.error.is_some() {
-                let hashes: HashSet<_> = visible
+                let thumbnails: HashSet<_> = visible
                     .iter()
-                    .map(|t| self.files[t.index].sha256.as_str())
+                    .filter_map(|tile| self.files[tile.index].thumb_path.as_deref())
                     .collect();
-                self.images.retain(|hash, _| hashes.contains(hash.as_str()));
+                self.images
+                    .retain(|name, _| thumbnails.contains(name.as_str()));
             }
             let limit = visible.len();
+            let now = chrono::Utc::now();
             for tile in visible {
-                let r = Rect {
-                    pos: rect.pos + dvec2(tile.x, tile.y - self.grid_scroll),
-                    size: dvec2(tile.width, tile.height),
-                };
+                let r = self.grid_tile_bounds(&tile);
                 let r = if self.trash.open {
                     self.draw_trash_row(cx, r, tile.index);
                     Rect {
-                        pos: r.pos,
-                        size: dvec2(trash::ROW, trash::ROW),
+                        pos: r.pos + dvec2(trash::ROW_INSET, trash::THUMB_TOP),
+                        size: dvec2(trash::THUMB, trash::THUMB),
                     }
                 } else {
                     r
                 };
-                if let Some(Some(image)) = self.images.get(&self.files[tile.index].sha256) {
+                let name = self.files[tile.index].thumb_path.as_ref();
+                if let Some(image) = name.and_then(|name| self.images.get(name)?.as_ref()) {
                     draw_thumbnail(cx, &mut self.picture, image, r);
+                } else if let Some(name) = name {
+                    self.placeholder.draw_abs(cx, r);
+                    if self.pending.len() < limit
+                        && !self.images.contains_key(name)
+                        && self.pending.insert(name.clone())
+                    {
+                        self.request(cx, Request::Thumb(self.revision, name.clone()));
+                    }
+                } else if !self.trash.open {
+                    self.draw_library_no_preview(cx, r, tile.index);
                 } else {
                     self.placeholder.draw_abs(cx, r);
-                    if let Some(name) = &self.files[tile.index].thumb_path {
-                        if self.pending.len() < limit
-                            && !self.images.contains_key(&self.files[tile.index].sha256)
-                            && self.pending.insert(tile.index)
-                        {
-                            self.request(
-                                cx,
-                                Request::Thumb(self.revision, tile.index, name.clone()),
-                            );
-                        }
-                    }
                 }
                 if !self.trash.open {
-                    self.media_badge(cx, r, tile.index);
+                    let file = &self.files[tile.index];
+                    let inline = file.media_type.as_deref() == Some("VIDEO")
+                        && file.thumb_path.is_some()
+                        && self.draw_library_video(cx, r, tile.index);
+                    if !self.library_video.has_entry(&self.files[tile.index].id) {
+                        if let Some(source) = grid_motion::library_source(&self.files[tile.index]) {
+                            self.grid_motion.draw(cx, &source, r, &mut self.picture);
+                        }
+                    }
+                    self.draw_library_badges(cx, r, tile.index);
+                    self.draw_library_duration(cx, r, tile.index, inline);
+                    self.draw_library_sources(cx, r, tile.index);
+                    self.draw_library_star(cx, r, tile.index, now, inline);
                 }
                 if !self.trash.open && self.selection.ids.contains(&self.files[tile.index].id) {
                     self.selected_check(cx, r, tile.index);
-                } else if self.trash.selected == Some(tile.index) {
-                    self.placeholder.draw_abs(
-                        cx,
-                        Rect {
-                            pos: r.pos,
-                            size: dvec2(36., 36.),
-                        },
-                    );
-                    self.message.draw_abs(cx, r.pos + dvec2(8., 6.), "✓");
                 }
             }
-            if self.ready
-                && self.error.is_none()
-                && !self.loading
-                && !self.refresh
-                && (self.total.is_none() || self.scroll >= bottom)
-                && self.total.is_none_or(|n| self.files.len() < n)
-            {
-                self.loading = true;
-                self.request(
-                    cx,
-                    if self.trash.open {
-                        Request::TrashPage(self.revision, self.files.len())
-                    } else {
-                        Request::Page(self.revision, self.query.clone(), self.files.len())
-                    },
-                );
+            if self.total.is_none() || self.scroll >= bottom {
+                self.request_library_page(cx);
             }
         }
         if self.files.is_empty() && !self.trash.open {
@@ -2907,20 +4248,41 @@ impl Gallery {
             self.empty_text.color = Vec4f::from_u32(self.palette().muted_foreground);
             self.draw_empty(cx, rect, frame);
             self.empty_text.color = old_text;
-        } else if let Some(e) = &self.error {
+        } else if let Some(e) = self.error.as_ref().filter(|_| !self.trash.open) {
             self.message.draw_abs(cx, rect.pos, e);
         } else if self.files.is_empty() && self.trash.open {
+            let old_color = self.message.color;
+            self.message.color = Vec4f::from_u32(self.palette().muted_foreground);
             self.message.draw_abs(
                 cx,
-                rect.pos,
+                rect.pos + dvec2(trash::ROW_INSET, trash::THUMB_TOP),
                 if self.loading {
                     "Loading…"
                 } else {
                     "The trash is empty."
                 },
             );
+            self.message.color = old_color;
         }
 
+        if let Some((top, height)) = tip {
+            self.draw_setup_tip(
+                cx,
+                setup_hint::Tip::Sources,
+                Rect {
+                    pos: rect.pos + dvec2(0., top - self.grid_scroll),
+                    size: dvec2(rect.size.x, height),
+                },
+                rect,
+            );
+        }
+        let grid_end = self.grid.as_ref().map_or(0., Grid::height);
+        let gap = if self.trash.open { 12. } else { 16. };
+        let top = rect.pos.y + grid_end + gap - self.grid_scroll;
+        self.draw_library_footer(cx, rect, frame, top);
+        self.draw_trash_footer(cx, rect, frame, top);
+        self.draw_trash_focus(cx);
+        self.draw_library_refresh(cx, frame);
         cx.end_turtle();
         if !self.trash.open {
             self.chrome_draw(cx, frame);

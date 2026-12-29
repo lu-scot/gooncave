@@ -95,6 +95,19 @@ const PRIVACY: &str = "https://lu-scot.github.io/gooncave/privacy.html";
 const LOGO: &str = "https://www.instagram.com/laskystar/";
 const INSPIRATION: &str = "https://github.com/clynamic/e1547";
 
+fn root_control(action: Action) -> Option<(u64, &'static str)> {
+    let (index, label) = if action == Action::Update {
+        (ITEMS.len(), "Update available")
+    } else {
+        let index = ITEMS.iter().position(|item| item.action == action)?;
+        (index, ITEMS[index].label)
+    };
+    Some((
+        live_id!(settings_root_control).0.wrapping_add(index as u64),
+        label,
+    ))
+}
+
 #[derive(Default)]
 pub(super) struct Root {
     scroll: f64,
@@ -168,13 +181,135 @@ impl Root {
 }
 
 impl Gallery {
+    pub(in crate::app) fn at_settings_root(&self) -> bool {
+        self.settings.open
+            && !self.settings.appearance
+            && !self.settings.shortcuts.open
+            && !self.settings.report.open
+            && !self.settings.file_sources.open
+            && !self.settings.backup.open
+            && !self.settings.matching.open
+            && !self.settings.extra
+    }
+
+    fn settings_root_visible(&self) -> bool {
+        self.at_settings_root() && !self.chrome.drawer
+    }
+
+    pub(in crate::app) fn settings_root_semantics(
+        &self,
+        out: &mut Vec<(u64, Option<u64>, makepad_platform::a11y_tree::Node)>,
+    ) {
+        use makepad_platform::{
+            a11y,
+            a11y_tree::{Actions, Node, Role, States},
+        };
+        if !self.settings_root_visible() {
+            return;
+        }
+        let root = &self.settings.root;
+        for &(bounds, action) in &root.rows {
+            let Some((key, label)) = root_control(action) else {
+                continue;
+            };
+            let bounds = bounds.clip((root.viewport.pos, root.viewport.pos + root.viewport.size));
+            if bounds.size.x <= 0. || bounds.size.y <= 0. {
+                continue;
+            }
+            out.push((
+                key,
+                None,
+                Node {
+                    role: Role::Button,
+                    name: label.into(),
+                    bounds: a11y::semantic_rect(bounds),
+                    states: States::FOCUSABLE
+                        | if root.focused == Some(action) {
+                            States::FOCUSED
+                        } else {
+                            States::empty()
+                        },
+                    actions: Actions::PRESS | Actions::FOCUS,
+                    ..Default::default()
+                },
+            ));
+        }
+        for (i, &(bounds, url)) in root.links.iter().enumerate() {
+            let bounds = bounds.clip((root.viewport.pos, root.viewport.pos + root.viewport.size));
+            if bounds.size.x <= 0. || bounds.size.y <= 0. {
+                continue;
+            }
+            let label = match url {
+                DONATE => "Donate",
+                PRIVACY => "Privacy policy",
+                LOGO => "laskystar",
+                INSPIRATION => "e1547",
+                _ => continue,
+            };
+            out.push((
+                live_id!(settings_footer_link).0.wrapping_add(i as u64),
+                None,
+                Node {
+                    role: Role::Link,
+                    name: label.into(),
+                    bounds: a11y::semantic_rect(bounds),
+                    states: States::FOCUSABLE,
+                    actions: Actions::PRESS,
+                    ..Default::default()
+                },
+            ));
+        }
+    }
+
+    pub(in crate::app) fn settings_root_action(
+        &mut self,
+        cx: &mut Cx,
+        request: &makepad_platform::a11y_tree::ActionRequest,
+    ) -> makepad_platform::a11y_tree::ActionResult {
+        use makepad_platform::a11y_tree::{ActionResult, Actions};
+        if !self.settings_root_visible() {
+            return ActionResult::Unhandled;
+        }
+        let Some(key) = cx.a11y.action_part_key(request.node) else {
+            return ActionResult::Unhandled;
+        };
+        let root = &mut self.settings.root;
+        if let Some(action) = root.rows.iter().find_map(|&(bounds, action)| {
+            let clipped = bounds.clip((root.viewport.pos, root.viewport.pos + root.viewport.size));
+            (clipped.size.x > 0.
+                && clipped.size.y > 0.
+                && root_control(action).is_some_and(|(id, _)| id == key))
+            .then_some(action)
+        }) {
+            match request.action {
+                Actions::PRESS => cx.action(action),
+                Actions::FOCUS => {
+                    root.focused = Some(action);
+                    cx.set_key_focus(self.area);
+                }
+                _ => return ActionResult::Unhandled,
+            }
+            self.area.redraw(cx);
+            return ActionResult::Handled;
+        }
+        if request.action == Actions::PRESS {
+            if let Some((_, url)) = root.links.iter().enumerate().find_map(|(i, link)| {
+                (live_id!(settings_footer_link).0.wrapping_add(i as u64) == key).then_some(*link)
+            }) {
+                cx.open_url(url, OpenUrlInPlace::No);
+                return ActionResult::Handled;
+            }
+        }
+        ActionResult::Unhandled
+    }
+
     pub(in crate::app) fn settings_root_input(&mut self, cx: &mut Cx, event: &Event) {
         let hit = event.hits(cx, self.area);
         if let Hit::FingerUp(e) = &hit {
             if e.is_over
                 && e.device.is_primary_hit()
                 && (e.abs - e.abs_start).length() < AXIS_THRESHOLD
-                && self.update_notice_tap(cx, e.abs)
+                && (self.update_notice_tap(cx, e.abs) || self.setup_tip_tap(cx, e.abs))
             {
                 return;
             }
@@ -295,8 +430,8 @@ impl Gallery {
         };
         let width = (available - gutter).max(0.);
         let content_width = (width - 94.).max(1.);
-        let description_size = self.empty_label.text_style.font_size;
-        self.empty_label.text_style.font_size *= 0.98;
+        let counter_size = self.counter.text_style.font_size;
+        self.counter.text_style.font_size = self.empty_label.text_style.font_size;
         let mut content = rect(start, dvec2(width, page.size.y));
         let full_scroll = self.chrome.scroll_page(page, &mut content, root.scroll);
         let y = content.pos.y - full_scroll;
@@ -324,11 +459,17 @@ impl Gallery {
         );
         root.menu =
             (!wide && heading_visible).then(|| rect(dvec2(start.x - 4., head_y), dvec2(40., 44.)));
+        let edge = self.edge_frame(frame);
+        let mut drawing_viewport = root.viewport;
+        if !heading_visible {
+            drawing_viewport.pos.y = edge.pos.y;
+        }
+        drawing_viewport.size.y = (edge.pos.y + edge.size.y - drawing_viewport.pos.y).max(0.);
         cx.begin_turtle(
             Walk {
-                abs_pos: Some(root.viewport.pos),
-                width: Size::Fixed(root.viewport.size.x),
-                height: Size::Fixed(root.viewport.size.y),
+                abs_pos: Some(drawing_viewport.pos),
+                width: Size::Fixed(drawing_viewport.size.x),
+                height: Size::Fixed(drawing_viewport.size.y),
                 ..Default::default()
             },
             Layout::default(),
@@ -351,14 +492,14 @@ impl Gallery {
             }));
         for (index, (id, label, description, action)) in entries.enumerate() {
             let lines = chrome::notice_lines(description, content_width, |s| {
-                measure(cx, &mut self.empty_label, s)
+                measure(cx, &mut self.counter, s)
             });
             let height = ROW_PAD * 2. + LABEL_HEIGHT + DESCRIPTION_HEIGHT * lines.len() as f64;
             let row = rect(dvec2(start.x, row_y), dvec2(width, height));
             root.rows.push((row, action));
             row_y += height + if id.is_none() { 16. } else { ROW_GAP };
-            if row.pos.y + row.size.y < root.viewport.pos.y
-                || row.pos.y > root.viewport.pos.y + root.viewport.size.y
+            if row.pos.y + row.size.y < drawing_viewport.pos.y
+                || row.pos.y > drawing_viewport.pos.y + drawing_viewport.size.y
             {
                 continue;
             }
@@ -416,9 +557,9 @@ impl Gallery {
             self.bar_text.color = Vec4f::from_u32(colors.foreground);
             self.bar_text
                 .draw_abs(cx, row.pos + dvec2(49., ROW_PAD), label);
-            self.empty_label.color = Vec4f::from_u32(colors.muted_foreground);
+            self.counter.color = Vec4f::from_u32(colors.muted_foreground);
             for (i, line) in lines.iter().enumerate() {
-                self.empty_label.draw_abs(
+                self.counter.draw_abs(
                     cx,
                     row.pos
                         + dvec2(
@@ -429,8 +570,8 @@ impl Gallery {
                 );
             }
         }
+        self.counter.text_style.font_size = counter_size;
         self.settings_footer(cx, &mut root, start.x, row_y + 10., width);
-        self.empty_label.text_style.font_size = description_size;
         cx.end_turtle();
         root.overflow = (row_y + FOOTER_SPACE + root.scroll - page.pos.y - page.size.y).max(0.);
         if root.scroll > root.overflow {
@@ -474,11 +615,12 @@ impl Gallery {
                 self.draw_update_dot(cx, top + dvec2(20., 8.), colors.primary);
             }
             self.heading.color = Vec4f::from_u32(colors.primary);
-            self.heading.draw_abs(
-                cx,
-                top + dvec2(if wide { 44. } else { 40. }, -2.),
-                "Settings",
-            );
+            let title_pos = top + dvec2(if wide { 44. } else { 40. }, -2.);
+            self.heading.draw_abs(cx, title_pos, "Settings");
+            if self.offline {
+                let width = measure(cx, &mut self.heading, "Settings");
+                self.draw_offline_badge(cx, dvec2(title_pos.x + width + 8., head_y + 11.));
+            }
         }
         self.chrome.settings_root_notice = true;
         self.draw_navigation(cx, frame, Some(4));
