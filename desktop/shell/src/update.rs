@@ -4,10 +4,10 @@
 use super::*;
 use futures_util::StreamExt;
 use gooncave_core::{app_update::Updater, eprintln};
-use zbus::zvariant::{OwnedObjectPath, OwnedValue, Value as Variant};
+use zbus::{OwnedObjectPath, OwnedVariant, Variant};
 
 type Options = HashMap<&'static str, Variant<'static>>;
-type Info = HashMap<String, OwnedValue>;
+type Info = HashMap<String, OwnedVariant>;
 
 #[zbus::proxy(
     interface = "org.freedesktop.portal.Flatpak",
