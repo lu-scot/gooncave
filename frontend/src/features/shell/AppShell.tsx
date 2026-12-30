@@ -68,10 +68,11 @@ export function useAppShellContext() {
 export function AppShell() {
   const profile = useDeviceProfile();
   if (profile.isPending) return <div className="container page-shell" role="status">Opening your library…</div>;
-  if (profile.isError) return (
+  // Back from the background a new read can fail while the server restarts: the library stays open.
+  if (!profile.data) return (
     <div className="container page-shell">
       <h1 className="page-title">Library unavailable</h1>
-      <p role="alert">{profile.error.message} Check free disk space and folder permissions.</p>
+      <p role="alert">{profile.error?.message} Check free disk space and folder permissions.</p>
       <button className="btn btn-primary" type="button" onClick={() => void profile.refetch()}>Open library again</button>
     </div>
   );

@@ -254,7 +254,7 @@ pub(crate) async fn remembered(
     post: Post,
     raw: String,
 ) -> Option<Remote> {
-    let key = site.map(|site| format!("look:{}:{raw}", site.id));
+    let key = site.map(|site| look_key(&site.id, &raw));
     if let (Some(key), Some(width), Some(height)) = (&key, post.width, post.height) {
         if let Some((hash, signature)) = kept_look(db, key).await {
             return Some(Remote {
@@ -280,15 +280,42 @@ pub(crate) async fn remembered(
     Some(remote)
 }
 
+fn look_key(site: &str, raw: &str) -> String {
+    format!("look:{site}:{raw}")
+}
+
+/// The hash and samples kept for each of `pictures`, a site's id and a preview address.
+pub(crate) async fn kept_looks(
+    db: &Database,
+    pictures: Vec<(String, String)>,
+) -> Result<HashMap<(String, String), (String, Vec<u8>)>> {
+    let keys = pictures
+        .iter()
+        .map(|(site, raw)| look_key(site, raw))
+        .collect();
+    let kept = cache::get_all(db, keys).await?;
+    Ok(pictures
+        .into_iter()
+        .filter_map(|(site, raw)| {
+            let look = read_look(kept.get(&look_key(&site, &raw))?)?;
+            Some(((site, raw), look))
+        })
+        .collect())
+}
+
 async fn kept_look(db: &Database, key: &str) -> Option<(String, Vec<u8>)> {
     let entry = cache::get(db, key)
         .await
         .map_err(|error| eprintln!("[developer] Cannot read a kept picture comparison: {error}"))
         .ok()??;
-    if entry.bytes.len() != HASH_LENGTH + LOOK_SAMPLES {
+    read_look(&entry.bytes)
+}
+
+fn read_look(bytes: &[u8]) -> Option<(String, Vec<u8>)> {
+    if bytes.len() != HASH_LENGTH + LOOK_SAMPLES {
         return None;
     }
-    let (hash, signature) = entry.bytes.split_at(HASH_LENGTH);
+    let (hash, signature) = bytes.split_at(HASH_LENGTH);
     Some((
         std::str::from_utf8(hash).ok()?.to_owned(),
         signature.to_vec(),

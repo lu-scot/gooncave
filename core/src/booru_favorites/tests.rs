@@ -289,3 +289,21 @@ async fn a_cookie_favorite_survives_a_server_error_and_a_list_that_updates_late(
     assert_eq!(state.lock().unwrap().0, 2);
     task.abort();
 }
+
+#[tokio::test]
+async fn favorites_are_asked_for_in_the_order_they_were_added() {
+    let t = Transport {
+        allow_loopback: true,
+    };
+    for (engine, wanted) in [
+        ("e621", "/favorites.json?mode=extended&limit=50&page=2"),
+        ("danbooru", "tags=ordfav%3A"),
+        ("szurubooru", "sort%3Afav-date"),
+    ] {
+        let f = fixture(engine).await;
+        // Only the address asked for matters: the fixture has no list for these paths.
+        let _ = page(&t, &site(engine, f.base.clone()), 2, None).await;
+        let asked = f.state.lock().unwrap().1[0].1.clone();
+        assert!(asked.contains(wanted), "{engine}: {asked}");
+    }
+}

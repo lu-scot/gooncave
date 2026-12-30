@@ -485,6 +485,25 @@ pub(crate) async fn search(t: &Transport, site: &Site, s: &Search) -> Result<Vec
         })
         .collect()
 }
+/// A page of the favorites of the account e621 is asked with, the last added first. A search for
+/// `fav:` lists them by post instead, and leaves out the deleted ones.
+pub(crate) async fn e621_favorites(
+    t: &Transport,
+    site: &Site,
+    page: usize,
+    limit: usize,
+) -> Result<Vec<Value>> {
+    let mut url = endpoint(site, "/favorites.json")?;
+    url.query_pairs_mut()
+        .append_pair("mode", "extended")
+        .append_pair("limit", &limit.to_string())
+        .append_pair("page", &page.to_string());
+    let v = t.json(url, headers(site, false)?).await?;
+    entries(site, &v)?
+        .into_iter()
+        .map(|p| normalize(site, p))
+        .collect()
+}
 /// How many posts `s` finds on `site`, on engines that say: Gelbooru and Rule34 with the post
 /// list (`<posts count>`), Danbooru through `/counts/posts.json`. `None` elsewhere, and when the
 /// site gives no number.

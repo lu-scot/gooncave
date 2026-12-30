@@ -331,6 +331,33 @@ async fn another_website_cannot_read_or_change_the_local_library() {
     server.stop().await;
 }
 
+/// The Android opening page is on another origin and replaces itself with the library.
+#[tokio::test]
+async fn another_page_can_only_open_the_library_in_the_whole_window() {
+    let directory = TempDir::new().unwrap();
+    let server =
+        start(Database::open(directory.path(), &directory.path().join("library")).unwrap()).await;
+    let client = Client::new();
+    for (method, path, mode, dest, status) in [
+        ("GET", "/", "navigate", "document", 200),
+        ("GET", "/", "navigate", "iframe", 403),
+        ("GET", "/", "no-cors", "image", 403),
+        ("POST", "/", "navigate", "document", 403),
+        ("GET", "/device", "navigate", "document", 403),
+    ] {
+        let answer = client
+            .request(method.parse().unwrap(), format!("{}{path}", server.origin))
+            .header("sec-fetch-site", "cross-site")
+            .header("sec-fetch-mode", mode)
+            .header("sec-fetch-dest", dest)
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), status, "{method} {path} {mode} {dest}");
+    }
+    server.stop().await;
+}
+
 #[tokio::test]
 async fn media_streams_ranges_and_refuses_paths_outside_the_selected_folder() {
     let directory = TempDir::new().unwrap();

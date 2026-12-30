@@ -77,12 +77,12 @@ pub(super) async fn next_restorable(
 ) -> Result<Option<(String, String)>> {
     db
         .background_read(move |c| {
-            Ok(c.query_row("SELECT f.created_at,f.id FROM files f JOIN library_folders folders ON folders.id=f.folder_id
-                WHERE folders.user_id=?1 AND f.location_type='LOCAL' AND (f.created_at,f.id)>(?2,?3)
+            Ok(c.query_row(&format!("SELECT f.created_at,f.id FROM files f JOIN library_folders folders ON folders.id=f.folder_id
+                WHERE folders.user_id=?1 AND {SEARCHABLE} AND (f.created_at,f.id)>(?2,?3)
                 AND EXISTS(SELECT 1 FROM provider_runs r, json_each(r.results) m WHERE r.file_id=f.id AND r.provider='FLUFFLE'
                     AND r.status='COMPLETED' AND json_extract(m.value,'$.score')>=95
                     AND NOT EXISTS(SELECT 1 FROM file_tags ft WHERE ft.file_id=f.id AND ft.source_url=json_extract(m.value,'$.sourceUrl')))
-                ORDER BY f.created_at,f.id LIMIT 1",
+                ORDER BY f.created_at,f.id LIMIT 1"),
                 rusqlite::params![OWNER_ID, created, id],
                 |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
             .optional()?)

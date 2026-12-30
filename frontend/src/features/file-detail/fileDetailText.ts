@@ -84,7 +84,7 @@ const NEXT_SEARCH_TEXT: Record<Exclude<NextSearch['state'], 'scheduled'>, string
   found: 'stopped (source found)',
   stopped: 'retry limit reached. Search again manually',
   off: 'off. Check automatic search in Settings → File sources',
-  away: 'off until the original is on this device'
+  away: 'off: the original is on another device and its preview does not show the whole picture. Use Keep on device in the file menu to scan it.'
 };
 
 export const formatNextSearch = (next: NextSearch | null): string => {

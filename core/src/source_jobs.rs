@@ -153,6 +153,52 @@ pub(crate) async fn key(db: &Database) -> Result<Option<String>> {
     .await
 }
 
+const NEEDS_ORIGINAL: &str = "Its image search found a post to compare with the picture, which is on another device. Download it with Keep on device, then update the tags.";
+
+/// Whether a Fluffle match on `post` shows the file's picture. A match that shows another one is
+/// removed. Errs when the pictures cannot be compared yet, so the match waits.
+async fn shows_file(
+    db: &Database,
+    transport: &Transport,
+    site: &boorus::Site,
+    file: &File,
+    post: &Value,
+    url: &str,
+) -> Result<bool> {
+    let path = match file.preview() {
+        Some(thumb) => thumb.into(),
+        None => db.library().resolve_file(
+            std::path::Path::new(&file.folder),
+            std::path::Path::new(&file.path),
+        )?,
+    };
+    let contradicts = gallery_matches::post_contradicts_file(
+        &db.library().temp,
+        transport,
+        site,
+        post,
+        &path,
+        &file.kind,
+        file.width.zip(file.height),
+    )
+    .await?;
+    if !contradicts {
+        return Ok(true);
+    }
+    // A thumbnail is scaled and flattened: it can confirm a match, not refute one.
+    if !file.local {
+        return Err(Error::Invalid(NEEDS_ORIGINAL.into()));
+    }
+    eprintln!(
+        "[developer] A Fluffle match on {} shows another picture, so it was removed from a file.",
+        site.id
+    );
+    let (id, url) = (file.id.clone(), url.to_owned());
+    db.call(move |c| source_store::remove_match(c, &id, &url))
+        .await?;
+    Ok(false)
+}
+
 pub(crate) async fn refresh(db: &Database, file: &File, matches: &[Source]) -> Result<usize> {
     let sites = boorus::sites(db).await?;
     let mut updated = 0;
@@ -170,30 +216,9 @@ pub(crate) async fn refresh(db: &Database, file: &File, matches: &[Source]) -> R
         match crate::explore::tagged_post(&Transport::default(), site, &id).await {
             Ok(Some(post)) => {
                 if *check {
-                    let path = db.library().resolve_file(
-                        std::path::Path::new(&file.folder),
-                        std::path::Path::new(&file.path),
-                    )?;
-                    let size = file.width.zip(file.height);
-                    match gallery_matches::post_contradicts_file(
-                        &db.library().temp,
-                        &Transport::default(),
-                        site,
-                        &post,
-                        &path,
-                        &file.kind,
-                        size,
-                    )
-                    .await
-                    {
-                        Ok(false) => {}
-                        Ok(true) => {
-                            eprintln!("[developer] A Fluffle match on {} shows another picture, so it was removed from a file.", site.id);
-                            let (id, url) = (file.id.clone(), url.clone());
-                            db.call(move |c| source_store::remove_match(c, &id, &url))
-                                .await?;
-                            continue;
-                        }
+                    match shows_file(db, &Transport::default(), site, file, &post, url).await {
+                        Ok(true) => {}
+                        Ok(false) => continue,
                         Err(error) => {
                             failure = Some(error);
                             continue;

@@ -6,6 +6,7 @@ import { explorePostKey } from './navSequence';
 import { useExplorePageSource, type LoadedPage } from './useExplorePageSource';
 import { useExploreSnapshotOnLeave } from './useExploreSnapshotOnLeave';
 import { useNewSubscriptionPosts } from './useNewSubscriptionPosts';
+import { useSubscriptionChanges } from './useSubscriptionChanges';
 
 import {
   api,
@@ -57,6 +58,7 @@ export function useExploreResults({
   siteById,
   sitesReady,
   forgetAutomaticFavorites,
+  detailOpen,
   query
 }: {
   posts: ExplorePost[];
@@ -79,6 +81,8 @@ export function useExploreResults({
   siteById: ReadonlyMap<string, Pick<BooruSite, 'name' | 'engine'>>;
   sitesReady: boolean;
   forgetAutomaticFavorites: () => void;
+  /** A post is open over the list. */
+  detailOpen: boolean;
   /** The search to resume on return, saved when the view unmounts. */
   query: ExploreQuery;
 }) {
@@ -126,6 +130,15 @@ export function useExploreResults({
     [hidRead, setPosts]
   );
 
+  const subscriptionsRef = useRef({ key: subscriptionKey, caughtUp: true });
+  const continueFeed = useCallback(
+    (cursor: string) => {
+      source.continueFrom(cursor);
+      setHasMore(true);
+    },
+    [source]
+  );
+
   const reload = useCallback(async () => {
     // A newer search must win: the old one is aborted rather than left to
     // land late and overwrite the list the user is now looking at.
@@ -133,6 +146,7 @@ export function useExploreResults({
     const controller = new AbortController();
     requestRef.current = controller;
     source.reset();
+    subscriptionsRef.current = { key: subscriptionKey, caughtUp: true };
     forgetAutomaticFavorites();
     setReadHidden(false);
     setPosts([]);
@@ -153,7 +167,7 @@ export function useExploreResults({
       setSiteErrors([{ siteId: sourceId(sort), siteName: feedName(sort), error: errorMessage(error) }]);
     }
     setLoading(false);
-  }, [setPosts, activeSiteIds, fetchPage, forgetAutomaticFavorites, showPage, sort, effectiveUnreadOnly, source]);
+  }, [setPosts, activeSiteIds, fetchPage, forgetAutomaticFavorites, showPage, sort, subscriptionKey, effectiveUnreadOnly, source]);
 
   const newSubscriptionPosts = useNewSubscriptionPosts(
     sort === 'subscribed' ? subscriptionNewestAt : null,
@@ -168,7 +182,6 @@ export function useExploreResults({
     popularWindow,
     popularDate,
     activeSiteKey,
-    subscriptionKey,
     unreadOnly: effectiveUnreadOnly,
     stackDuplicates: exploreStackDuplicates,
     favoriteEveryMatchedCopy,
@@ -209,11 +222,13 @@ export function useExploreResults({
       // Load more needs a live controller, and this mount has none yet.
       requestRef.current = new AbortController();
       source.restore(snapshot);
+      subscriptionsRef.current = snapshot.subscriptions ?? { key: subscriptionKey, caughtUp: true };
       setPosts(snapshot.posts);
+      postsRef.current = snapshot.posts;
       setSiteErrors(snapshot.siteErrors);
       setHasMore(snapshot.hasMore);
       setLoading(false);
-      seedListPlace(EXPLORE_SCROLL_KEY, snapshot.scrollY);
+      seedListPlace(EXPLORE_SCROLL_KEY, snapshot.scrollY, snapshot.anchor);
       return;
     }
     forgetListPlace(EXPLORE_SCROLL_KEY);
@@ -221,6 +236,24 @@ export function useExploreResults({
     // `reload` also changes with data that must not search again; `searchKey` says what must.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sitesReady, searchKey]);
+
+  // After the effect above, which says which subscriptions a restored list shows.
+  useSubscriptionChanges({
+    ready: sort === 'subscribed' && sitesReady && !loading && !detailOpen,
+    subscriptionKey,
+    shownRef: subscriptionsRef,
+    preparePosts: source.preparePosts,
+    keepPost: source.keepPost,
+    continueFeed,
+    postsRef,
+    setPosts,
+    siteIds: activeSiteIds,
+    unread: effectiveUnreadOnly,
+    newestAt: subscriptionNewestAt,
+    progress: source.progress,
+    requestRef,
+    reload
+  });
 
   useExploreSnapshotOnLeave(
     {
@@ -230,15 +263,16 @@ export function useExploreResults({
       posts,
       siteErrors,
       hasMore,
-      subscriptionNewestAt
+      subscriptionNewestAt,
+      history: { tags: historyTags, period: historyPeriod }
     },
+    () => ({ ...source.progress(), subscriptions: subscriptionsRef.current }),
     () => {
       requestRef.current?.abort();
       // The search this mount served is forgotten along with the request, so
       // that StrictMode's simulated remount runs it again rather than
       // skipping it and leaving the view loading a request it just aborted.
       servedKeyRef.current = null;
-      return source.progress();
     }
   );
 

@@ -33,7 +33,8 @@ pub(super) async fn page(
 ) -> Result<Value> {
     let mut failed = HashMap::new();
     if q.cursor.is_none() {
-        let pending = prepare(db, t, &sites).await?;
+        end_at_retention(db, true).await;
+        let (pending, _) = prepare(db, t, &sites).await?;
         let behind = pending
             .iter()
             .filter(|r| r.behind(&sites[r.site], now()))
@@ -154,27 +155,7 @@ pub(super) async fn page(
         }
         None => None,
     };
-    let media = explore::media_key(db).await?;
-    let mut grouped = HashMap::<String, Vec<Value>>::new();
-    for (k, post) in &posts {
-        grouped
-            .entry(k.site.clone())
-            .or_default()
-            .push(post.clone());
-    }
-    let mut decorated = HashMap::new();
-    for site in &sites {
-        if let Some(list) = grouped.remove(&site.id) {
-            for post in explore::decorate(db, site, list, &media).await? {
-                let id = post["remoteId"].as_str().unwrap_or_default().to_owned();
-                decorated.insert((site.id.clone(), id), post);
-            }
-        }
-    }
-    let shown = posts
-        .into_iter()
-        .filter_map(|(k, _)| decorated.remove(&(k.site, k.id)))
-        .collect::<Vec<_>>();
+    let shown = decorate(db, &sites, posts).await?;
     let errors = failed
         .into_iter()
         .map(|(i, e)| crate::booru_http::site_error(&sites[i].id, &sites[i].name, &e))
@@ -186,6 +167,30 @@ pub(super) async fn page(
         "newestAt": newest,
         "siteErrors": errors,
     }))
+}
+/// The saved `posts` as Explore shows them, in the same order.
+async fn decorate(db: &Database, sites: &[Site], posts: Vec<(Key, Value)>) -> Result<Vec<Value>> {
+    let media = explore::media_key(db).await?;
+    let mut grouped = HashMap::<String, Vec<Value>>::new();
+    for (k, post) in &posts {
+        grouped
+            .entry(k.site.clone())
+            .or_default()
+            .push(post.clone());
+    }
+    let mut decorated = HashMap::new();
+    for site in sites {
+        if let Some(list) = grouped.remove(&site.id) {
+            for post in explore::decorate(db, site, list, &media).await? {
+                let id = post["remoteId"].as_str().unwrap_or_default().to_owned();
+                decorated.insert((site.id.clone(), id), post);
+            }
+        }
+    }
+    Ok(posts
+        .into_iter()
+        .filter_map(|(k, _)| decorated.remove(&(k.site, k.id)))
+        .collect())
 }
 /// The searches the running sync has read and has to read, `read` and `total`, and the names of
 /// the sites it reads, `sites`; all null when no sync runs. A failed site's searches never count
@@ -256,6 +261,138 @@ pub(super) async fn new_posts(
         })
         .await?;
     Ok(Json(json!({ "count": count })))
+}
+
+/// An open feed, as the page sends it after the subscriptions changed.
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct OpenFeed {
+    pub(super) sites: HashSet<String>,
+    /// The posts offered so far, as `siteId:remoteId`.
+    pub(super) posts: HashSet<String>,
+    /// Where its next page starts; null at the end of the feed.
+    #[serde(default)]
+    pub(super) cursor: Option<String>,
+    #[serde(default)]
+    pub(super) newest_at: Option<i64>,
+    #[serde(default)]
+    pub(super) unread: bool,
+}
+
+/// Applies changed subscriptions to the saved feed and answers without reading a post from a site:
+/// `gone`, the posts of the open feed that no followed search brings any more, and `restarted`,
+/// true when a site has to be read again, so the open feed has to load from its first page.
+pub(super) async fn changed(
+    State(db): State<Database>,
+    Json(open): Json<OpenFeed>,
+) -> Result<Json<Value>> {
+    let sites = chosen_sites(&db, &Some(open.sites)).await?;
+    let (gone, restarted) = apply_change(&db, &Transport::default(), &sites, open.posts).await?;
+    Ok(Json(json!({ "gone": gone, "restarted": restarted })))
+}
+pub(super) async fn apply_change(
+    db: &Database,
+    t: &Transport,
+    sites: &[Site],
+    posts: HashSet<String>,
+) -> Result<(Vec<String>, bool)> {
+    let (_, restarted) = prepare(db, t, sites).await?;
+    let gone = db
+        .call(move |c| {
+            let mut saved = c.prepare(
+                "SELECT value FROM json_each(?1) WHERE NOT EXISTS(SELECT 1 FROM subscription_posts
+                 WHERE site_id=substr(value,1,instr(value,':')-1)
+                   AND remote_id=substr(value,instr(value,':')+1))",
+            )?;
+            let gone = saved
+                .query_map([json!(posts).to_string()], |r| r.get(0))?
+                .collect::<rusqlite::Result<Vec<String>>>()?;
+            Ok(gone)
+        })
+        .await?;
+    Ok((gone, !restarted.is_empty()))
+}
+
+/// Reads the searches never read before and answers their posts for the open feed: `posts`, the
+/// saved ones it lacks whose place is among the ones it shows, newest first. An added search is
+/// read down to the feed's last post, or a page read later would find posts whose place the reader
+/// already passed. `more` asks for another call, `failed` says a site was not read, and
+/// `nextCursor` is where the feed's next page starts, also when the feed had ended and an added
+/// search goes on below it. Posts above the feed's newest are counted by [`new_posts`].
+pub(super) async fn catch_up(
+    State(db): State<Database>,
+    Json(open): Json<OpenFeed>,
+) -> Result<Json<Value>> {
+    let sites = chosen_sites(&db, &Some(open.sites.clone())).await?;
+    Ok(Json(
+        read_added(&db, &Transport::default(), &sites, open).await?,
+    ))
+}
+pub(super) async fn read_added(
+    db: &Database,
+    t: &Transport,
+    sites: &[Site],
+    open: OpenFeed,
+) -> Result<Value> {
+    let mut failed = {
+        let _guard = db.subscription_feed.lock().await;
+        sync_sites(db, t, sites, true).await
+    };
+    let offered = json!(open.posts).to_string();
+    let last = match open.cursor.as_deref() {
+        Some(cursor) => Key::decode(cursor)?,
+        None => {
+            let offered = offered.clone();
+            db.call(move |c| last_offered(c, &offered)).await?
+        }
+    };
+    let deadline = Instant::now() + READ_BUDGET;
+    let mut unfinished = false;
+    loop {
+        let held = sites.to_vec();
+        let above = last.at;
+        let batch = db
+            .call(move |c| open_searches(c, &held))
+            .await?
+            .into_iter()
+            .filter(|r| !failed.contains_key(&r.site) && r.tail_at.is_some_and(|at| at > above))
+            .take(subs::PARALLEL_SEARCHES)
+            .collect::<Vec<_>>();
+        if batch.is_empty() {
+            break;
+        }
+        if Instant::now() >= deadline {
+            unfinished = true;
+            break;
+        }
+        let (saved, errors) = run(db, t, sites, batch, older_job, false).await;
+        hits(db, sites, &saved).await;
+        failed.extend(errors);
+    }
+    for (site, error) in &failed {
+        eprintln!(
+            "[developer] The added subscriptions of {} were not read: {error}",
+            sites[*site].name
+        );
+    }
+    let ids = json!(sites.iter().map(|s| s.id.clone()).collect::<Vec<_>>()).to_string();
+    let next = last.clone();
+    let (mut posts, goes_on) = db
+        .call(move |c| {
+            Ok((
+                missing_posts(c, &ids, &open, &offered, &last)?,
+                goes_on(c, &ids, &last)?,
+            ))
+        })
+        .await?;
+    let more = unfinished || posts.len() > CAUGHT_UP_POSTS;
+    posts.truncate(CAUGHT_UP_POSTS);
+    Ok(json!({
+        "posts": decorate(db, sites, posts).await?,
+        "more": more,
+        "failed": !failed.is_empty(),
+        "nextCursor": goes_on.then(|| next.encode()),
+    }))
 }
 
 /// Keeps a saved post's favorite as the person set it, until the next sync reads it again.

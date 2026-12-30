@@ -101,6 +101,9 @@ export const ExploreCard = memo(function ExploreCard({
   );
   const sourceNames = sourceIcons.map((icon) => icon.label).join(', ');
   const { resolvedUrl, requestFullPreview } = useFullPreview(post, postKey);
+  // The site said the post is gone: its tile shows that, with no play button over it.
+  const [goneKey, setGoneKey] = useState<string | null>(null);
+  const gone = goneKey === postKey;
   // Booru thumbnails are stills even for video, so without this badge a
   // clip is indistinguishable from a picture until it is opened.
   const isVideo = isVideoUrl(post.fileUrl);
@@ -206,7 +209,7 @@ export const ExploreCard = memo(function ExploreCard({
             // where the search terms would sit.
             referrerPolicy="origin"
             fallback={noPreview}
-            removed={isLibraryFile ? undefined : { post, fallback: emptyTile(`Removed from ${post.siteName}`) }}
+            removed={isLibraryFile ? undefined : { post, fallback: emptyTile(`Removed from ${post.siteName}`), onGone: () => setGoneKey(postKey) }}
             onLoad={(event) => {
               event.currentTarget.classList.add('is-loaded');
               setHeldHeight(null);
@@ -243,7 +246,7 @@ export const ExploreCard = memo(function ExploreCard({
           />
         </>
       ) : null}
-      {isVideo && gridUrl && !isPlayingVideo && online ? (
+      {isVideo && gridUrl && !isPlayingVideo && online && !gone ? (
         <button
           type="button"
           className="explore-video-play"

@@ -72,8 +72,9 @@ Accepted on 2026-12-22. Completes the "later Google Drive" of
 ## Consequences
 
 - A build without the secret cannot connect Google Drive on the desktop. The
-  page says so and offers WebDAV.
+  page offers only WebDAV.
 - While the Google project is in testing, only listed test users can sign in,
   and access ends after 7 days. Publishing it needs a home page and a privacy
-  policy.
+  policy. Google refused the pages on `lu-scot.github.io`, so the app does not
+  offer Drive until they move to the owner's domain ([#813](https://github.com/lu-scot/gooncave/issues/813)).
 - An upload stopped halfway starts again from the beginning.

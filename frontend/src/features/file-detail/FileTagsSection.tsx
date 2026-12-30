@@ -1,20 +1,10 @@
 import { Pencil, RefreshCw } from 'lucide-react';
 
 import type { TagEntry, TagGroup } from './fileDetailTypes';
+import { TagCategorySelect } from './TagCategorySelect';
 import { TagPills } from './TagPills';
 
 import type { FileTagRefreshStatus } from '@/api';
-
-const TAG_CATEGORIES = [
-  'general',
-  'artist',
-  'character',
-  'copyright',
-  'species',
-  'meta',
-  'lore',
-  'invalid'
-] as const;
 
 export type FileTagsSectionProps = {
   /** The open file, rather than a neighbour sliding in: only it edits and reports progress. */
@@ -121,18 +111,7 @@ export function FileTagsSection({
               }
             }}
           />
-          <select
-            className="form-select form-select-sm bg-background text-foreground border-secondary"
-            style={{ maxWidth: 160 }}
-            aria-label="Tag category"
-            name="manual-tag-category"
-            value={manualTagCategory}
-            onChange={(event) => onManualTagCategoryChange(event.target.value)}
-          >
-            {TAG_CATEGORIES.map((category) => (
-              <option key={category} value={category}>{category}</option>
-            ))}
-          </select>
+          <TagCategorySelect value={manualTagCategory} onChange={onManualTagCategoryChange} />
           <button
             className="btn btn-outline-light btn-sm"
             onClick={onAddManualTag}

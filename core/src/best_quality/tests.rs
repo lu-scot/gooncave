@@ -370,6 +370,49 @@ async fn a_compressed_upload_is_replaced_by_the_original_from_e621() {
 }
 
 #[tokio::test]
+async fn a_post_whose_file_the_library_already_has_does_not_trash_it() {
+    if !allows_local_sites(
+        "best_quality::tests::a_post_whose_file_the_library_already_has_does_not_trash_it",
+    ) {
+        return;
+    }
+    let (_dir, db) = open_on().await;
+    let path = db.library().root.join("upload.png");
+    picture(&path, "testsrc=s=160x120", &[]);
+    library::scan(&db).await.unwrap();
+    let (id, sha) = file(&db, "upload.png").await;
+    // A size read wrong once makes the site's copy look larger.
+    db.call(|c| Ok(c.execute("UPDATE files SET width = 80, height = 60", [])?))
+        .await
+        .unwrap();
+    let (site, downloads) = site(
+        &db,
+        HashMap::from([(
+            "7",
+            Post {
+                bytes: std::fs::read(&path).unwrap(),
+                width: 160,
+                height: 120,
+                ext: "png",
+                duration: None,
+                size: None,
+            },
+        )]),
+    )
+    .await;
+    found_on_fixture(&db, &site, &id, "7").await;
+    assert_eq!(check(&db, &transport()).await.unwrap(), 0);
+    assert_eq!(downloads.load(Ordering::Relaxed), 1);
+    assert!(replaced(&db).await.is_empty());
+    assert!(!trashed(&db, &sha).await);
+    assert!(path.exists());
+    assert_eq!(
+        outcomes(&db).await,
+        [("7".to_owned(), "not-better".to_owned())]
+    );
+}
+
+#[tokio::test]
 async fn a_rule34_copy_is_replaced_by_a_larger_e621_duplicate_and_keeps_its_favorite() {
     if !allows_local_sites("best_quality::tests::a_rule34_copy_is_replaced_by_a_larger_e621_duplicate_and_keeps_its_favorite") {
         return;

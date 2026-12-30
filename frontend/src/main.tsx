@@ -13,14 +13,17 @@ import { ConfirmProvider } from './components/confirm-dialog';
 import { Toaster } from './components/ui/sonner';
 import { installAppLock } from './features/app-lock/appLock';
 import { AppLockScreen } from './features/app-lock/AppLockScreen';
+import { keepPlace, resumeApp } from './features/shell/resumeApp';
 import { installAndroidBack } from './lib/androidBack';
 import { applyAppearance } from './lib/appearanceTheme';
 import { installExternalLinks } from './lib/externalLinks';
 import { listenForHaptics } from './lib/haptics';
 import { applyScreenCorner, isAndroidApp, isIos } from './lib/platform';
 import { createQueryClient } from './lib/query-client';
+import { resumesPlace } from './lib/resume';
 import { installResumeLog } from './lib/resumeLog';
 import { installWindowErrorLog } from './lib/windowErrorLog';
+import { router } from './router';
 import { useAppearanceStore } from './stores/appearanceStore';
 
 // app.css reads it: iOS draws its own video bar, so overlays sit above that.
@@ -65,7 +68,7 @@ if (isTauri()) listenForHaptics();
 installAppLock();
 
 const root = createRoot(container);
-root.render(
+const render = () => root.render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
       <ConfirmProvider>
@@ -86,3 +89,9 @@ root.render(
     </QueryClientProvider>
   </React.StrictMode>
 );
+if (resumesPlace()) {
+  keepPlace();
+  void resumeApp(router).finally(render);
+} else {
+  render();
+}

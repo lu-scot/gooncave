@@ -1,7 +1,7 @@
 import { useState } from 'react';
 
 import { parseBlacklistInput } from './blacklist';
-import { ListGroup, ListItem, ListTextEditor, PILL_ROWS, useRemoveWithUndo } from './EditableList';
+import { byName, ListGroup, ListItem, ListTextEditor, PILL_ROWS, useRemoveWithUndo } from './EditableList';
 
 import { HelpPopover } from '@/components/HelpPopover';
 import { TagSearchInput } from '@/features/library/TagSearchInput';
@@ -114,7 +114,7 @@ export function BlacklistSettings() {
               />
             }
           >
-            {tags.map((tag) => (
+            {[...tags].sort(byName).map((tag) => (
               <ListItem
                 key={tag}
                 className="subscription-pill"

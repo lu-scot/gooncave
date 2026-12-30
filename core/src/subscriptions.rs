@@ -118,6 +118,69 @@ fn matches_search(entry: &str, post_tags: &HashSet<String>) -> bool {
     }
     positive && all && (any || !optional)
 }
+/// The normalized tags of a feed post.
+fn post_tags(post: &Value) -> HashSet<String> {
+    post["tags"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|t| t["tag"].as_str().map(crate::tags::normalize))
+        .collect()
+}
+/// Followed searches, matched against saved posts by their tags and pools.
+pub(crate) struct Followed(Vec<(String, String)>);
+impl Followed {
+    /// None when a search cannot be told from a post of an `engine` site: one of only meta terms
+    /// or exclusions, one with a wildcard, a tag [`crate::tags::normalize`] strips letters from,
+    /// or a pool where posts do not name their pools.
+    pub(crate) fn new(
+        c: &rusqlite::Connection,
+        engine: &str,
+        searches: &[String],
+    ) -> Result<Option<Self>> {
+        let mut entries = Vec::new();
+        for search in searches {
+            let known = if search.starts_with("pool:") {
+                engine == "e621"
+            } else {
+                let mut tags = search
+                    .split_whitespace()
+                    .filter(|t| !t.starts_with('-') && !t.contains(':'))
+                    .peekable();
+                !search.contains('*')
+                    && tags.peek().is_some()
+                    && tags.all(|t| t.is_ascii() && !crate::tags::normalize(t).is_empty())
+            };
+            if !known {
+                return Ok(None);
+            }
+            let mut renamed = Vec::new();
+            for term in search.split_whitespace() {
+                let (any, tag) = match term.strip_prefix('~') {
+                    Some(tag) => ("~", tag),
+                    None => ("", term),
+                };
+                let now = crate::tags::canonical(c, &crate::tags::normalize(tag))?;
+                renamed.push(format!("{any}{now}"));
+            }
+            entries.push((search.clone(), renamed.join(" ")));
+        }
+        Ok(Some(Self(entries)))
+    }
+    /// Whether any of the searches brings `post`. A search's meta terms and exclusions are
+    /// ignored, so it may claim a post its site would leave out.
+    pub(crate) fn brings(&self, post: &Value) -> bool {
+        let tags = post_tags(post);
+        self.0
+            .iter()
+            .any(|(search, renamed)| match search.strip_prefix("pool:") {
+                Some(pool) => post["poolIds"]
+                    .as_array()
+                    .is_some_and(|ids| ids.iter().any(|id| id.as_str() == Some(pool))),
+                None => matches_search(search, &tags) || matches_search(renamed, &tags),
+            })
+    }
+}
 /// The ids of the enabled sites where each saved search and artist has had results in the feed
 /// (see [`record_site_hits`]), read without any request. FurAffinity sites count an artist from
 /// the watchlist snapshot.

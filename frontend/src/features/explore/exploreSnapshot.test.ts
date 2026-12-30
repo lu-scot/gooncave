@@ -66,7 +66,6 @@ describe('exploreSearchKey', () => {
     popularWindow: 'day' as const,
     popularDate: '2026-12-02',
     activeSiteKey: 'a,b',
-    subscriptionKey: 's',
     unreadOnly: false,
     stackDuplicates: true,
     favoriteEveryMatchedCopy: false,
@@ -95,21 +94,21 @@ describe('exploreSearchKey', () => {
   });
 
   it('names what differs from the saved results, never the search itself', () => {
-    const key = (subscriptionKey: string, activeSiteKey = 'e621') =>
+    const key = (tagQuery: string, activeSiteKey = 'e621') =>
       exploreSearchKey({
-        tagQuery: 'secret_tag', sort: 'subscribed', popularWindow: 'day', popularDate: '',
-        activeSiteKey, subscriptionKey, unreadOnly: false, stackDuplicates: true,
+        tagQuery, sort: 'subscribed', popularWindow: 'day', popularDate: '',
+        activeSiteKey, unreadOnly: false, stackDuplicates: true,
         favoriteEveryMatchedCopy: false, historyTags: '', historyPeriod: 'day'
       });
     writeExploreSnapshot(null);
-    expect(whyNoSnapshot(key('["fox"]'))).toBe('no results were saved');
+    expect(whyNoSnapshot(key('secret_tag'))).toBe('no results were saved');
     writeExploreSnapshot({
-      key: key('["fox"]'), posts: [], siteErrors: [], hasMore: false, streams: new Map(),
+      key: key('secret_tag'), posts: [], siteErrors: [], hasMore: false, streams: new Map(),
       subscriptionCursor: null, subscriptionNewestAt: null, seen: { keys: new Set() }, scrollY: 0
     });
-    expect(whyNoSnapshot(key('["fox"]'))).toBeNull();
-    const why = whyNoSnapshot(key('["fox","wolf"]', 'e621,furaffinity'));
-    expect(why).toBe('the saved results answer another search (sites, subscriptions)');
-    expect(why).not.toMatch(/fox|wolf|secret_tag|furaffinity/);
+    expect(whyNoSnapshot(key('secret_tag'))).toBeNull();
+    const why = whyNoSnapshot(key('other_tag', 'e621,furaffinity'));
+    expect(why).toBe('the saved results answer another search (search, sites)');
+    expect(why).not.toMatch(/other_tag|secret_tag|furaffinity/);
   });
 });

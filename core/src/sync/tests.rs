@@ -1369,6 +1369,32 @@ async fn a_replaced_record_naming_no_file_waits_and_its_deletion_forgets_the_rep
 }
 
 #[tokio::test]
+async fn a_file_recorded_as_replacing_itself_is_withdrawn_from_every_device() {
+    let (url, _) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let picture = dir.path().join("a.png");
+    image::DynamicImage::new_rgb8(8, 8).save(&picture).unwrap();
+    let a = Device::open(&url, &[("a.png", &picture)]).await;
+    let b = Device::open(&url, &[("a.png", &picture)]).await;
+    a.sql(&format!(
+        "INSERT INTO file_replacements SELECT sha256, sha256, {NOW} FROM files"
+    ))
+    .await;
+    a.sync(Trigger::Full).await;
+    b.sync(Trigger::Full).await;
+    let waiting = "SELECT record_key FROM sync_records WHERE kind = 'replaced' AND applied = 0";
+    assert!(b.value(waiting).await.is_some(), "b cannot apply it");
+
+    a.sql(include_str!("../../migrations/0054_self_replacements.sql"))
+        .await;
+    a.sync(Trigger::Full).await;
+    b.sync(Trigger::Full).await;
+    assert_eq!(b.value(waiting).await, None);
+    let kept = "SELECT data FROM sync_records WHERE kind = 'replaced'";
+    assert_eq!((a.value(kept).await, b.value(kept).await), (None, None));
+}
+
+#[tokio::test]
 async fn waiting_records_apply_in_steps_that_free_the_database_between_them() {
     let (url, _) = serve().await;
     let a = Device::open(&url, &[]).await;

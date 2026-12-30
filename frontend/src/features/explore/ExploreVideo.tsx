@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 
+import { postRemoved } from './explorePostDetails';
+
 import { VideoPlayer } from '@/features/file-detail/VideoPlayer';
 import { logDeveloper } from '@/lib/windowErrorLog';
 
@@ -32,12 +34,22 @@ const describeSource = (src: string): string => {
 export function ExploreVideo({
   siteName,
   sourceUrl,
+  postRef,
   src,
   ref,
   ...props
-}: ComponentProps<typeof VideoPlayer> & { siteName: string; sourceUrl?: string; src: string }) {
+}: ComponentProps<typeof VideoPlayer> & {
+  siteName: string;
+  sourceUrl?: string;
+  /** The post the video belongs to: asked whether the site removed it once the video fails. */
+  postRef?: { siteId: string; remoteId: string };
+  src: string;
+}) {
   const [attempt, setAttempt] = useState(0);
   const [failure, setFailure] = useState<number | null>(null);
+  const [gone, setGone] = useState(false);
+  const siteId = postRef?.siteId;
+  const remoteId = postRef?.remoteId;
   const [element, setElement] = useState<HTMLVideoElement | null>(null);
   const shownAt = useRef(performance.now());
   // The caller's ref is a new function at each render; a stable one keeps the element from
@@ -94,6 +106,24 @@ export function ExploreVideo({
     };
   }, [element, siteName, src]);
 
+  useEffect(() => {
+    if (failure === null || siteId === undefined || remoteId === undefined) return;
+    let live = true;
+    void postRemoved({ siteId, remoteId }).then((removed) => {
+      if (live && removed) setGone(true);
+    });
+    return () => {
+      live = false;
+    };
+  }, [failure, siteId, remoteId]);
+
+  if (failure !== null && gone) {
+    return (
+      <div className="file-detail-media file-detail-media-error" role="alert">
+        <p className="font-medium">This post was removed from {siteName}.</p>
+      </div>
+    );
+  }
   if (failure !== null) {
     return (
       <div className="file-detail-media file-detail-media-error" role="alert">

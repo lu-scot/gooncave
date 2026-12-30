@@ -135,7 +135,6 @@ export function useAddSubscriptionTag() {
   return useMutation({
     mutationFn: api.addSubscriptionTag,
     onSuccess: ({ tags, artists }) => {
-      writeExploreSnapshot(null);
       queryClient.setQueryData<SubscriptionTargets>(
         queryKeys.settings.subscriptionTags(),
         (current) => ({ ...current, tags, artists })
@@ -164,7 +163,6 @@ export function useUpdateSubscriptionTags() {
   return useMutation({
     mutationFn: (tags: string[]) => api.updateSubscriptionTags(tags),
     onSuccess: ({ tags }) => {
-      writeExploreSnapshot(null);
       queryClient.setQueryData<SubscriptionTargets>(
         queryKeys.settings.subscriptionTags(),
         (current) => ({ ...current, artists: current?.artists ?? [], tags })
@@ -218,7 +216,6 @@ export function useArtistSubscriptionMutation(subscribed: boolean) {
     mutationFn: (artist: string) =>
       subscribed ? api.subscribeArtist(artist) : api.unsubscribeArtist(artist),
     onSuccess: (data) => {
-      writeExploreSnapshot(null);
       // The answer comes before the FurAffinity sync, so it knows no failure: the ones on screen stay.
       queryClient.setQueryData<SubscriptionSettings>(queryKeys.settings.subscriptions(), (current) => ({
         ...data,

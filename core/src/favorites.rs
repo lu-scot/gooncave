@@ -199,7 +199,10 @@ async fn import_pending<'a>(
     site: &Site,
     id: &str,
 ) -> Result<Option<Imported<'a>>> {
-    import(db, t, site, id, None, || is_pending(db, &site.id, id)).await
+    import(db, t, site, id, None, library::now(), || {
+        is_pending(db, &site.id, id)
+    })
+    .await
 }
 pub(crate) struct Job {
     state: Mutex<Value>,

@@ -95,17 +95,15 @@ pub(super) async fn refresh_sources(
     } else {
         candidates.extend(known.into_iter().map(|(site, url)| (site, url, 0.0, false)));
     }
-    // A match to check against the picture waits until the picture is on this device.
+    // A match to check waits until the picture, or a thumbnail that shows it whole, is on this device.
     let unchecked = candidates.iter().filter(|c| c.3).count();
-    if !file.local {
+    if !file.local && file.preview().is_none() {
         candidates.retain(|c| !c.3);
     }
     let sources = select_sources(candidates);
     if sources.is_empty() {
         if !file.local && unchecked > 0 {
-            return Err(Error::Invalid(
-                "Its image search found a post to compare with the picture, which is on another device. Download it with Keep on device, then update the tags.".into(),
-            ));
+            return Err(Error::Invalid(NEEDS_ORIGINAL.into()));
         }
         return Ok(Some(0));
     }

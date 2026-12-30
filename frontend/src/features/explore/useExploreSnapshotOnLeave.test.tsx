@@ -23,15 +23,16 @@ const query = {
 };
 const progress = { streams: new Map(), subscriptionCursor: 'next', seen: { keys: new Set(['s:1']) } };
 
-function View({ posts, leave }: { posts: ExplorePost[]; leave: () => typeof progress }) {
+function View({ posts, leave }: { posts: ExplorePost[]; leave: () => void }) {
   useExploreSnapshotOnLeave(
-    { searchKey: 'key', isHistory: false, query, posts, siteErrors: [], hasMore: true, subscriptionNewestAt: 5 },
+    { searchKey: 'key', isHistory: false, query, posts, siteErrors: [], hasMore: true, subscriptionNewestAt: 5, history: { tags: '', period: 'all' } },
+    () => progress,
     leave
   );
   return null;
 }
 
-const mountAndLeave = (first: ExplorePost[], last: ExplorePost[], leave: () => typeof progress) => {
+const mountAndLeave = (first: ExplorePost[], last: ExplorePost[], leave: () => void) => {
   const root = createRoot(document.createElement('div'));
   act(() => root.render(<View posts={first} leave={leave} />));
   act(() => root.render(<View posts={last} leave={leave} />));
@@ -39,7 +40,7 @@ const mountAndLeave = (first: ExplorePost[], last: ExplorePost[], leave: () => t
 };
 
 it('keeps the latest results and where the search had got to', () => {
-  const leave = vi.fn(() => progress);
+  const leave = vi.fn();
   const post = { siteId: 's', remoteId: '1' } as ExplorePost;
   mountAndLeave([], [post], leave);
 
@@ -55,7 +56,7 @@ it('keeps the latest results and where the search had got to', () => {
 });
 
 it('keeps only the query of a search with nothing to show', () => {
-  mountAndLeave([], [], () => progress);
+  mountAndLeave([], [], () => undefined);
   expect(readExploreQuery()).toEqual(query);
   expect(readExploreSnapshot('key')).toBeNull();
 });

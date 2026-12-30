@@ -19,6 +19,10 @@ export type FakePost = {
   removed?: boolean;
   /** The size the site lists; the picture's own, 64x120, when absent. */
   size?: { width: number; height: number };
+  /** The tag a search has to ask for to find it, and its upload time; every search finds a post without one. */
+  tagged?: { tag: string; createdAt: string };
+  /** Listed as a video: its file is a .webm link, while its preview is the picture. */
+  video?: boolean;
 };
 
 /** A 64x120 PNG of a random pattern: two seeds give two pictures that do not look alike. */
@@ -43,7 +47,7 @@ export async function startFakeBooru(page: Page, name: string, posts: FakePost[]
   let origin = '';
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? '/', origin);
-    const picture = /^\/picture\/(\d+)\.png$/.exec(url.pathname);
+    const picture = /^\/picture\/(\d+)\.(?:png|webm)$/.exec(url.pathname);
     if (picture) {
       const post = newestFirst.find((entry) => entry.id === Number(picture[1]));
       const shown = post && !post.removed;
@@ -69,21 +73,24 @@ export async function startFakeBooru(page: Page, name: string, posts: FakePost[]
     const limit = Number(url.searchParams.get('limit') ?? 75);
     const asked = url.searchParams.get('page') ?? '1';
     pagesAsked.push(asked);
+    const tags = (url.searchParams.get('tags') ?? '').split(' ').map((tag) => tag.replace(/^~/, ''));
+    const found = newestFirst.filter((post) => !post.tagged || tags.includes(post.tagged.tag));
     const before = /^b(\d+)$/.exec(asked);
     const listed = before
-      ? newestFirst.filter((post) => post.id < Number(before[1])).slice(0, limit)
-      : newestFirst.slice((Number(asked) - 1) * limit, Number(asked) * limit);
+      ? found.filter((post) => post.id < Number(before[1])).slice(0, limit)
+      : found.slice((Number(asked) - 1) * limit, Number(asked) * limit);
     response.writeHead(200, { 'content-type': 'application/json' });
     response.end(JSON.stringify({
       posts: listed.map((post) => {
-        const file = `${origin}/picture/${post.id}.png`;
+        const file = `${origin}/picture/${post.id}.${post.video ? 'webm' : 'png'}`;
         return {
           id: post.id,
-          file: { url: file, width: post.size?.width ?? 64, height: post.size?.height ?? 120, ext: 'png', size: 1000, md5: post.md5 ?? `${name}-${post.id}` },
-          preview: { url: file },
-          sample: { url: file },
+          file: { url: file, width: post.size?.width ?? 64, height: post.size?.height ?? 120, ext: post.video ? 'webm' : 'png', size: 1000, md5: post.md5 ?? `${name}-${post.id}` },
+          preview: { url: `${origin}/picture/${post.id}.png` },
+          sample: { url: `${origin}/picture/${post.id}.png` },
           score: { total: 0 },
-          tags: { general: ['fixture_tag'] },
+          created_at: post.tagged?.createdAt,
+          tags: { general: [post.tagged?.tag ?? 'fixture_tag'] },
           pools: [],
           relationships: { parent_id: null, has_children: false }
         };

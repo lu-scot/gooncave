@@ -23,6 +23,11 @@ recorded in [ADR 0004](../adr/0004-flatpak-desktop-and-device-sync.md).
 
 ### Google Drive
 
+Settings does not offer Google Drive until Google approves the sign-in for the
+public ([#813](https://github.com/lu-scot/gooncave/issues/813)).
+`APPROVED` in `core/src/google.rs` turns the offer on. A device already
+connected keeps syncing.
+
 - GoonCave makes a `GoonCave` folder in My Drive, or finds the one another
   device of the same account made. It may be renamed or moved: its id and a
   mark on it find it, not its name.
