@@ -5729,12 +5729,26 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
 .settings-stage[data-slide] {
   position: relative;
   z-index: 400;
+  /* The moving pages reach the edges of their column and of the window, over the padding around
+     the stage: inset, the shadow shows above them and their sides are cut. */
+  margin: calc(-1 * var(--slide-edge-top)) calc(-1 * var(--slide-edge-right)) calc(-1 * var(--slide-edge-bottom))
+    calc(-1 * var(--slide-edge-left));
   overflow-x: clip;
 }
 
 .settings-stage[data-slide] > .settings-page {
   position: relative;
   background: hsl(var(--page-background));
+}
+
+.settings-stage[data-slide] > .settings-page,
+.settings-leaving > * {
+  padding: var(--slide-edge-top) var(--slide-edge-right) var(--slide-edge-bottom) var(--slide-edge-left);
+}
+
+/* A moving page is what its fixed parts are placed in: this keeps the bar's buttons in the bar. */
+.has-window-controls .settings-stage[data-slide] .settings-subpage-back {
+  top: var(--slide-window-top);
 }
 
 /* Fixed to the page's column, so the copy is clipped there and the menu beside it stays clear. */

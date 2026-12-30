@@ -107,6 +107,22 @@ it('names the backup after the local day, also while UTC is still on the day bef
   await vi.waitFor(() => expect(name).toBe('gooncave-backup-2026-11-29.json.gz'));
 });
 
+it('shows that the backup is being prepared and never claims the desktop saved it', async () => {
+  let answer: (response: Response) => void = () => {};
+  vi.mocked(fetch).mockReturnValueOnce(new Promise((resolve) => { answer = resolve; }));
+  const clicks = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  const download = host.querySelector('button')!;
+  await act(async () => download.click());
+  await vi.waitFor(() => expect(download.textContent).toBe('Preparing the backup…'));
+  await act(async () => answer(new Response('backup')));
+  await vi.waitFor(async () => {
+    await act(async () => undefined);
+    expect(clicks).toHaveBeenCalledOnce();
+    expect(download.textContent).toBe('Download backup');
+  });
+  expect(host.querySelector('[role=status]')).toBeNull();
+});
+
 it('waits for Android to save the backup and stays quiet on cancellation', async () => {
   vi.stubGlobal('gooncaveAndroid', true);
   const download = host.querySelector('button')!;
