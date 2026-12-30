@@ -6,7 +6,8 @@
 //!   answered in with `{"id": n, "ok": …}` or `{"id": n, "error": "unreachable" | "closed"}`;
 //! - out `{"failed": {"title", "detail"}}` before exiting when the core cannot run;
 //! - out `{"restart": true}` once an update is installed: the window closes and opens again in it.
-//!   On Windows it carries `"installer": path`, which the window starts after this process ends;
+//!   On Windows it carries `"installer": path`, which the window starts after this process ends,
+//!   and comes in place of `ready` for an update that an earlier run downloaded;
 //! - in `{"log": "line"}` prints a line of the window process and adds it to the app log, unless
 //!   logs are off;
 //! - in `{"close": true}`, or the end of stdin, uploads the last sync changes and exits.
@@ -132,6 +133,15 @@ async fn run(pictures: Option<PathBuf>) -> Result<(), ()> {
         );
         return Err(());
     };
+    #[cfg(windows)]
+    let updater = {
+        gooncave_core::app_log::start(&directory);
+        let updater = windows::Installer::new(&directory);
+        if updater.run_waiting().await {
+            return Ok(());
+        }
+        updater
+    };
     // The library lives in the app's own data folder. Earlier versions kept it in Pictures,
     // which the Flatpak manifest still grants (xdg-pictures/gooncave) so it can be moved here.
     let library = directory.join("library");
@@ -164,7 +174,7 @@ async fn run(pictures: Option<PathBuf>) -> Result<(), ()> {
         gooncave_core::app_update::register(Box::new(flatpak::Portal));
     }
     #[cfg(windows)]
-    gooncave_core::app_update::register(Box::new(windows::Installer::new(&directory)));
+    gooncave_core::app_update::register(Box::new(updater));
     send(&json!({
         "ready": server.origin,
         "scripts": {"fetch": FETCH, "file": FETCH_FILE, "challenged": CHALLENGED, "username": USERNAME},

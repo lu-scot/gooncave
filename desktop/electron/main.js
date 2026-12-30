@@ -286,7 +286,11 @@ if (!app.requestSingleInstanceLock()) {
       allow(permission === 'fullscreen' || permission === 'clipboard-sanitized-write')
     );
     session.defaultSession.on('will-download', (_event, item) => {
-      item.setSaveDialogOptions({ defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
+      item.setSaveDialogOptions({
+        // Without a title the dialog shows the page's blob address.
+        title: 'Save as',
+        defaultPath: path.join(app.getPath('downloads'), item.getFilename())
+      });
     });
     startCore();
   });

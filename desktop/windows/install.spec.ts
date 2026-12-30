@@ -4,6 +4,8 @@ import path from 'node:path';
 
 import { _electron as electron, expect, test, type ElectronApplication } from '@playwright/test';
 
+import { enterLibrary, FILE_CARD } from '../electron/library';
+
 const INSTALLER =
   process.env.GOONCAVE_INSTALLER ??
   path.resolve(__dirname, '..', '..', 'target', 'windows-installer', 'GoonCave-windows-x64.exe');
@@ -35,7 +37,7 @@ const close = async (app: ElectronApplication) => {
 };
 
 const expectLibrary = async (page: Awaited<ReturnType<typeof open>>['page']) => {
-  const pictures = page.locator('[data-test-id="file-card"] img');
+  const pictures = page.locator(`${FILE_CARD} img`);
   await expect(pictures).toHaveCount(2, { timeout: 60_000 });
   await expect
     .poll(() => pictures.evaluateAll((all) => all.every((img) => (img as HTMLImageElement).naturalWidth > 0)))
@@ -65,8 +67,7 @@ test('the package installs, opens the Library, updates in place and leaves the l
   ]);
 
   const first = await open();
-  await first.page.getByRole('button', { name: 'No thanks' }).click();
-  await first.page.getByRole('button', { name: 'Explore GoonCave' }).click();
+  await enterLibrary(first.app);
   await expect(first.page.locator('.page-header')).toBeVisible();
   await expectLibrary(first.page);
   expect(fs.existsSync(path.join(DATA, 'window'))).toBe(true);

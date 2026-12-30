@@ -31,7 +31,8 @@ Accepted on 2026-12-30. Replaces the Windows shell and installer of
 - **The core downloads updates**, through the `Updater` trait. It takes the
   installer from GitHub's latest release and keeps it only when its size and
   SHA-256 match what GitHub's API says. Restart ends the core first; then the
-  window starts the installer, which opens the new version.
+  window starts the installer, which opens the new version. Closing the app instead
+  leaves the installer for the next start, which runs it before opening the library.
 - **The installer is not signed in 3.0.** Windows shows "Windows protected your
   PC" after a download in the browser, and Smart App Control blocks the app where
   it is on. An update downloaded by the app shows no such warning.
@@ -44,6 +45,9 @@ Accepted on 2026-12-30. Replaces the Windows shell and installer of
   process with its own hidden browser, title bar and update handling.
 - **`electron-updater`** needs `latest.yml` and a block map attached to every
   release.
+- **Installing when the app closes**, as `electron-updater` does. A computer turned
+  off right after stops the installer between removing the old version and writing
+  the new one.
 - **An MSI or an install for all users** asks for an administrator at each
   update.
 - **The Microsoft Store** does not accept apps for adult content (policy 11.7).
@@ -55,6 +59,8 @@ Accepted on 2026-12-30. Replaces the Windows shell and installer of
 
 ## Consequences
 
+- An installer left for the next start runs once. If it fails, the version already
+  installed opens at the start after, and the update has to be downloaded again.
 - The hash protects from a damaged download, not from somebody who can publish
   releases on the GitHub account.
 - `appId` in `desktop/electron/electron-builder.yml` identifies the installed app.

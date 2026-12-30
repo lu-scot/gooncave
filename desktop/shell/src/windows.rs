@@ -1,5 +1,6 @@
 //! Updates on Windows: the core downloads the installer of GitHub's latest release, and the window
-//! starts it once this process has ended, because Windows cannot replace a program that runs.
+//! starts it once this process has ended, because Windows cannot replace a program that runs. An
+//! update whose Restart nobody pressed is installed at the next start.
 use super::*;
 use gooncave_core::{
     app_update::{installer, Updater},
@@ -14,18 +15,28 @@ pub(super) struct Installer {
 }
 
 impl Installer {
-    /// Keeps installers in `data`/update, and removes the one a finished update left there.
+    /// Keeps installers in `data`/update.
     pub(super) fn new(data: &std::path::Path) -> Self {
-        let directory = data.join("update");
-        if let Err(error) = std::fs::remove_dir_all(&directory) {
-            if error.kind() != std::io::ErrorKind::NotFound {
-                eprintln!("[developer] Cannot remove the installer of an earlier update: {error}");
-            }
-        }
         Self {
-            directory,
+            directory: data.join("update"),
             ready: Arc::default(),
         }
+    }
+
+    /// Hands the window the installer an earlier run left waiting. True when there is one: this
+    /// process then has to end.
+    pub(super) async fn run_waiting(&self) -> bool {
+        let Some(path) = installer::waiting(INSTALLER, &self.directory) else {
+            return false;
+        };
+        *self.ready.lock().unwrap_or_else(|p| p.into_inner()) = Some(path);
+        self.restart();
+        // The window answers once it has read the line. It takes an end before that for a crash.
+        let mut lines = tokio::io::BufReader::new(tokio::io::stdin()).lines();
+        if let Err(error) = lines.next_line().await {
+            eprintln!("Cannot read from the GoonCave window: {error}");
+        }
+        true
     }
 }
 
