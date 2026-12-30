@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRef } from 'react';
 
 import { api } from '@/api';
+import { useDeviceProfile } from '@/hooks/device';
 import { localDayKey } from '@/lib/format';
 import { isAndroidApp } from '@/lib/platform';
 import { useErrorToast } from '@/lib/useErrorToast';
@@ -66,10 +67,12 @@ function saveFile(blob: Blob, name: string) {
 export function BackupFile() {
   const client = useQueryClient();
   const picker = useRef<HTMLInputElement>(null);
+  // The app's own share sheet (iPhone and Android). A browser download does nothing in those shells.
+  const shareSheet = useDeviceProfile().data?.capabilities?.shareSheet === true;
   const download = useMutation({
     mutationFn: async () => {
       const name = `gooncave-backup-${localDayKey(new Date())}.json.gz`;
-      if (isAndroidApp()) return await api.saveBackup() ? name : null;
+      if (isAndroidApp() || shareSheet) return await api.saveBackup() ? name : null;
       saveFile(await api.downloadBackup(), name);
       return name;
     }
@@ -106,7 +109,11 @@ export function BackupFile() {
       </div>
       {download.isSuccess && download.data ? (
         <p className="text-sm mt-2 break-words" role="status">
-          {isAndroidApp() ? 'Saved the backup in the location you chose.' : `Saved as ${download.data}. It is in your Downloads folder, unless your browser asked you to choose another.`}
+          {isAndroidApp()
+            ? 'Saved the backup in the location you chose.'
+            : shareSheet
+              ? 'Shared the backup from the share sheet.'
+              : `Saved as ${download.data}. It is in your Downloads folder, unless your browser asked you to choose another.`}
         </p>
       ) : null}
       {restore.isSuccess ? <ImportProgress /> : null}

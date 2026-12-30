@@ -342,12 +342,7 @@ pub(crate) async fn record_site_hits(
         if site.engine == "furaffinity" {
             continue;
         }
-        let post_tags: HashSet<String> = post["tags"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|t| t["tag"].as_str().map(crate::tags::normalize))
-            .collect();
+        let post_tags = post_tags(post);
         let matches = |entry: &String| {
             matches_search(entry, &post_tags)
                 || renamed

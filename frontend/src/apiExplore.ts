@@ -110,6 +110,40 @@ export const apiExplore = {
     );
     return handle<{ count: number }>(res);
   },
+  /**
+   * Applies changed subscriptions to the saved feed: `gone` are the `posts` (`siteId:remoteId`) no
+   * followed search brings any more; `restarted` means the feed has to load from its first page.
+   */
+  subscriptionsChanged: async (params: { siteIds: string[]; posts: string[]; signal: AbortSignal }) => {
+    const res = await apiFetch(`${API_BASE}/explore/subscriptions/changed`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ sites: params.siteIds, posts: params.posts }),
+      signal: params.signal
+    });
+    return handle<{ gone: string[]; restarted: boolean }>(res);
+  },
+  /**
+   * Reads the subscriptions just added and returns their posts that belong among the ones shown.
+   * `more` asks for another call; `failed` says a site could not be read.
+   */
+  catchUpSubscriptions: async (params: {
+    siteIds: string[];
+    posts: string[];
+    cursor: string | null;
+    newestAt: number | null;
+    unread: boolean;
+    signal: AbortSignal;
+  }) => {
+    const { siteIds, signal, ...feed } = params;
+    const res = await apiFetch(`${API_BASE}/explore/subscriptions/catch-up`, {
+      method: 'POST',
+      headers: jsonHeaders,
+      body: JSON.stringify({ ...feed, sites: siteIds }),
+      signal
+    });
+    return handle<{ posts: ExplorePost[]; more: boolean; failed: boolean; nextCursor: string | null }>(res);
+  },
   subscriptionProgress: async () => {
     const res = await apiFetch(`${API_BASE}/explore/subscriptions/progress`);
     return handle<{

@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { ExploreCard } from './ExploreCard';
 
-import type { ExplorePost } from '@/api';
+import { api, type ExplorePost } from '@/api';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -235,6 +235,50 @@ it('plays a video inline without opening the post', async () => {
   // The picture itself is the way to the post's page.
   await act(async () => video?.click());
   expect(onOpen).toHaveBeenCalledWith(videoPost);
+});
+
+it('takes the play icon off a video whose post the site removed', async () => {
+  const ask = vi
+    .spyOn(api, 'explorePost')
+    .mockRejectedValue(Object.assign(new Error('Post not found (404)'), { status: 404 }));
+  const container = document.createElement('div');
+  root = createRoot(container);
+  const removedVideo = {
+    ...post,
+    remoteId: '556',
+    previewUrl: 'https://static.example/556.jpg',
+    fileUrl: 'https://static.example/556.webm',
+    fileExt: 'webm'
+  };
+
+  await act(async () => {
+    root?.render(
+      <ExploreCard
+        posts={[removedVideo]}
+        hasRelations={() => false}
+        supportsVote={() => false}
+        canFavorite={() => true}
+        favorited={() => false}
+        voted={() => null}
+        voteBusy={() => false}
+        favoriteBusy={() => false}
+        sourceIcon={() => ({ key: 'e621', label: 'e621', iconUrl: null })}
+        subscriptionReasons={() => null}
+        onOpen={() => undefined}
+        onVote={() => undefined}
+        onFavorite={() => undefined}
+      />
+    );
+  });
+  expect(container.querySelector('[data-test-id="explore-video-play"]')).not.toBeNull();
+
+  await act(async () => container.querySelector('img')!.dispatchEvent(new Event('error')));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  expect(ask).toHaveBeenCalledWith('e621', '556');
+  expect(container.textContent).toContain('Removed from e621');
+  expect(container.querySelector('[data-test-id="explore-video-play"]')).toBeNull();
+  ask.mockRestore();
 });
 
 it('pauses an inline video when it leaves the viewport', async () => {

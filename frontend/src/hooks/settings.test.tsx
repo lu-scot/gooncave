@@ -30,7 +30,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it('reopens subscriptions with fresh results after changing a search or artist', async () => {
+it('keeps the Subscriptions feed to return to after changing a search or artist', async () => {
   let resolveTags: ((result: { tags: string[] }) => void) | undefined;
   vi.spyOn(api, 'updateSubscriptionTags').mockImplementation(() => new Promise((resolve) => { resolveTags = resolve; }));
   vi.spyOn(api, 'subscribeArtist').mockResolvedValue({ tags: [], artists: ['fixture-artist'], siteHits: {}, artistErrors: [], targets: [] });
@@ -47,19 +47,16 @@ it('reopens subscriptions with fresh results after changing a search or artist',
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   queryClient.setQueryData(queryKeys.settings.subscriptionTags(), { tags: ['old_search'] });
   await act(async () => { root?.render(<QueryClientProvider client={queryClient}><Probe /></QueryClientProvider>); });
-  const saveResults = () => writeExploreSnapshot({
+  writeExploreSnapshot({
     key: 'subscribed-feed', posts: [], siteErrors: [], hasMore: true,
     streams: new Map(), subscriptionCursor: 'old-cursor', subscriptionNewestAt: null, seen: { keys: new Set() }, scrollY: 600
   });
-  saveResults();
   let changed: Promise<unknown> | undefined;
   await act(async () => { changed = changeSearch?.(); });
   expect(queryClient.getQueryData(queryKeys.settings.subscriptionTags())).toEqual({ tags: ['old_search'] });
   await act(async () => { resolveTags?.({ tags: ['new_search'] }); await changed; });
-  expect(readExploreSnapshot('subscribed-feed')).toBeNull();
-  saveResults();
   await act(async () => { await followArtist?.(); });
-  expect(readExploreSnapshot('subscribed-feed')).toBeNull();
+  expect(readExploreSnapshot('subscribed-feed')).not.toBeNull();
 });
 
 it('reopens Explore with fresh results after the blacklist changes', async () => {

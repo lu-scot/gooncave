@@ -454,3 +454,54 @@ async fn counting_the_library_never_holds_the_connection_of_the_gallery() {
         .await
         .unwrap();
 }
+
+/// Three neutral tall strips (1300x14550) whose samples are 255, 253 and 251 levels of gray: each
+/// neighbour is within the threshold, the first and last are not.
+#[test]
+fn copies_are_joined_only_when_every_member_matches_the_others() {
+    let candidate = |id: &str| Candidate {
+        id: id.into(),
+        folder: String::new(),
+        sha256: id.into(),
+        kind: MediaKind::Image,
+        size: 1,
+        path: id.into(),
+        duration_ms: None,
+        width: 1300,
+        height: 14550,
+        phash: None,
+        thumbnail: None,
+        summary: json!({ "id": id }),
+    };
+    let candidates = [candidate("a"), candidate("b"), candidate("c")];
+    let refs: Vec<&Candidate> = candidates.iter().collect();
+    let flat = |level: u8| Signature::Image(vec![level; 96 * 96]);
+    let signatures = HashMap::from([
+        ("a".to_string(), flat(255)),
+        ("b".to_string(), flat(253)),
+        ("c".to_string(), flat(251)),
+    ]);
+    let sets = copy_sets(
+        &refs,
+        &signatures,
+        vec![(0, 1), (1, 2)],
+        &Options::default(),
+        &mut 0,
+    );
+    for set in &sets {
+        let ids: Vec<&str> = set.iter().map(|f| f["id"].as_str().unwrap()).collect();
+        assert!(!(ids.contains(&"a") && ids.contains(&"c")), "{sets:?}");
+    }
+    let alike = ["a", "b", "c"].map(|id| (id.to_string(), flat(255)));
+    let sets = copy_sets(
+        &refs,
+        &HashMap::from(alike),
+        vec![(1, 2), (0, 1), (0, 2)],
+        &Options::default(),
+        &mut 0,
+    );
+    assert_eq!(
+        sets,
+        [[json!({"id":"a"}), json!({"id":"b"}), json!({"id":"c"})]]
+    );
+}

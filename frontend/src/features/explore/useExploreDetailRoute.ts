@@ -9,6 +9,7 @@ import { useExplorePostUrlSync } from './useExplorePostUrlSync';
 import { LIBRARY_SITE_ID, type ExploreFeed, type ExplorePost, type ExploreSort } from '@/api';
 import { EXPLORE_SCROLL_KEY, rememberListPlace } from '@/features/shell/windowScroll';
 import { isOnline } from '@/lib/online';
+import { noteResumedEntry, resumedEntry } from '@/lib/resume';
 import { transitionView } from '@/lib/viewTransitions';
 import { useExploreUiStore } from '@/stores/exploreUiStore';
 
@@ -84,10 +85,12 @@ export function useExploreDetailRoute({
 
   // Tracks whether we pushed the entry, so closing pops it rather than
   // stacking a replace: otherwise every open/close cycle adds history.
-  const detailEntryPushedRef = useRef(false);
+  const detailEntryPushedRef = useRef(resumedEntry(urlPostKey));
 
   useEffect(() => {
-    if (!urlPostKey) detailEntryPushedRef.current = false;
+    if (urlPostKey) return;
+    detailEntryPushedRef.current = false;
+    noteResumedEntry(null);
   }, [urlPostKey]);
 
   const closeRequestedRef = useRef(false);

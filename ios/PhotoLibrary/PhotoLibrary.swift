@@ -15,32 +15,59 @@ func reply(_ done: Done, _ context: UnsafeMutableRawPointer?, _ value: [String: 
     String(decoding: data, as: UTF8.self).withCString { done(context, $0) }
 }
 
-private func topViewController() -> UIViewController? {
+/// The window of the foreground scene: its key window, or its first window while none is key.
+/// Nil until a scene is foreground-active, which a launch can come before.
+func activeWindow() -> UIWindow? {
     let scene = UIApplication.shared.connectedScenes
         .compactMap { $0 as? UIWindowScene }
         .first { $0.activationState == .foregroundActive }
-    var top = scene?.windows.first(where: \.isKeyWindow)?.rootViewController
+    return scene?.windows.first(where: \.isKeyWindow) ?? scene?.windows.first
+}
+
+/// Calls `ready` with the active window as soon as there is one, checking every 0.1 s for up to
+/// 2 s, then with nil. Main queue only.
+func whenWindowIsReady(attempt: Int = 0, _ ready: @escaping (UIWindow?) -> Void) {
+    if let window = activeWindow() { return ready(window) }
+    guard attempt < 20 else { return ready(nil) }
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+        whenWindowIsReady(attempt: attempt + 1, ready)
+    }
+}
+
+private func topViewController() -> UIViewController? {
+    var top = activeWindow()?.rootViewController
     while let presented = top?.presentedViewController { top = presented }
     return top
 }
+
+/// A press on "add photos" while an earlier one still waits for the window. Main queue only.
+private var pickWaiting = false
 
 /// Shows the photo picker. Answers `{"files": [{"path", "assetId"?}], "failed": n}`, with no
 /// files when the person closes it, or `{"error"}`. Each file is a copy in a folder of its own.
 @_cdecl("gooncave_pick_photos")
 public func pickPhotos(_ done: Done, _ context: UnsafeMutableRawPointer?) {
     DispatchQueue.main.async {
-        guard let top = topViewController() else {
-            return reply(done, context, ["error": "GoonCave has no window to show the photo picker in."])
+        // A press that comes while the window is still awaited is the same request: it gets no
+        // error of its own, so repeated presses do not stack one error per press.
+        guard !pickWaiting else { return reply(done, context, ["files": [], "failed": 0]) }
+        pickWaiting = true
+        whenWindowIsReady { window in
+            pickWaiting = false
+            guard var top = window?.rootViewController else {
+                return reply(done, context, ["error": "GoonCave has no window to show the photo picker in."])
+            }
+            while let presented = top.presentedViewController { top = presented }
+            // `.compatible` turns formats the library cannot read, like HEIC, into JPEG.
+            var configuration = PHPickerConfiguration(photoLibrary: .shared())
+            configuration.selectionLimit = 0
+            configuration.preferredAssetRepresentationMode = .compatible
+            let picker = PHPickerViewController(configuration: configuration)
+            let delegate = Picker(done: done, context: context)
+            picker.delegate = delegate
+            shown = delegate
+            top.present(picker, animated: true)
         }
-        // `.compatible` turns formats the library cannot read, like HEIC, into JPEG.
-        var configuration = PHPickerConfiguration(photoLibrary: .shared())
-        configuration.selectionLimit = 0
-        configuration.preferredAssetRepresentationMode = .compatible
-        let picker = PHPickerViewController(configuration: configuration)
-        let delegate = Picker(done: done, context: context)
-        picker.delegate = delegate
-        shown = delegate
-        top.present(picker, animated: true)
     }
 }
 

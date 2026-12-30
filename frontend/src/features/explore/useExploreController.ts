@@ -2,7 +2,7 @@ import { useLocation, useNavigate } from '@tanstack/react-router';
 import { useCallback, useState } from 'react';
 
 import { resultCount } from './exploreGrid';
-import { readExploreQuery } from './exploreSnapshot';
+import { hasExploreSnapshot, readExploreQuery } from './exploreSnapshot';
 import { explorePostKey } from './navSequence';
 import { shiftAnchor, todayIso } from './popularPeriod';
 import { stackDuplicates } from './stackDuplicates';
@@ -62,7 +62,7 @@ export function useExploreController({
    * search on screen, so the search has to be right before anything asks.
    */
   const resumed = readExploreQuery();
-  const history = useHistoryFilter();
+  const history = useHistoryFilter(resumed?.history);
   const subscriptionsAvailable = capabilities?.subscriptions !== false;
   const navigate = useNavigate();
   const location = useLocation();
@@ -125,7 +125,9 @@ export function useExploreController({
     sitesLoaded &&
     hidden.loaded &&
     (!duplicatesAvailable || duplicateSettings.isFetched) &&
-    (sort !== 'subscribed' || subscriptionsLoaded);
+    (sort !== 'subscribed' || subscriptionsLoaded) &&
+    // Right after a start: the saved results answer a search these settings are part of.
+    (extraSettingsLoaded || !hasExploreSnapshot());
 
 
   const favoriteEveryMatchedCopy =
@@ -187,6 +189,7 @@ export function useExploreController({
     siteById,
     sitesReady,
     forgetAutomaticFavorites,
+    detailOpen: selectedPost !== null,
     query
   });
 
@@ -307,7 +310,7 @@ export function useExploreController({
     submitSearch,
     /** Runs the current search again, also when its text has not changed. */
     retrySearch: reload,
-    /** Posts saved above the Subscriptions feed since it loaded. */
+    /** Posts saved above the Subscriptions feed, or among its posts, since it loaded. */
     newSubscriptionPosts,
     selectTag,
     readTrackingEnabled,

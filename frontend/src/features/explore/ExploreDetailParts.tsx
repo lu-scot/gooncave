@@ -206,6 +206,7 @@ export function PostMedia({
         key={postKey}
         siteName={post.siteName}
         sourceUrl={post.sourceUrl}
+        postRef={{ siteId: post.siteId, remoteId: post.remoteId }}
         src={mediaUrl}
         skipSeconds={videoSkipSeconds}
         className="file-detail-media"

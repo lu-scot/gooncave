@@ -270,7 +270,7 @@ it('filters the list by name and by site', async () => {
   await waitFor(() => container.textContent?.includes('Fox Comic') ?? false);
   const titles = () =>
     Array.from(container.querySelectorAll('.subscription-item-title')).map((n) => n.textContent);
-  expect(titles()).toEqual(['red fox', 'wolf', 'rukis', 'nawka', 'Fox Comic']);
+  expect(titles()).toEqual(['red fox', 'wolf', 'nawka', 'rukis', 'Fox Comic']);
 
   await act(async () => document.querySelector<HTMLButtonElement>('.search-lens')?.click());
   const filter = document.querySelector<HTMLInputElement>('input[name="subscription-filter"]');
@@ -295,7 +295,7 @@ it('filters the list by name and by site', async () => {
   await act(async () => site('e621')?.click());
   await act(async () => site('FurAffinity')?.click());
   await act(async () => setValue(filter, ''));
-  expect(titles()).toEqual(['red fox', 'wolf', 'rukis', 'nawka', 'Fox Comic']);
+  expect(titles()).toEqual(['red fox', 'wolf', 'nawka', 'rukis', 'Fox Comic']);
 });
 
 it('shows a search that names one artist with the artists, and the rest as searches', async () => {
@@ -315,7 +315,32 @@ it('shows a search that names one artist with the artists, and the rest as searc
       (node) => node.textContent
     );
   expect(block('Searches')).toEqual(['red fox']);
-  expect(block('Artists')).toEqual(['wolf', 'rukis', 'nawka']);
+  expect(block('Artists')).toEqual(['nawka', 'rukis', 'wolf']);
+});
+
+it('lists searches and artists alphabetically, ignoring case and the order the server gave', async () => {
+  const base = subscriptionsFetch();
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const response = await base(input, init);
+      if (!String(input).endsWith('/settings/subscriptions')) return response;
+      return Response.json({
+        ...(await response.json()),
+        tags: ['zebra', 'Apple', 'mango', 'wolf'],
+        artists: ['rukis', 'Beta'],
+        artistSearches: ['wolf']
+      });
+    })
+  );
+  const container = await render();
+  await waitFor(() => container.textContent?.includes('Fox Comic') ?? false);
+  const block = (name: string) =>
+    Array.from(container.querySelector(`section[aria-label="${name}"]`)?.querySelectorAll('.subscription-item-title') ?? []).map(
+      (node) => node.textContent
+    );
+  expect(block('Searches')).toEqual(['Apple', 'mango', 'zebra']);
+  expect(block('Artists')).toEqual(['Beta', 'rukis', 'wolf']);
 });
 
 it('unfollows a pool and an artist with an Undo that follows them again', async () => {

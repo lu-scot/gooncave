@@ -31,6 +31,7 @@ pnpm-debug.log*
 
 # Local runtime data
 storage/
+.wrangler/
 *.db
 *.db-*
 

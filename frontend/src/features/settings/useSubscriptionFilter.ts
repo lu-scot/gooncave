@@ -1,5 +1,7 @@
 import { useState } from 'react';
 
+import { byName } from './EditableList';
+
 import type { BooruSite, PoolSubscription } from '@/api';
 import type { FilterChip } from '@/features/shell/SearchPanel';
 
@@ -26,9 +28,9 @@ export function filterSubscriptions(followed: Followed, text: string, hiddenSite
     (hiddenSites.size === 0 ||
       followed.sites.some((site) => followed.siteHits[entry]?.includes(site.id) && !hiddenSites.has(site.id)));
   return {
-    tags: followed.tags.filter((tag) => !followed.artistSearches.has(tag) && shows(tag)),
-    artistSearches: followed.tags.filter((tag) => followed.artistSearches.has(tag) && shows(tag)),
-    artists: followed.artists.filter(shows),
+    tags: followed.tags.filter((tag) => !followed.artistSearches.has(tag) && shows(tag)).sort(byName),
+    artistSearches: followed.tags.filter((tag) => followed.artistSearches.has(tag) && shows(tag)).sort(byName),
+    artists: followed.artists.filter(shows).sort(byName),
     pools: followed.pools.filter((pool) => matches(pool.name) && !hiddenSites.has(pool.siteId))
   };
 }

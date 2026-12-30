@@ -19,7 +19,8 @@ const MAX_EARLIER_POSTS: usize = 5000;
 /// above the app's usual limit for a request.
 pub(crate) const MAX_BODY_BYTES: usize = 8 * 1024 * 1024;
 const CONCURRENCY: usize = 8;
-/// The page is held back while its pictures are compared, so that no tile moves afterwards.
+/// The page is held back while its new pictures are read, so that no tile moves afterwards. Those
+/// left are read after the answer and kept, for the next time the page loads.
 const BUDGET: Duration = Duration::from_millis(2500);
 
 #[derive(serde::Deserialize)]
@@ -49,6 +50,7 @@ pub(crate) async fn route(State(db): State<Database>, body: Bytes) -> Result<Jso
     Ok(Json(json!({ "copies": copies })))
 }
 
+#[derive(Clone)]
 struct Candidate {
     key: String,
     site: String,
@@ -71,24 +73,6 @@ fn comparable(a: &Candidate, b: &Candidate) -> bool {
     }
     let ratio = (a.width as f64 / a.height as f64) / (b.width as f64 / b.height as f64);
     (ratio - 1.0).abs() <= MAX_RATIO_DIFFERENCE
-}
-
-async fn look(
-    db: &Database,
-    t: &Transport,
-    site: Option<&Site>,
-    candidate: &Candidate,
-) -> Option<(String, Vec<u8>)> {
-    let post = Post {
-        key: candidate.key.clone(),
-        match_preview_url: String::new(),
-        width: Some(candidate.width),
-        height: Some(candidate.height),
-        file_ext: candidate.file_ext.clone(),
-        uploader: None,
-    };
-    let remote = gallery_matches::remembered(db, t, site, post, candidate.raw.clone()).await?;
-    Some((remote.hash, remote.signature?))
 }
 
 /// Pairs `[post, other]` of keys: `post` is one of `posts` and shows the picture of `other`, which
@@ -140,24 +124,65 @@ async fn copies(
         }
     }
     let total = wanted.len();
-    let reads: Vec<_> = wanted
-        .into_iter()
-        .map(|one| {
-            let site = sites[&one.site].as_ref();
-            async move { Some((one.key.as_str(), look(db, t, site, one).await?)) }
-        })
-        .collect();
-    let looks: HashMap<&str, (String, Vec<u8>)> = stream::iter(reads)
-        .buffer_unordered(CONCURRENCY)
-        .take_until(tokio::time::sleep(budget))
-        .filter_map(|found| async { found })
-        .collect()
-        .await;
-    if looks.len() < total {
-        eprintln!(
-            "[developer] Explore compared {} of {total} pictures to find copies. The others failed to load or ran out of time, so their copies are not stacked.",
-            looks.len()
-        );
+    // Before the time limit starts: a busy start of the app must not hide copies already known.
+    let kept = gallery_matches::kept_looks(
+        db,
+        wanted
+            .iter()
+            .filter(|one| sites[&one.site].is_some())
+            .map(|one| (one.site.clone(), one.raw.clone()))
+            .collect(),
+    )
+    .await
+    .unwrap_or_else(|error| {
+        eprintln!("[developer] Cannot read the kept picture comparisons, so the pictures are read again: {error}");
+        HashMap::new()
+    });
+    let mut looks: HashMap<String, (String, Vec<u8>)> = HashMap::new();
+    let mut unread = Vec::new();
+    for one in wanted {
+        match kept.get(&(one.site.clone(), one.raw.clone())) {
+            Some(look) => {
+                looks.insert(one.key.clone(), look.clone());
+            }
+            None => unread.push((one.clone(), sites[&one.site].clone())),
+        }
+    }
+    if !unread.is_empty() {
+        let (db, t) = (db.clone(), t.clone());
+        let mut reads = stream::iter(unread)
+            .map(move |(one, site)| {
+                let (db, t) = (db.clone(), t.clone());
+                async move {
+                    let post = Post {
+                        key: one.key.clone(),
+                        match_preview_url: String::new(),
+                        width: Some(one.width),
+                        height: Some(one.height),
+                        file_ext: one.file_ext,
+                        uploader: None,
+                    };
+                    let remote =
+                        gallery_matches::remembered(&db, &t, site.as_ref(), post, one.raw).await?;
+                    Some((one.key, (remote.hash, remote.signature?)))
+                }
+            })
+            .buffer_unordered(CONCURRENCY)
+            .boxed();
+        let read: Vec<_> = reads
+            .by_ref()
+            .take_until(tokio::time::sleep(budget))
+            .filter_map(|found| async { found })
+            .collect()
+            .await;
+        looks.extend(read);
+        if looks.len() < total {
+            eprintln!(
+                "[developer] Explore compared {} of {total} pictures to find copies. The others failed to load or ran out of time: their copies are stacked the next time the page loads.",
+                looks.len()
+            );
+            tokio::spawn(reads.for_each(|_| async {}));
+        }
     }
     let mut pairs = Vec::new();
     for (index, post) in posts.iter().enumerate() {

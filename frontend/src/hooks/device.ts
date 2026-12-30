@@ -9,7 +9,6 @@ export function useDeviceProfile() {
     queryFn: api.getDeviceProfile,
     staleTime: Infinity,
     networkMode: 'always',
-    refetchOnWindowFocus: 'always',
-    retry: false
+    refetchOnWindowFocus: 'always'
   });
 }

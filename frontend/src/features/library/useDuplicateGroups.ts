@@ -59,5 +59,7 @@ export function useDuplicateGroups(userId: string | undefined, onGallery: boolea
     };
   }, [userId, onGallery, hasFiles, groups]);
 
-  return { groups, error, reset };
+  /** Whether the stacks are the ones this visit keeps: loaded, or not coming. */
+  const settled = !userId || groups !== null || error !== null;
+  return { groups, error, settled, reset };
 }

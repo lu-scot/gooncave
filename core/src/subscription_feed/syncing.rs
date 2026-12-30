@@ -2,9 +2,13 @@
 
 use super::*;
 
-/// Brings the saved searches of `sites` in line with the subscriptions and returns them. A site
-/// whose subscriptions changed starts again from its newest posts.
-pub(super) async fn prepare(db: &Database, t: &Transport, sites: &[Site]) -> Result<Vec<Row>> {
+/// Brings the saved searches of `sites` in line with the subscriptions and returns them, with the
+/// sites that start again from their newest posts (see [`drop_unfollowed`]).
+pub(super) async fn prepare(
+    db: &Database,
+    t: &Transport,
+    sites: &[Site],
+) -> Result<(Vec<Row>, Vec<String>)> {
     let (tags, artists, pools) = db
         .call(|c| Ok((store::searches(c)?, store::artists(c)?, store::pools(c)?)))
         .await?;
@@ -26,6 +30,7 @@ pub(super) async fn prepare(db: &Database, t: &Transport, sites: &[Site]) -> Res
     db.call(move |c| {
         let tx = c.transaction()?;
         let mut rows = Vec::new();
+        let mut restarted = Vec::new();
         for (index, (site, of, queries)) in plans.into_iter().enumerate() {
             let inbox = of["engine"] == "furaffinity";
             let saved: Option<String> = tx
@@ -37,12 +42,13 @@ pub(super) async fn prepare(db: &Database, t: &Transport, sites: &[Site]) -> Res
                 .optional()?;
             let saved = saved.and_then(|s| serde_json::from_str::<Value>(&s).ok());
             if saved.as_ref() != Some(&of) {
-                if !keeps_posts(saved.as_ref(), &of) {
+                if !drop_unfollowed(&tx, &site, saved.as_ref(), &of)? {
                     tx.execute("DELETE FROM subscription_posts WHERE site_id=?1", [&site])?;
                     tx.execute(
                         "DELETE FROM subscription_searches WHERE site_id=?1",
                         [&site],
                     )?;
+                    restarted.push(site.clone());
                 }
                 let of = of.to_string();
                 tx.execute(
@@ -104,23 +110,66 @@ pub(super) async fn prepare(db: &Database, t: &Transport, sites: &[Site]) -> Res
             }
         }
         tx.commit()?;
-        Ok(rows)
+        Ok((rows, restarted))
     })
     .await
 }
 
-/// Whether a site's saved posts still belong to the feed after its searches changed from `saved`
-/// to `now`: they do when the site is the same and every search followed before still is. Posts
-/// do not record the search that found them, so a removed search clears the site's posts.
-pub(super) fn keeps_posts(saved: Option<&Value>, now: &Value) -> bool {
+/// Deletes the saved posts of `site` that only a search removed between `saved` and `now` brought,
+/// told by their tags. False when the posts left cannot be trusted, so the site has to be read
+/// again: its engine or address changed, or a search's posts cannot be told by their tags.
+fn drop_unfollowed(c: &Connection, site: &str, saved: Option<&Value>, now: &Value) -> Result<bool> {
     let Some(saved) = saved else {
-        return false;
+        return Ok(false);
     };
-    let searches = |v: &Value| v["searches"].as_array().cloned().unwrap_or_default();
-    let followed = searches(now);
-    saved["engine"] == now["engine"]
-        && saved["base"] == now["base"]
-        && searches(saved).iter().all(|s| followed.contains(s))
+    let engine = now["engine"].as_str().unwrap_or_default();
+    if saved["engine"] != now["engine"] || saved["base"] != now["base"] {
+        return Ok(false);
+    }
+    let searches = |v: &Value| {
+        v["searches"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|s| s.as_str().map(str::to_owned))
+            .collect::<Vec<_>>()
+    };
+    let kept = searches(now);
+    let removed = searches(saved)
+        .into_iter()
+        .filter(|s| !kept.contains(s))
+        .collect::<Vec<_>>();
+    if removed.is_empty() {
+        return Ok(true);
+    }
+    let (Some(removed), Some(kept)) = (
+        subs::Followed::new(c, engine, &removed)?,
+        subs::Followed::new(c, engine, &kept)?,
+    ) else {
+        return Ok(false);
+    };
+    let mut gone = Vec::new();
+    {
+        let mut s = c.prepare(
+            "SELECT remote_id,json_object('tags',json_extract(post,'$.tags'),
+                'poolIds',json_extract(post,'$.poolIds'))
+             FROM subscription_posts WHERE site_id=?1",
+        )?;
+        let mut rows = s.query([site])?;
+        while let Some(row) = rows.next()? {
+            let post: Value =
+                serde_json::from_str(&row.get::<_, String>(1)?).map_err(|_| damaged())?;
+            if removed.brings(&post) && !kept.brings(&post) {
+                gone.push(row.get::<_, String>(0)?);
+            }
+        }
+    }
+    c.execute(
+        "DELETE FROM subscription_posts
+         WHERE site_id=?1 AND remote_id IN (SELECT value FROM json_each(?2))",
+        params![site, json!(gone).to_string()],
+    )?;
+    Ok(true)
 }
 
 /// Each post's sort date: its own, never later than the post above it (see

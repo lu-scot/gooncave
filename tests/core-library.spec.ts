@@ -329,9 +329,20 @@ test('in fullscreen a mouse wheel and a pinch zoom, a touchpad slide does not, a
   await page.waitForTimeout(200);
   await expect(wrap).not.toHaveClass(/is-zoomed/);
   expect(await zoomed()).toBe(unzoomed);
-  // A mouse wheel notch is 120: it zooms in.
+  // A mouse wheel notch is 120: it zooms in, gliding through sizes in between instead of jumping.
+  const sizes = wrap.locator('img').evaluate((image) => new Promise<number[]>((resolve) => {
+    const seen: number[] = [];
+    const read = () => {
+      const scale = new DOMMatrix(getComputedStyle(image).transform).a;
+      if (scale !== seen.at(-1)) seen.push(scale);
+      if (scale > 1.28) resolve(seen);
+      else requestAnimationFrame(read);
+    };
+    read();
+  }));
   await page.mouse.wheel(0, -120);
   await expect(wrap).toHaveClass(/is-zoomed/);
+  expect((await sizes).length).toBeGreaterThan(3);
   const wheeled = await zoomed();
   // A pinch: the touchpad sends it as a wheel with Ctrl held.
   await page.keyboard.down('Control');

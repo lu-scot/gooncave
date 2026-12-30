@@ -140,8 +140,16 @@ fn client() -> Option<Client> {
 
 const UNAVAILABLE: &str = "This build of GoonCave cannot use Google Drive. Install GoonCave from its releases page, or connect a WebDAV folder.";
 
-/// Whether this build can sign in to Google.
+/// Google has not approved the sign-in for the public, so Settings does not offer Drive. A folder
+/// already connected keeps syncing.
+const APPROVED: bool = false;
+
+/// Whether Settings offers to sign in to Google.
 pub(crate) fn available() -> bool {
+    APPROVED && can_sign_in()
+}
+
+fn can_sign_in() -> bool {
     ANDROID.get().is_some()
         || client().is_some() && (!cfg!(target_os = "ios") || SHEET.get().is_some())
 }

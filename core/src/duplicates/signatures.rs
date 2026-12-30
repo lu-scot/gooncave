@@ -351,18 +351,6 @@ pub(super) fn comparison_pairs(sizes: &[(i64, &str)], max_pairs: u64) -> Vec<(us
     pairs
 }
 
-pub(super) fn find_root(parent: &mut [usize], x: usize) -> usize {
-    let mut root = x;
-    while parent[root] != root {
-        root = parent[root];
-    }
-    let mut node = x;
-    while parent[node] != root {
-        node = std::mem::replace(&mut parent[node], root);
-    }
-    root
-}
-
 pub(super) async fn build_signature(
     db: &Database,
     file: &Candidate,

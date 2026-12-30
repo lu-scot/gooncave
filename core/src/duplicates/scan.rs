@@ -200,33 +200,51 @@ pub(super) fn copy_sets(
     options: &Options,
     comparisons: &mut u64,
 ) -> Vec<Vec<Value>> {
-    let mut parent: Vec<usize> = (0..candidates.len()).collect();
+    // Which set each candidate is in, and the candidates of each set.
+    let mut set_of: Vec<usize> = (0..candidates.len()).collect();
+    let mut sets: Vec<Vec<usize>> = (0..candidates.len()).map(|i| vec![i]).collect();
+    // The pairs found to show one picture. "One picture" is not transitive: near-white strips can
+    // each match their neighbour and still differ from each other, so two sets join only when
+    // every file of one matches every file of the other.
+    let mut matched: HashSet<(usize, usize)> = HashSet::new();
     for (i, j) in pairs {
         if *comparisons >= options.max_comparisons {
             break;
         }
         *comparisons += 1;
         let (a, b) = (candidates[i], candidates[j]);
-        if same_file_picture(
+        if !same_file_picture(
             (a, &signatures[&a.id]),
             (b, &signatures[&b.id]),
             options.pixel_threshold,
         ) {
-            let (a, b) = (find_root(&mut parent, i), find_root(&mut parent, j));
-            parent[b] = a;
+            continue;
+        }
+        matched.insert((i.min(j), i.max(j)));
+        let (a, b) = (set_of[i], set_of[j]);
+        let all_match = sets[a].iter().all(|&x| {
+            sets[b]
+                .iter()
+                .all(|&y| matched.contains(&(x.min(y), x.max(y))))
+        });
+        if a != b && all_match {
+            let joined = std::mem::take(&mut sets[b]);
+            for &file in &joined {
+                set_of[file] = a;
+            }
+            sets[a].extend(joined);
         }
     }
-    let mut buckets: Vec<(usize, Vec<Value>)> = Vec::new();
-    for (i, file) in candidates.iter().enumerate() {
-        let root = find_root(&mut parent, i);
-        match buckets.iter_mut().find(|(r, _)| *r == root) {
-            Some((_, bucket)) => bucket.push(file.summary.clone()),
-            None => buckets.push((root, vec![file.summary.clone()])),
-        }
+    sets.retain(|set| set.len() >= 2);
+    for set in &mut sets {
+        set.sort_unstable();
     }
-    buckets
-        .into_iter()
-        .map(|(_, b)| b)
-        .filter(|b| b.len() >= 2)
+    sets.sort_unstable();
+    sets.into_iter()
+        .map(|set| {
+            set.into_iter()
+                .map(|file| candidates[file].summary.clone())
+                .collect()
+        })
         .collect()
 }

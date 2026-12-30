@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   collectSubscriptionPosts,
   groupFeedByDay,
+  insertByDate,
   subscriptionActionState,
   subscriptionReasons
 } from './subscriptionFeed';
@@ -230,5 +231,16 @@ describe('groupFeedByDay', () => {
       [null, 1],
       ['2026-11-14', 3]
     ]);
+  });
+});
+
+describe('insertByDate', () => {
+  const post = (id: string, createdAt: string | null) => ({ id, createdAt });
+  const ids = (posts: { id: string }[]) => posts.map(({ id }) => id);
+
+  it('puts each added post at its date and keeps the shown ones in order', () => {
+    const shown = [post('a', '2026-12-20T10:00:00Z'), post('b', '2026-12-18T10:00:00Z')];
+    const added = [post('x', '2026-12-19T10:00:00Z'), post('y', '2026-12-18T10:00:00Z'), post('z', '2026-12-01T10:00:00Z')];
+    expect(ids(insertByDate(shown, added))).toEqual(['a', 'x', 'b', 'y', 'z']);
   });
 });

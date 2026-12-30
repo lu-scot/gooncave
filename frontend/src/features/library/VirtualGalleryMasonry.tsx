@@ -72,6 +72,7 @@ export function VirtualGalleryMasonry({
   gridProps,
   files,
   duplicateGroups = EMPTY_DUPLICATE_GROUPS,
+  stacksSettled = true,
   sourceSites = EMPTY_SOURCE_SITES,
   starsEnabled,
   maxGridColumns = 0,
@@ -88,6 +89,7 @@ export function VirtualGalleryMasonry({
   gridProps?: React.HTMLAttributes<HTMLDivElement>;
   files: FileItem[];
   duplicateGroups?: DuplicateGroup[];
+  stacksSettled?: boolean;
   sourceSites?: BooruSite[];
   starsEnabled: boolean;
   maxGridColumns?: number;
@@ -134,9 +136,14 @@ export function VirtualGalleryMasonry({
     estimateSize,
     overscan: metrics.columns * 2
   });
+  // The column width the tiles are laid out with; null until the grid has one.
+  const [laidOutWidth, setLaidOutWidth] = useState<number | null>(null);
   useEffect(() => {
     virtualizer.measure();
-  }, [metrics.columnWidth, virtualizer]);
+    if (metrics !== initialMetrics) setLaidOutWidth(metrics.columnWidth);
+    // Only a new width changes the sizes of the tiles.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metrics.columnWidth, metrics === initialMetrics, virtualizer]);
   useGalleryAnchor({
     virtualizer,
     stacks,
@@ -146,6 +153,7 @@ export function VirtualGalleryMasonry({
     filesLocation,
     hasMore,
     onLoadMore,
+    laidOut: stacksSettled && laidOutWidth === metrics.columnWidth,
     masonryElement
   });
 

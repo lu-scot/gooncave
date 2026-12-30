@@ -171,8 +171,13 @@ fn setting(r: &Record) -> Result<bool> {
                 flag(d, "value")?;
             }
             let mut value = field(d, "value")?.clone();
-            if name == super::activity::GROUP && super::activity::parse_seed(&value).is_none() {
+            if (name == super::activity::GROUP && super::activity::parse_seed(&value).is_none())
+                || (name == super::activity::WEEK && super::activity::parse_day(&value).is_none())
+            {
                 return Err(Error::Remote("A sync record has an invalid value.".into()));
+            }
+            if name == super::activity::WEEK && super::activity::reported_after(r.tx, &value)? {
+                return Ok(true);
             }
             setting_sites(name, &mut value, |token| r.device.sites.local_token(token));
             write_setting(r.tx, name, &value)?;

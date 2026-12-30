@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 
 import { mediaSrc } from './exploreMedia';
 import { postRemoved } from './explorePostDetails';
@@ -17,7 +17,12 @@ type RemoteImageProps = Omit<
   /** Shown once every retry has failed. */
   fallback: React.ReactNode;
   /** A site's post: on the first failure the site is asked whether it removed it. */
-  removed?: { post: { siteId: string; remoteId: string }; fallback: React.ReactNode };
+  removed?: {
+    post: { siteId: string; remoteId: string };
+    fallback: React.ReactNode;
+    /** Called once the site has said the post is gone. */
+    onGone?: () => void;
+  };
 };
 
 /**
@@ -52,12 +57,19 @@ export function RemoteImage({
 
   const siteId = removed?.post.siteId;
   const remoteId = removed?.post.remoteId;
+  // Read when the answer comes, so a card that re-renders in between is still told.
+  const onGone = useRef<(() => void) | undefined>(undefined);
+  useEffect(() => {
+    onGone.current = removed?.onGone;
+  });
   const firstFailure = current.failed && current.attempt === 0;
   useEffect(() => {
     if (!firstFailure || siteId === undefined || remoteId === undefined) return;
     let live = true;
     void postRemoved({ siteId, remoteId }).then((gone) => {
-      if (live && gone) setState((previous) => (previous.src === src ? { ...previous, gone } : previous));
+      if (!live || !gone) return;
+      setState((previous) => (previous.src === src ? { ...previous, gone } : previous));
+      onGone.current?.();
     });
     return () => {
       live = false;

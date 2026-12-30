@@ -1,3 +1,4 @@
+import { startFakeBooru } from './fakeBooru';
 import { expect, test, videoFixture } from './helpers';
 import { PHONE, openExplore } from './phoneFixtures';
 
@@ -24,6 +25,35 @@ test.describe('phone video controls', () => {
     } finally {
       const removed = await page.request.delete(`/files/${uploaded[0].fileId}`);
       expect(removed.ok()).toBe(true);
+    }
+  });
+
+  test('an Explore video plays in its own tile, with its controls inside the tile', async ({ page }) => {
+    const clip = videoFixture();
+    // The page plays videos over https only, which the fake booru does not serve.
+    const address = 'https://tile-video.invalid/1.webm';
+    await page.route(address, (route) => route.fulfill({ contentType: 'video/mp4', body: clip }));
+    await page.route('**/explore/posts?*', async (route) => {
+      const response = await route.fetch();
+      const body = (await response.text()).replace(/"http:[^"]+\/picture\/1\.webm"/g, JSON.stringify(address));
+      await route.fulfill({ response, body });
+    });
+    const site = await startFakeBooru(page, 'tile-video', [{ id: 2 }, { id: 1, video: true, size: { width: 640, height: 480 } }]);
+    try {
+      await page.goto('/app/explore');
+      const tile = page.locator('.explore-thumb').filter({ has: page.getByRole('button', { name: /^Open post 1 from tile-video/ }) });
+      await tile.getByRole('button', { name: /^Play video 1/ }).tap();
+      const video = tile.locator('[data-test-id="explore-inline-video"]');
+      await expect.poll(() => video.evaluate((element: HTMLVideoElement) => element.currentTime)).toBeGreaterThan(0);
+      await expect(page).toHaveURL(/\/app\/explore$/);
+      const row = await tile.locator('.card-video-row').evaluate((element) => ({
+        overflow: element.scrollWidth - element.clientWidth,
+        track: element.querySelector('input')!.getBoundingClientRect().width
+      }));
+      expect(row.overflow).toBe(0);
+      expect(row.track).toBeGreaterThan(24);
+    } finally {
+      await site.close();
     }
   });
 

@@ -54,6 +54,10 @@ impl Progress {
     }
 }
 
+/// The current time, as [`iso_millis`] writes it.
+pub(crate) fn now() -> String {
+    iso_millis(SystemTime::now())
+}
 /// `2026-01-31T12:00:00.123Z`, the reference backend's timestamp format, truncated to milliseconds.
 pub(crate) fn iso_millis(time: SystemTime) -> String {
     let time = time::OffsetDateTime::from(time);

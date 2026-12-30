@@ -18,6 +18,7 @@ import {
   type DuplicateScanStatusResponse,
   type DuplicateSettingsResponse,
 } from './apiSchemas';
+import type { SavedPlace } from './lib/resume';
 /** Duplicates, settings, subscriptions and booru sites. */
 export const apiSettings = {
   startDuplicateScan: async (options?: DuplicateScanOptions) => {
@@ -102,6 +103,23 @@ export const apiSettings = {
   getCacheUsage: async () => {
     const res = await apiFetch(`${API_BASE}/cache`);
     return handle<{ bytes: number }>(res);
+  },
+  /** The place kept when a phone put the app in the background; null when there is none. */
+  resumePlace: async (signal: AbortSignal): Promise<unknown> =>
+    handle<unknown>(await apiFetch(`${API_BASE}/resume/place`, { signal })),
+  /** Sent while the app goes to the background, so it has to outlive the page. */
+  saveResumePlace: async (place: SavedPlace) => {
+    await handle<unknown>(
+      await apiFetch(`${API_BASE}/resume/place`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(place), keepalive: true })
+    );
+  },
+  /** The posts Explore showed, kept for the same return. */
+  resumeList: async (signal: AbortSignal): Promise<unknown> =>
+    handle<unknown>(await apiFetch(`${API_BASE}/resume/list`, { signal })),
+  saveResumeList: async (list: unknown) => {
+    await handle<unknown>(
+      await apiFetch(`${API_BASE}/resume/list`, { method: 'PUT', headers: jsonHeaders, body: JSON.stringify(list) })
+    );
   },
   /** The last searches made in Explore, newest first; shared between devices. */
   getRecentSearches: async () => {

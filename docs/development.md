@@ -25,8 +25,9 @@ npm run desktop
 The window keeps its own database and library in the app's data folder. For the
 Windows package see [Windows installer](core.md#windows-installer).
 
-A local build syncs through WebDAV only, and Settings says so. To connect Google
-Drive it needs the secret of GoonCave's Google client, which only the owner has.
+Settings offers only WebDAV until [#813](https://github.com/lu-scot/gooncave/issues/813)
+is done. After that, to connect Google Drive a local build needs the secret of
+GoonCave's Google client, which only the owner has.
 Git ignores this file:
 
 ```toml
@@ -87,6 +88,9 @@ works without Google registration.
 
 On Android the opening page requests native navigation once its script runs.
 This keeps WebView's queued initial load from replacing a fast library load.
+The opening page has another origin, so WebView marks this load `cross-site`.
+The local server accepts it only for `GET /` as a whole document and refuses
+every other cross-site request. A refusal leaves the library blank at startup.
 Test a cold launch with no sites configured and check for Library and Add
 files. The activity start time alone does not measure when the library appears.
 

@@ -19,6 +19,16 @@ pub(crate) struct File {
     pub height: Option<i64>,
     /// False when the original is on another device: its tags can change, its picture cannot be read.
     pub local: bool,
+    pub thumb: Option<String>,
+}
+
+impl File {
+    /// The thumbnail that stands in for an original on another device, when it shows it whole.
+    pub(crate) fn preview(&self) -> Option<&str> {
+        self.thumb
+            .as_deref()
+            .filter(|thumb| !self.local && !thumb.ends_with(crate::media::CROPPED_THUMB_SUFFIX))
+    }
 }
 
 /// A file whose original is on this device.
@@ -28,9 +38,9 @@ pub(crate) fn file(connection: &Connection, id: &str) -> Result<Option<File>> {
 
 /// A file of the library, wherever its original is.
 pub(crate) fn any_file(connection: &Connection, id: &str) -> Result<Option<File>> {
-    Ok(connection.query_row("SELECT f.id,f.path,folders.path,f.sha256,f.media_type,f.size_bytes,f.mtime,f.duration_ms,f.width,f.height,f.location_type='LOCAL' FROM files f
+    Ok(connection.query_row("SELECT f.id,f.path,folders.path,f.sha256,f.media_type,f.size_bytes,f.mtime,f.duration_ms,f.width,f.height,f.location_type='LOCAL',f.thumb_path FROM files f
         JOIN library_folders folders ON folders.id=f.folder_id WHERE f.id=?1 AND folders.user_id=?2",
-        params![id,OWNER_ID], |r| Ok(File{id:r.get(0)?,path:r.get(1)?,folder:r.get(2)?,sha256:r.get(3)?,kind:r.get(4)?,size:r.get(5)?,mtime:r.get(6)?,duration_ms:r.get(7)?,width:r.get(8)?,height:r.get(9)?,local:r.get(10)?})).optional()?)
+        params![id,OWNER_ID], |r| Ok(File{id:r.get(0)?,path:r.get(1)?,folder:r.get(2)?,sha256:r.get(3)?,kind:r.get(4)?,size:r.get(5)?,mtime:r.get(6)?,duration_ms:r.get(7)?,width:r.get(8)?,height:r.get(9)?,local:r.get(10)?,thumb:r.get(11)?})).optional()?)
 }
 
 pub(crate) fn current(connection: &Connection, snapshot: &File) -> Result<bool> {

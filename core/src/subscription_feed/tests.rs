@@ -346,7 +346,7 @@ async fn a_sync_still_reading_a_removed_search_does_not_bring_its_posts_back() {
     let site = setup(&db, "e621", &base).await;
     subscribe(&db, json!(["fox", "wolf"])).await;
     let sites = vec![site.clone()];
-    let reading = prepare(&db, &t(), &sites).await.unwrap().remove(0);
+    let reading = prepare(&db, &t(), &sites).await.unwrap().0.remove(0);
     // The feed opens after `wolf` is removed, while the sync still reads `~fox ~wolf`.
     subscribe(&db, json!(["fox"])).await;
     prepare(&db, &t(), &sites).await.unwrap();
@@ -610,15 +610,267 @@ async fn a_new_subscription_keeps_the_posts_saved_before() {
     assert_eq!(read_feed(&db, &[site], 40, false).await.0, ["2", "1"]);
     task.abort();
 }
-#[test]
-fn saved_posts_go_when_a_search_or_the_site_changes() {
-    let of = |base: &str, searches: &[&str]| json!({"engine": "e621", "base": base, "searches": searches});
-    let saved = of("https://e621.net", &["fox", "wolf"]);
-    let keeps = |now: Value| keeps_posts(Some(&saved), &now);
-    assert!(keeps(of("https://e621.net", &["wolf", "fox", "cat"])));
-    assert!(!keeps(of("https://e621.net", &["fox"])));
-    assert!(!keeps(of("https://e926.net", &["fox", "wolf"])));
-    assert!(!keeps_posts(None, &saved));
+/// The remote ids still saved after a site's searches changed from `before` to `now`, and
+/// whether it has to be read again. Posts are (id, tags, pools).
+async fn after_change(
+    engine: &'static str,
+    before: &'static [&'static str],
+    now: &'static [&'static str],
+    posts: &'static [(
+        &'static str,
+        &'static [&'static str],
+        &'static [&'static str],
+    )],
+) -> (Vec<String>, bool) {
+    let (_dir, db) = open();
+    let mut site = setup(&db, engine, "https://fixture.example").await;
+    site.base = "https://fixture.example".into();
+    let follow = |searches: &[&str]| {
+        let (pools, tags): (Vec<&str>, Vec<&str>) =
+            searches.iter().partition(|s| s.starts_with("pool:"));
+        let pools = pools
+            .iter()
+            .filter_map(|s| s.strip_prefix("pool:"))
+            .map(|id| json!({"siteId":"fixture","siteName":"Fixture","poolId":id,"name":id,"postCount":1,"coverUrl":null}))
+            .collect::<Vec<_>>();
+        (json!(tags), json!(pools))
+    };
+    let set = |(tags, pools): (Value, Value)| {
+        let db = db.clone();
+        async move {
+            db.call(move |c| {
+                write_setting(c, "subscriptions.tags", &tags)?;
+                write_setting(c, "subscriptions.pools", &pools)
+            })
+            .await
+            .unwrap();
+        }
+    };
+    set(follow(before)).await;
+    let sites = [site];
+    prepare(&db, &t(), &sites).await.unwrap();
+    db.call(move |c| {
+        c.execute(
+            "INSERT INTO tag_aliases(antecedent,consequent,source) VALUES ('old_wolf','wolf','e621')",
+            [],
+        )?;
+        let posts = posts
+            .iter()
+            .map(|(id, tags, pools)| {
+                let tags = tags.iter().map(|t| json!({"tag":t})).collect::<Vec<_>>();
+                (1, json!({"remoteId":id,"createdAt":"2026-12-01T00:00:00Z","tags":tags,"poolIds":pools}))
+            })
+            .collect::<Vec<_>>();
+        save_posts(c, "fixture", &posts)
+    })
+    .await
+    .unwrap();
+    set(follow(now)).await;
+    let shown = posts
+        .iter()
+        .map(|(id, ..)| format!("fixture:{id}"))
+        .collect();
+    let (gone, restarted) = apply_change(&db, &t(), &sites, shown).await.unwrap();
+    let kept = posts
+        .iter()
+        .map(|(id, ..)| (*id).to_owned())
+        .filter(|id| !gone.contains(&format!("fixture:{id}")))
+        .collect();
+    (kept, restarted)
+}
+#[tokio::test]
+async fn a_removed_search_takes_only_the_posts_no_other_search_brings() {
+    // Post 4 shows no followed tag: the site listed it for a reason its tags do not tell.
+    let posts: &[(&str, &[&str], &[&str])] = &[
+        ("1", &["fox"], &[]),
+        ("2", &["wolf"], &[]),
+        ("3", &["fox", "wolf"], &[]),
+        ("4", &["cat"], &[]),
+        ("5", &["fox"], &["7"]),
+    ];
+    let left = |ids: &[&str]| (ids.iter().map(|s| s.to_string()).collect(), false);
+    let after = |before, now| after_change("e621", before, now, posts);
+    assert_eq!(
+        after(&["fox", "wolf"], &["wolf"]).await,
+        left(&["2", "3", "4"])
+    );
+    assert_eq!(
+        after(&["fox", "old_wolf"], &["old_wolf"]).await,
+        left(&["2", "3", "4"])
+    );
+    assert_eq!(
+        after(&["fox", "pool:7"], &["pool:7"]).await,
+        left(&["2", "4", "5"])
+    );
+    assert_eq!(
+        after(&["pool:7", "wolf"], &["wolf"]).await,
+        left(&["1", "2", "3", "4"])
+    );
+    assert_eq!(
+        after(&["fox"], &["fox", "wolf"]).await,
+        left(&["1", "2", "3", "4", "5"])
+    );
+}
+#[tokio::test]
+async fn a_site_starts_again_when_tags_cannot_tell_which_search_brought_a_post() {
+    let again = (Vec::<String>::new(), true);
+    let posts: &[(&str, &[&str], &[&str])] = &[("1", &["fox"], &[]), ("2", &["wolf"], &[])];
+    for (engine, before, now) in [
+        ("e621", &["fox", "score:>5"][..], &["score:>5"][..]),
+        ("e621", &["fox", "wol*"], &["wol*"]),
+        ("e621", &["fox", "-wolf"], &["fox"]),
+        ("moebooru", &["fox", "pool:7"], &["pool:7"]),
+        ("szurubooru", &["fox", "белый_волк"], &["белый_волк"]),
+    ] {
+        assert_eq!(
+            after_change(engine, before, now, posts).await,
+            again,
+            "{now:?}"
+        );
+    }
+}
+/// The ids of the posts in an answer, in order.
+fn shown(answer: &Value) -> Vec<String> {
+    let posts = answer["posts"].as_array().unwrap().iter();
+    posts
+        .map(|p| p["remoteId"].as_str().unwrap().to_owned())
+        .collect()
+}
+/// The open feed a page leaves behind, as the frontend sends it.
+fn open_feed(page: &Value, unread: bool) -> OpenFeed {
+    OpenFeed {
+        sites: HashSet::from(["fixture".to_owned()]),
+        posts: shown(page)
+            .iter()
+            .map(|id| format!("fixture:{id}"))
+            .collect(),
+        cursor: page["nextCursor"].as_str().map(str::to_owned),
+        newest_at: page["newestAt"].as_i64(),
+        unread,
+    }
+}
+#[tokio::test]
+async fn an_added_search_answers_its_posts_among_the_ones_shown_and_the_rest_comes_with_show_more()
+{
+    let at = 1_800_000_000;
+    let posts = vec![
+        (6, "wolf", at + 600),
+        (5, "fox", at + 500),
+        (4, "wolf", at + 400),
+        (3, "fox", at + 300),
+        (2, "wolf", at + 200),
+        (1, "fox", at + 100),
+    ];
+    let (base, _, task) = booru(Arc::new(Mutex::new(posts))).await;
+    let (_dir, db) = open();
+    let sites = vec![setup(&db, "e621", &base).await];
+    subscribe(&db, json!(["fox"])).await;
+    let first = page(&db, &t(), sites.clone(), options(None, 2, false))
+        .await
+        .unwrap();
+    assert_eq!(shown(&first), ["5", "3"]);
+
+    subscribe(&db, json!(["fox", "wolf"])).await;
+    let offered = open_feed(&first, false).posts;
+    let changed = apply_change(&db, &t(), &sites, offered).await;
+    assert_eq!(changed.unwrap(), (vec![], false));
+    // Post 4 belongs between the two shown; 6 is above them and 2 below.
+    let added = read_added(&db, &t(), &sites, open_feed(&first, false))
+        .await
+        .unwrap();
+    assert_eq!(shown(&added), ["4"]);
+    assert_eq!(
+        (&added["more"], &added["failed"]),
+        (&json!(false), &json!(false))
+    );
+    db.call(|c| {
+        c.execute("INSERT INTO read_marks(user_id,scope,item_key,read_at) VALUES (?1,'post','fixture:4','now')", [OWNER_ID])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let unread = read_added(&db, &t(), &sites, open_feed(&first, true)).await;
+    assert!(shown(&unread.unwrap()).is_empty());
+    let next = first["nextCursor"].as_str().unwrap();
+    let next = Some(Key::decode(next).unwrap());
+    let more = page(&db, &t(), sites, options(next, 2, false))
+        .await
+        .unwrap();
+    assert_eq!(shown(&more), ["2", "1"]);
+    task.abort();
+}
+/// Wolf has 250 posts between the two foxes shown: more than its first page and than one answer.
+#[tokio::test]
+async fn an_added_search_is_read_down_to_the_last_post_shown() {
+    let at = 1_800_000_000;
+    let mut posts = vec![(1000, "fox", at + 1000), (1, "fox", at)];
+    posts.extend((100..350).map(|id| (id, "wolf", at + id as i64)));
+    let (base, _, task) = booru(Arc::new(Mutex::new(posts))).await;
+    let (_dir, db) = open();
+    let sites = vec![setup(&db, "e621", &base).await];
+    subscribe(&db, json!(["fox"])).await;
+    let first = page(&db, &t(), sites.clone(), options(None, 2, false))
+        .await
+        .unwrap();
+    subscribe(&db, json!(["fox", "wolf"])).await;
+    let mut open = open_feed(&first, false);
+    let mut found = Vec::new();
+    loop {
+        let answer = read_added(&db, &t(), &sites, open.clone()).await.unwrap();
+        let ids = shown(&answer);
+        assert!(ids.len() <= CAUGHT_UP_POSTS);
+        open.posts
+            .extend(ids.iter().map(|id| format!("fixture:{id}")));
+        found.extend(ids);
+        if answer["more"] == json!(false) {
+            break;
+        }
+    }
+    assert_eq!(found, ids(100..350));
+    task.abort();
+}
+#[tokio::test]
+async fn a_feed_that_had_ended_goes_on_below_with_an_added_search() {
+    let at = 1_800_000_000;
+    let posts = vec![
+        (3, "fox", at + 300),
+        (2, "wolf", at + 200),
+        (1, "wolf", at + 100),
+    ];
+    let (base, _, task) = booru(Arc::new(Mutex::new(posts))).await;
+    let (_dir, db) = open();
+    let sites = vec![setup(&db, "e621", &base).await];
+    subscribe(&db, json!(["fox"])).await;
+    let first = page(&db, &t(), sites.clone(), options(None, 40, false))
+        .await
+        .unwrap();
+    assert_eq!(first["nextCursor"], json!(null));
+    subscribe(&db, json!(["fox", "wolf"])).await;
+    let added = read_added(&db, &t(), &sites, open_feed(&first, false))
+        .await
+        .unwrap();
+    assert!(shown(&added).is_empty());
+    let next = Key::decode(added["nextCursor"].as_str().unwrap()).unwrap();
+    let more = page(&db, &t(), sites, options(Some(next), 40, false))
+        .await
+        .unwrap();
+    assert_eq!(shown(&more), ["2", "1"]);
+    task.abort();
+}
+#[tokio::test]
+async fn an_added_search_that_cannot_be_read_says_so() {
+    let (_dir, db) = open();
+    let sites = vec![setup(&db, "e621", "http://127.0.0.1:1").await];
+    subscribe(&db, json!(["fox"])).await;
+    let open = open_feed(
+        &json!({"posts": [], "nextCursor": null, "newestAt": 5}),
+        false,
+    );
+    let answer = read_added(&db, &t(), &sites, open).await.unwrap();
+    assert_eq!(
+        (&answer["more"], &answer["failed"]),
+        (&json!(false), &json!(true))
+    );
 }
 #[tokio::test]
 async fn a_failing_site_is_reported_and_the_others_still_load() {
@@ -725,6 +977,26 @@ async fn posts_past_a_year_are_deleted_and_the_feed_ends_there() {
     drop(_guard);
     let (shown, _) = read_feed(&db, &[site], 40, false).await;
     assert!(shown.is_empty(), "{shown:?}");
+    task.abort();
+}
+#[tokio::test]
+async fn following_a_tag_keeps_the_posts_past_a_year_an_open_feed_shows() {
+    let old = now() - 400 * 86_400;
+    let (base, _, task) = booru(Arc::new(Mutex::new(vec![(1, "fox", old)]))).await;
+    let (_dir, db) = open();
+    let sites = [setup(&db, "e621", &base).await];
+    subscribe(&db, json!(["fox"])).await;
+    let first = page(&db, &t(), sites.to_vec(), options(None, 40, false))
+        .await
+        .unwrap();
+    assert_eq!(shown(&first), ["1"]);
+    let _guard = db.subscription_feed.lock().await;
+    sync_sites(&db, &t(), &sites, false).await;
+    drop(_guard);
+    subscribe(&db, json!(["fox", "wolf"])).await;
+    let offered = open_feed(&first, false).posts;
+    let changed = apply_change(&db, &t(), &sites, offered).await;
+    assert_eq!(changed.unwrap(), (vec![], false));
     task.abort();
 }
 #[tokio::test]
@@ -892,7 +1164,7 @@ async fn searches_slower_than_their_site_usually_is_are_reported_and_learned() {
     let site = setup(&db, "e621", &base).await;
     subscribe(&db, json!(["fox"])).await;
     let sites = vec![site];
-    let rows = prepare(&db, &t(), &sites).await.unwrap();
+    let (rows, _) = prepare(&db, &t(), &sites).await.unwrap();
     let usual = || {
         db.call(|c| {
             Ok(
@@ -953,7 +1225,7 @@ async fn a_run_the_iphone_froze_neither_warns_nor_teaches_the_usual_time() {
     let site = setup(&db, "e621", &base).await;
     subscribe(&db, json!(["fox"])).await;
     let sites = vec![site];
-    let rows = prepare(&db, &t(), &sites).await.unwrap();
+    let (rows, _) = prepare(&db, &t(), &sites).await.unwrap();
     db.call(|c| {
         c.execute("UPDATE subscription_sites SET usual_ms=1000", [])?;
         Ok(())

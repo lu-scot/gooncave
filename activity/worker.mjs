@@ -12,16 +12,19 @@ export default {
     }
     const data = await request.json().catch(() => null);
     const valid = value => typeof value === 'string' && code.test(value);
-    if (!data || Object.keys(data).length !== 3 || data.day !== utcDay(Date.now()) ||
-        !valid(data.installation) || !(data.group === null || valid(data.group))) {
+    const flag = data?.firstThisWeek;
+    if (!data || Object.keys(data).length !== (flag === undefined ? 3 : 4) || data.day !== utcDay(Date.now()) ||
+        !valid(data.installation) || !(data.group === null || valid(data.group)) ||
+        !['undefined', 'boolean'].includes(typeof flag)) {
       return new Response(null, { status: 400 });
     }
     if (await DB.prepare('SELECT 1 FROM reports WHERE day < ? LIMIT 1').bind(data.day).first()) {
       return new Response(null, { status: 503 });
     }
-    await DB.prepare(`INSERT INTO reports(day,installation,participant) VALUES(?,?,?)
-      ON CONFLICT(day,installation) DO UPDATE SET participant=excluded.participant
-      WHERE participant IS NOT excluded.participant`).bind(data.day, data.installation, data.group).run();
+    await DB.prepare(`INSERT INTO reports(day,installation,participant,first_this_week) VALUES(?,?,?,?)
+      ON CONFLICT(day,installation) DO UPDATE SET participant=excluded.participant, first_this_week=excluded.first_this_week
+      WHERE participant IS NOT excluded.participant OR first_this_week IS NOT excluded.first_this_week`)
+      .bind(data.day, data.installation, data.group, flag === undefined ? null : Number(flag)).run();
     return new Response(null, { status: 204 });
   },
 
