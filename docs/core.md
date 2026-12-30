@@ -385,7 +385,7 @@ are verified before loading. Downloads stream into temporary files and
 replace cached files only after verification. Closing the app or stopping
 tagging removes incomplete downloads. Finished downloads are reused.
 
-Android packages Microsoft’s ONNX Runtime 1.30 for ARM64 and x86-64. The app loads it by library name and shares the desktop’s CPU inference code. Only enabling tagging downloads the model.
+Android packages Microsoft’s ONNX Runtime 1.30 for ARM64, and for x86-64 in debug builds. The app loads it by library name and shares the desktop’s CPU inference code. Only enabling tagging downloads the model.
 
 The first Linux or Windows x86-64 build fetches Microsoft's ONNX Runtime 1.30 NuGet
 package (`Microsoft.ML.OnnxRuntime`) from nuget.org, checks the package and

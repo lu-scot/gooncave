@@ -53,7 +53,8 @@ dependencies {
     implementation("com.google.android.gms:play-services-auth:21.4.0")
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.30.0")
 }
-android.defaultConfig.ndk.abiFilters.addAll(listOf("arm64-v8a", "x86_64"))
+// Compressed libraries make the download less than half the size. Android extracts them at install.
+android.packaging.jniLibs.useLegacyPackaging = true
 
 // An app resource replaces the verifier's entire policy, including its revocation hosts.
 val archive = configurations.detachedConfiguration(dependencies.create("$verifier@aar"))
