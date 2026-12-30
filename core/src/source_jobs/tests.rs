@@ -117,11 +117,7 @@ async fn a_thumbnail_confirms_a_match_when_the_original_is_on_another_device() {
         .route("/other.png", serve(true));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let (site, thumb) = (base.clone(), thumb.to_string_lossy().into_owned());
-    let root = directory
-        .path()
-        .join("library")
-        .to_string_lossy()
-        .into_owned();
+    let root = db.library().root.to_string_lossy().into_owned();
     db.call(move |c| {
         c.execute("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
             VALUES ('fixture',?1,'Fixture','e621',?2,0,1,0,'now','now')", rusqlite::params![OWNER_ID, site])?;
@@ -936,7 +932,7 @@ async fn new_files_are_searched_first_and_newest_first() {
             c.execute("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,preset_key,enabled,sort_order,created_at,updated_at)
                 VALUES ('active',?1,'Example','e621','https://example.test',1,'E621',1,0,'now','now')", [OWNER_ID])?;
             crate::db::write_setting(c, "source_targets", &json!(["E621"]))?;
-            let ready = json!({"FLUFFLE": crate::library::iso_millis(SystemTime::now())}).to_string();
+            let ready = json!({"FLUFFLE": crate::library::iso_millis(SystemTime::UNIX_EPOCH)}).to_string();
             assert_eq!(progress(c, &ready)?["failed"],0);
             assert_eq!(c.query_row("SELECT count(*) FROM source_retries", [], |row| row.get::<_,i64>(0))?, 0);
             Ok((due_files(c, "FLUFFLE", &ready, false, -1)?, due_files(c, "FLUFFLE", &ready, true, -1)?))
