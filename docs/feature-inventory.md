@@ -34,8 +34,9 @@ The next share removes copies older than a day. Save backup
 opens the system document creator. Canceling leaves the library intact.
 
 Android supports PIN and biometric unlock, Google Drive through Play services
-and periodic background sync. Device checks and Play registration remain in the
-[3.0 checklist](release-3.0.md) for release verification.
+and periodic background sync. Device checks remain in the
+[3.0 checklist](release-3.0.md) for release verification. Google Play comes
+after 3.0 ([#811](https://github.com/lu-scot/gooncave/issues/811)).
 
 ## Website
 

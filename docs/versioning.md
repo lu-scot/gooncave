@@ -10,7 +10,7 @@ iPhone run the shared Rust core without a server
 | --- | --- | --- |
 | Linux | `GoonCave-linux-x86_64.flatpak` | Updates through the [Flatpak repository](https://lu-scot.github.io/gooncave/) |
 | iPhone | `GoonCave-iphone.ipa` | Unsigned IPA; the owner signs it with KravaSign |
-| Android | Google Play and a signed GitHub APK | Planned for 3.0.0, pending Play review |
+| Android | `GoonCave-android.apk` | Planned for 3.0.0. Google Play comes later ([#811](https://github.com/lu-scot/gooncave/issues/811)) |
 | Windows | Installer | Planned for 3.0.0 |
 
 The weekly workflow includes Android from major version 3. Complete the
@@ -91,7 +91,7 @@ The workflow:
 
 1. Chooses one version from merged changes or the explicit override.
 2. Builds Flatpak and IPA from the workflow's `main` commit with that version.
-   From 3.0 it also builds the APK and Play bundle from the same commit.
+   From 3.0 it also builds the APK from the same commit.
 3. Waits for all required builds to succeed. It does not run the iPhone shell tests
    again: every pull request must pass them before it merges
    ([ADR 0011](../adr/0011-release-one-mac-runner.md)).
@@ -142,32 +142,29 @@ the release's Flatpak into a signed Flatpak repository on GitHub Pages
 update. The repository holds only the latest published release. To publish it
 again, run `gh workflow run flatpak-repo.yml --ref main`.
 
-### Android signing and Play submission
+### Android signing
 
-Protect the `android-release` environment with release approvals. Store two
-independent PKCS#12 files as single-line base64 secrets. Each key uses its
-store password. Keep recovery copies and passwords outside GitHub.
+Protect the `android-release` environment with release approvals. Store the app
+signing key as a single-line base64 PKCS#12 file with the alias `app`. The key
+uses its store password. Keep a recovery copy and the password outside GitHub.
 
-| Use | Alias | File secret | Password secret |
-| --- | --- | --- | --- |
-| GitHub APK and Play App Signing identity | `app` | `ANDROID_APP_STORE_B64` | `ANDROID_APP_PASSWORD` |
-| Play bundle upload | `upload` | `ANDROID_UPLOAD_STORE_B64` | `ANDROID_UPLOAD_PASSWORD` |
+| Secret | Content |
+| --- | --- |
+| `ANDROID_APP_STORE_B64` | The PKCS#12 file |
+| `ANDROID_APP_PASSWORD` | Its password |
 
-Before the first upload, import the owner-controlled app key into Play App
-Signing. Register the upload certificate separately. Verify that Play and
-GitHub installs have the same app signing certificate. Register its SHA-1
+Android installs an update only when it has the same signing key as the
+installed app. Never replace this key. When GoonCave reaches Google Play
+([#811](https://github.com/lu-scot/gooncave/issues/811)), import it into Play
+App Signing so Play and GitHub builds can update each other. Register its SHA-1
 for [Drive](development.md#android-debug-apk).
 
-The APK and bundle use the same version name and code. The code counts UTC
-seconds since 1 January 2020. Play update notices identify the offered build by its code and link to Play for notes during staged rollouts. Check that the code exceeds the last uploaded code
-on all tracks. Rebuild if it does not. The workflow verifies the APK and
-signs the bundle with the upload key. Only `GoonCave-android.apk` goes into
-the draft. Set a separate strong `ANDROID_BUNDLE_PASSWORD` for the encrypted
-`gooncave-play-encrypted` workflow artifact. Anyone with artifact access may
-download the ciphertext. Extract the artifact in a private directory and run
-`gpg --output GoonCave-android.aab --decrypt GoonCave-android.aab.gpg`.
-Enter the password at the prompt. Upload the decrypted bundle manually
-to the Play test track. Never attach it to the release.
+The version code counts UTC seconds since 1 January 2020, so each build is
+newer than the previous one. The workflow verifies the signed APK and attaches
+`GoonCave-android.apk` to the draft.
+
+A copy installed from Google Play asks Play for updates and links there. Any
+other copy checks the GitHub release.
 
 ### Website
 

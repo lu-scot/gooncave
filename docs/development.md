@@ -64,11 +64,10 @@ rustup target add aarch64-linux-android x86_64-linux-android
 cd ios
 npm ci
 bash scripts/prepare-android.sh
-npm run tauri -- android build --ci --debug --apk --aab --target aarch64 --target x86_64
+npm run tauri -- android build --ci --debug --apk --target aarch64 --target x86_64
 ```
 
-Find the APK under `src-tauri/gen/android/app/build/outputs/apk/` and the
-debug app bundle under the sibling `bundle/` directory. Use an
+Find the APK under `src-tauri/gen/android/app/build/outputs/apk/`. Use an
 Android 10 or later test device. A debug key cannot update a production
 install signed with a different key. Use a separate test profile or emulator
 with no production install. The [launch checklist](release-3.0.md) tracks
