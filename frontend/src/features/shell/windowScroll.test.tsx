@@ -5,8 +5,10 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
+  keepListPlace,
   rememberListPlace,
   seedListPlace,
+  takeListScrollY,
   useWindowScrollScreen,
   type ScrollScreen
 } from './windowScroll';
@@ -71,6 +73,50 @@ const show = (...screens: (ScrollScreen | null)[]) =>
       </>
     )
   );
+
+describe('keepListPlace', () => {
+  /** Tiles 100 px tall, one under the other. */
+  const tiles = (...ids: string[]) => {
+    document.body.replaceChildren(...ids.map((id, index) => {
+      const tile = document.createElement('div');
+      tile.dataset.detailAnchor = id;
+      tile.getBoundingClientRect = () => ({ top: index * 100 - scrollY, bottom: index * 100 + 100 - scrollY }) as DOMRect;
+      return tile;
+    }));
+  };
+
+  it('leaves the first tile that stays where it was when tiles above it go', () => {
+    show({ kind: 'list', key: 'kept' });
+    tiles('a', 'b', 'c', 'd', 'e', 'f');
+    scrollY = 350;
+    keepListPlace('kept', (id) => id !== 'a' && id !== 'b' && id !== 'e', () => tiles('c', 'd', 'f'));
+    // f was 150 px below the top of the window, and d is cut by it: f stays.
+    expect(scrollY).toBe(50);
+    expect(takeListScrollY('kept')).toBe(50);
+  });
+
+  it('counts from the place a list just shown again is still going to', () => {
+    seedListPlace('returning', 250);
+    show({ kind: 'list', key: 'returning' });
+    tiles('a', 'b', 'c', 'd', 'e');
+    scrollY = 0;
+    keepListPlace('returning', (id) => id !== 'a', () => tiles('b', 'c', 'd', 'e'));
+    // d was 50 px below the top of the window at its place.
+    expect(scrollY).toBe(150);
+    // The router scrolls to the top after the list is shown.
+    scrollY = 0;
+    runFrames(100);
+    expect(scrollY).toBe(150);
+  });
+
+  it('only changes a list that is not on screen', () => {
+    show({ kind: 'list', key: 'gallery' });
+    tiles('a', 'b', 'c');
+    scrollY = 150;
+    keepListPlace('explore', () => true, () => tiles('c'));
+    expect(scrollY).toBe(150);
+  });
+});
 
 describe('useWindowScrollScreen', () => {
   it('resets a replacement detail before its layout effects run', () => {

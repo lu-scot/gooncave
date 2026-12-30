@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 
+import type { ExploreQuery } from './exploreSnapshot';
+
 import type { ExploreWindow } from '@/api';
 import { TAG_SEARCH_DELAY_MS } from '@/features/library/tagInputTokens';
 
@@ -8,10 +10,10 @@ import { TAG_SEARCH_DELAY_MS } from '@/features/library/tagInputTokens';
  * History, so it keeps separate filters. `historyTags` is the lower-cased box once typing
  * settles; `searchHistoryNow` applies a value without waiting.
  */
-export function useHistoryFilter() {
-  const [historyTagInput, setHistoryTagInput] = useState('');
-  const [historyTags, setHistoryTags] = useState('');
-  const [historyPeriod, setHistoryPeriod] = useState<ExploreWindow>('all');
+export function useHistoryFilter(resumed?: ExploreQuery['history']) {
+  const [historyTagInput, setHistoryTagInput] = useState(resumed?.tags ?? '');
+  const [historyTags, setHistoryTags] = useState(resumed?.tags ?? '');
+  const [historyPeriod, setHistoryPeriod] = useState<ExploreWindow>(resumed?.period ?? 'all');
 
   useEffect(() => {
     const timer = window.setTimeout(() => {

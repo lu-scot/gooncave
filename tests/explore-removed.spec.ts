@@ -21,3 +21,16 @@ test('a post the site deleted says so, in the middle of its tile', async ({ page
     await site.close();
   }
 });
+
+test('a removed video says so and shows no play button over that', async ({ page, allowConsoleError }) => {
+  allowConsoleError(/explore\/media\/.*502/);
+  const site = await startFakeBooru(page, 'gone', [{ id: 2 }, { id: 1, removed: true, video: true, size: { width: 2048, height: 1583 } }]);
+  try {
+    await page.goto('/app/explore');
+    const card = page.getByRole('button', { name: /^Open post 1 from gone/ });
+    await expect(card.getByText('Removed from gone')).toBeVisible();
+    await expect(page.locator('[data-test-id="explore-video-play"]')).toHaveCount(0);
+  } finally {
+    await site.close();
+  }
+});

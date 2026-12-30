@@ -2,7 +2,7 @@ import { Link, useNavigate } from '@tanstack/react-router';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
-import { ListGroup, ListItem, ListTextEditor, offerUndo, PILL_ROWS, useRemoveWithUndo } from './EditableList';
+import { byName, ListGroup, ListItem, ListTextEditor, offerUndo, PILL_ROWS, useRemoveWithUndo } from './EditableList';
 import { useSubscriptionFilter } from './useSubscriptionFilter';
 
 import type { BooruSite, PoolSubscription } from '@/api';
@@ -310,22 +310,29 @@ function Subscriptions() {
         </ListGroup>
       )}
       <ListGroup title="Artists" count={shown.artists.length + shown.artistSearches.length} rows={PILL_ROWS} className="subscription-pills">
-        {shown.artistSearches.map(searchItem)}
-        {shown.artists.map((artist) => (
-          <ListItem
-            key={`artist:${artist}`}
-            className="subscription-pill"
-            removeLabel={`Unfollow ${artist}`}
-            removeDisabled={unfollowArtist.isPending}
-            onRemove={() => void removeArtist(artist)}
-            open={
-              <span className="subscription-item-open">
-                <SiteLogos sites={sitesOf(artist)} />
-                <span className="subscription-item-title">{artist}</span>
-              </span>
-            }
-          />
-        ))}
+        {[
+          ...shown.artistSearches.map((search) => ({ name: search, item: searchItem(search) })),
+          ...shown.artists.map((artist) => ({
+            name: artist,
+            item: (
+              <ListItem
+                key={`artist:${artist}`}
+                className="subscription-pill"
+                removeLabel={`Unfollow ${artist}`}
+                removeDisabled={unfollowArtist.isPending}
+                onRemove={() => void removeArtist(artist)}
+                open={
+                  <span className="subscription-item-open">
+                    <SiteLogos sites={sitesOf(artist)} />
+                    <span className="subscription-item-title">{artist}</span>
+                  </span>
+                }
+              />
+            )
+          }))
+        ]
+          .sort((a, b) => byName(a.name, b.name))
+          .map((pill) => pill.item)}
       </ListGroup>
       <ListGroup title="Pools" count={shown.pools.length} rows={COVER_ROWS} className="subscription-covers">
         {shown.pools.map((pool) => (

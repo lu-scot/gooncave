@@ -46,6 +46,8 @@ export interface GalleryViewProps {
   openFolderRoot?: string;
   galleryFiles: FileItem[];
   duplicateGroups: DuplicateGroup[] | null;
+  /** False while the duplicate groups that shorten the list are still on their way. */
+  stacksSettled: boolean;
   duplicateScanError: string | null;
   sourceSites: BooruSite[];
   galleryHasMore: boolean;
@@ -89,6 +91,7 @@ export function GalleryView({
   openFolderRoot,
   galleryFiles,
   duplicateGroups,
+  stacksSettled,
   duplicateScanError,
   sourceSites,
   galleryHasMore,
@@ -246,6 +249,7 @@ export function GalleryView({
                 gridProps={selection.gridProps}
                 files={galleryFiles}
                 duplicateGroups={duplicateGroups ?? undefined}
+                stacksSettled={stacksSettled}
                 sourceSites={sourceSites}
                 starsEnabled={starsEnabled}
                 maxGridColumns={maxGridColumns}
@@ -281,7 +285,8 @@ export function GalleryView({
                 <TagPromptDialog
                   title={tagPrompt === 'add' ? `Add tags to ${selectedIds.length} files` : `Remove tags from ${selectedIds.length} files`}
                   confirmLabel={tagPrompt === 'add' ? 'Add' : 'Remove'}
-                  onSubmit={(tags) => void applyTags(tagPrompt, tags)}
+                  withCategory={tagPrompt === 'add'}
+                  onSubmit={(tags, category) => void applyTags(tagPrompt, tags, category)}
                   onClose={closeTagPrompt}
                 />
               ) : null}

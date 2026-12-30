@@ -2,6 +2,7 @@ import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 import type { GalleryStack } from './galleryDuplicateStacks';
+import { forgetResumedAnchor, offerGalleryAnchor, resumedAnchor } from './galleryResume';
 
 import { GALLERY_SCROLL_KEY, seedListPlace } from '@/features/shell/windowScroll';
 
@@ -63,6 +64,7 @@ export const findAnchorTile = (stacks: GalleryStack[], ids: string[]): number =>
  * Keeps the reader on the same file when the list changes between all files
  * and the ones on this device. `location` is the list asked for, `filesLocation`
  * the one `stacks` holds, which keeps the old list until the new one arrives.
+ * An app reopened where it was finds its file the same way.
  */
 export function useGalleryAnchor({
   virtualizer,
@@ -73,6 +75,7 @@ export function useGalleryAnchor({
   filesLocation,
   hasMore,
   onLoadMore,
+  laidOut,
   masonryElement
 }: {
   virtualizer: Virtualizer<Window, Element>;
@@ -83,9 +86,14 @@ export function useGalleryAnchor({
   filesLocation: string | undefined;
   hasMore: boolean;
   onLoadMore: (() => void) | undefined;
+  /**
+   * Whether the tiles have their final places: a grid just mounted does not know its width yet,
+   * and the copies that stack into one tile arrive after the files.
+   */
+  laidOut: boolean;
   masonryElement: RefObject<HTMLDivElement | null>;
 }) {
-  const anchor = useRef<GalleryAnchor | null>(null);
+  const anchor = useRef<GalleryAnchor | null>(resumedAnchor());
   const lastLocation = useRef(location);
 
   useLayoutEffect(() => {
@@ -105,24 +113,49 @@ export function useGalleryAnchor({
 
   useLayoutEffect(() => {
     const place = anchor.current;
-    if (!place || filesLocation !== location) return;
+    if (!place || filesLocation !== location || !stacks.length || !laidOut) return;
     const tile = findAnchorTile(stacks, place.after);
     if (tile < 0 && hasMore && onLoadMore && stacks.length < MAX_SEARCHED_FILES) {
       onLoadMore();
       return;
     }
     anchor.current = null;
+    forgetResumedAnchor();
     const found = tile >= 0 ? tile : findAnchorTile(stacks, place.before);
     const start = virtualizer.measurementsCache[found]?.start;
     if (start !== undefined) seedListPlace(GALLERY_SCROLL_KEY, start - place.viewportTop);
     // The virtualizer is stable, and its measurements follow `stacks` in the same render.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stacks, location, filesLocation, hasMore]);
+  }, [stacks, location, filesLocation, hasMore, laidOut]);
+
+  const latest = useRef({ stacks, scrollMargin, openFileId });
+  latest.current = { stacks, scrollMargin, openFileId };
+  useEffect(
+    () =>
+      offerGalleryAnchor(
+        () =>
+          // Still on its way to a file: that is the place.
+          anchor.current ??
+          takeGalleryAnchor(
+            latest.current.stacks,
+            virtualizer.getVirtualItems(),
+            virtualizer.measurementsCache,
+            virtualizer.scrollOffset ?? 0,
+            latest.current.scrollMargin,
+            latest.current.openFileId
+          )
+      ),
+    [virtualizer]
+  );
 
   // A reader who scrolls during the search has chosen where to be.
   useEffect(() => {
-    const cancel = () => {
-      if (masonryElement.current?.getClientRects().length) anchor.current = null;
+    const cancel = (event: Event) => {
+      // A touch on the lock screen moves nothing here.
+      if (event.target instanceof Element && event.target.closest('.app-lock')) return;
+      if (!masonryElement.current?.getClientRects().length) return;
+      anchor.current = null;
+      forgetResumedAnchor();
     };
     window.addEventListener('wheel', cancel, { passive: true });
     window.addEventListener('touchstart', cancel, { passive: true });

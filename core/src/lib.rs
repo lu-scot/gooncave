@@ -46,6 +46,7 @@ mod post_comments;
 mod post_text;
 mod read_history;
 mod remote_folder;
+mod resume;
 mod search;
 mod settings;
 mod site_removal;

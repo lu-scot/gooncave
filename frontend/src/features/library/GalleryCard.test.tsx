@@ -135,3 +135,55 @@ describe('GalleryCard', () => {
     expect(host.textContent).not.toContain('0:05');
   });
 });
+
+describe('a thumbnail that failed to load', () => {
+  const picture = () => host.querySelector<HTMLImageElement>('img.gallery-thumb-img')!;
+  const fail = async () => {
+    await act(async () => {
+      picture().dispatchEvent(new Event('error'));
+    });
+  };
+  const waitFor = async (ms: number) => {
+    await act(async () => {
+      vi.advanceTimersByTime(ms);
+    });
+  };
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+
+  it('is requested again after each wait, then left broken after the last one', async () => {
+    await render(file());
+    const original = picture().getAttribute('src');
+    await fail();
+    await waitFor(1000);
+    expect(picture().getAttribute('src')).toBe(`${original}?retry=1`);
+    for (const wait of [2000, 4000, 8000, 16000]) {
+      await fail();
+      await waitFor(wait);
+    }
+    expect(picture().getAttribute('src')).toBe(`${original}?retry=5`);
+    await fail();
+    expect(picture().classList.contains('is-loaded')).toBe(true);
+    await waitFor(120_000);
+    expect(picture().getAttribute('src')).toBe(`${original}?retry=5`);
+  });
+
+  it('is requested again when the app comes back to the screen', async () => {
+    await render(file());
+    const original = picture().getAttribute('src');
+    for (const wait of [1000, 2000, 4000, 8000, 16000]) {
+      await fail();
+      await waitFor(wait);
+    }
+    await fail();
+    // A socket the system took in the background: the picture is broken and the server answers now.
+    Object.defineProperty(picture(), 'complete', { configurable: true, value: true });
+    await act(async () => {
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await waitFor(0);
+    expect(picture().getAttribute('src')).toBe(`${original}?retry=6`);
+  });
+});

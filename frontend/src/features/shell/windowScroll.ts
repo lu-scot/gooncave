@@ -45,17 +45,18 @@ const anchorTop = (anchorId: string | null): number | null => {
   return anchor?.getBoundingClientRect().top ?? null;
 };
 
+const placeTarget = (place: ScrollRestorePlace): number =>
+  anchoredScrollTarget({
+    savedScrollY: place.scrollY,
+    savedViewportTop: place.viewportTop,
+    currentScrollY: window.scrollY,
+    currentViewportTop: anchorTop(place.anchorId)
+  });
+
 const restoreListPlace = (key: string): (() => void) => {
   const place = places.get(key);
   if (!place) return () => undefined;
-  return restoreScrollTo(() =>
-    anchoredScrollTarget({
-      savedScrollY: place.scrollY,
-      savedViewportTop: place.viewportTop,
-      currentScrollY: window.scrollY,
-      currentViewportTop: anchorTop(place.anchorId)
-    })
-  );
+  return restoreScrollTo(() => placeTarget(place));
 };
 
 /**
@@ -85,11 +86,61 @@ export const moveListAnchor = (key: string, anchorId: string): void => {
  * window only when that list is the screen shown; otherwise the list goes
  * there when it next comes on screen.
  */
-export const seedListPlace = (key: string, scrollY: number): void => {
-  places.set(key, { scrollY, anchorId: null, viewportTop: null });
+export const seedListPlace = (
+  key: string,
+  scrollY: number,
+  anchor: Pick<ScrollRestorePlace, 'anchorId' | 'viewportTop'> = { anchorId: null, viewportTop: null }
+): void => {
+  places.set(key, { scrollY, ...anchor });
   if (activeList?.key !== key) return;
   activeList.stopRestore();
   activeList.stopRestore = restoreListPlace(key);
+};
+
+/** The highest tile that starts on screen, or else that shows, among those that `stays` accepts. */
+const topTile = (stays: (anchorId: string) => boolean): string | null => {
+  let best: { id: string; top: number } | null = null;
+  let cut: string | null = null;
+  for (const tile of document.querySelectorAll<HTMLElement>('[data-detail-anchor]')) {
+    const id = tile.dataset.detailAnchor ?? '';
+    const { top, bottom } = tile.getBoundingClientRect();
+    if (bottom <= 0 || !stays(id)) continue;
+    if (top < 0) cut ??= id;
+    else if (!best || top < best.top) best = { id, top };
+  }
+  return best && best.top < window.innerHeight ? best.id : cut ?? best?.id ?? null;
+};
+
+/** Where the reader is in a list: by its top tile while it is on screen, or where they left it. */
+export const listPlace = (key: string): ScrollRestorePlace | null => {
+  if (activeList?.key !== key) return places.get(key) ?? null;
+  const anchorId = topTile(() => true);
+  return { scrollY: window.scrollY, anchorId, viewportTop: anchorTop(anchorId) };
+};
+
+/**
+ * Runs `change`, which takes items out of the list and renders at once, with the highest tile on
+ * screen that `stays` left at its height. A list not on screen only changes.
+ */
+export const keepListPlace = (key: string, stays: (anchorId: string) => boolean, change: () => void): void => {
+  if (activeList?.key !== key) {
+    change();
+    return;
+  }
+  // A list just shown again may still be on its way to its place.
+  const place = places.get(key);
+  if (place) window.scrollTo({ top: placeTarget(place), behavior: 'instant' as ScrollBehavior });
+  const anchorId = topTile(stays);
+  if (anchorId) rememberListPlace(key, anchorId);
+  activeList.stopRestore();
+  change();
+  const kept = places.get(key);
+  if (!kept) return;
+  // Synchronous as well as held: the tiles must not be seen away from their place.
+  window.scrollTo({ top: placeTarget(kept), behavior: 'instant' as ScrollBehavior });
+  activeList.stopRestore = restoreListPlace(key);
+  // The offset a snapshot takes when the reader leaves is the one on the new items.
+  places.set(key, { ...kept, scrollY: window.scrollY });
 };
 
 /**

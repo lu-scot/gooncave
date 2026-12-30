@@ -83,6 +83,17 @@ it('shows each hidden tag as a pill with a count, like subscriptions', () => {
   ]);
 });
 
+it('shows hidden tags in alphabetical order, ignoring case', () => {
+  state.tags = ['scat', 'Gore', 'apple'];
+  render();
+  const group = host.querySelector('section[aria-label="Hidden tags"]')!;
+  expect([...group.querySelectorAll('.subscription-pill .subscription-item-title')].map((pill) => pill.textContent)).toEqual([
+    'apple',
+    'Gore',
+    'scat'
+  ]);
+});
+
 it('adds every new tag of a pasted list and skips those already hidden', async () => {
   render();
   type('Scat, big wolf');

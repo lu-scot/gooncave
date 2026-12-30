@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
 
-import type { VirtualItem } from '@tanstack/react-virtual';
-import { expect, it } from 'vitest';
+import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
 
 import type { GalleryStack } from './galleryDuplicateStacks';
-import { findAnchorTile, takeGalleryAnchor } from './useGalleryAnchor';
+import { galleryPlace, resumedAnchor, resumeGallery } from './galleryResume';
+import { findAnchorTile, takeGalleryAnchor, useGalleryAnchor } from './useGalleryAnchor';
+
+import * as windowScroll from '@/features/shell/windowScroll';
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const stack = (...ids: string[]) => {
   const members = ids.map((id) => ({ id }));
@@ -49,4 +56,26 @@ it('finds the first listed file the new list holds, also as a copy in a stack', 
   expect(findAnchorTile(left, ['c', 'd'])).toBe(2);
   expect(findAnchorTile(left, ['gone', 'd'])).toBe(1);
   expect(findAnchorTile(left, ['gone'])).toBe(-1);
+});
+
+it('a reopened Library goes to its file only once the tiles have their final places', () => {
+  const seed = vi.spyOn(windowScroll, 'seedListPlace');
+  resumeGallery({ ...galleryPlace(), anchor: { after: ['c'], before: [], viewportTop: 20 } }, true);
+  const virtualizer = { measurementsCache: items, getVirtualItems: () => items, scrollOffset: 0 } as unknown as Virtualizer<Window, Element>;
+  function Grid({ laidOut }: { laidOut: boolean }) {
+    useGalleryAnchor({
+      virtualizer, stacks, scrollMargin: 100, openFileId: null, location: undefined, filesLocation: undefined,
+      hasMore: false, onLoadMore: undefined, laidOut, masonryElement: { current: null }
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  act(() => root.render(createElement(Grid, { laidOut: false })));
+  expect(seed).not.toHaveBeenCalled();
+  // Closed again before it got there: the file is still the place.
+  expect(galleryPlace().anchor?.after).toEqual(['c']);
+  act(() => root.render(createElement(Grid, { laidOut: true })));
+  expect(seed).toHaveBeenCalledExactlyOnceWith(windowScroll.GALLERY_SCROLL_KEY, 500);
+  expect(resumedAnchor()).toBeNull();
+  act(() => root.unmount());
 });

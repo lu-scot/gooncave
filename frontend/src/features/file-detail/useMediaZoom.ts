@@ -42,6 +42,9 @@ const startPinch = (
 // Longer than the few milliseconds between a touchpad slide's steps.
 const SLIDE_GAP_MS = 100;
 
+/** On the media box while the last zoom step was a mouse notch: app.css glides the picture to it. */
+const NOTCH = 'data-zoom-notch';
+
 /**
  * Zoom for the fullscreen viewer: the wheel and a mouse drag on a computer,
  * a pinch and a one-finger drag on a touch screen.
@@ -65,6 +68,16 @@ export const useMediaZoom = (enabled: boolean, resetKey: string | null) => {
     setZoom(NO_ZOOM);
     pointersRef.current.clear();
     pinchRef.current = null;
+    wrapRef.current?.removeAttribute(NOTCH);
+  }, [enabled, resetKey]);
+
+  // The browser decodes a very large picture in full only once it is enlarged, which held the first
+  // zoom for a tenth of a second. Computers only: a phone has less memory for the decoded copy.
+  useEffect(() => {
+    if (!enabled || !window.matchMedia('(pointer: fine)').matches) return;
+    wrapRef.current?.querySelector<HTMLImageElement>('img.file-detail-media')?.decode().catch((error: unknown) => {
+      console.debug('The picture was not decoded ahead of a zoom', error);
+    });
   }, [enabled, resetKey]);
 
   useEffect(() => {
@@ -79,6 +92,7 @@ export const useMediaZoom = (enabled: boolean, resetKey: string | null) => {
     let slidingUntil = 0;
     const onWheel = (event: WheelEvent) => {
       event.preventDefault();
+      wrap.toggleAttribute(NOTCH, isMouseNotch(event));
       const rect = wrap.getBoundingClientRect();
       if (!event.ctrlKey && (event.timeStamp < slidingUntil || !isMouseNotch(event))) {
         slidingUntil = event.timeStamp + SLIDE_GAP_MS;
@@ -113,6 +127,7 @@ export const useMediaZoom = (enabled: boolean, resetKey: string | null) => {
       // The first finger of a new gesture: forget any finger whose lift
       // never reached us, or it would turn this touch into a pinch.
       if (event.isPrimary) pointersRef.current.clear();
+      event.currentTarget.removeAttribute(NOTCH);
       pointersRef.current.set(event.pointerId, {
         x: event.clientX,
         y: event.clientY

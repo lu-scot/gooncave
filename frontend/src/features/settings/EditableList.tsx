@@ -7,6 +7,9 @@ import { FoldedBox } from '@/components/FoldedBox';
 /** Rows of pills shown whole before Show more; one row more is shown whole too. */
 export const PILL_ROWS = 8;
 
+/** The order of a list of pills: alphabetical, ignoring case, in the reader's language. */
+export const byName = (a: string, b: string) => a.localeCompare(b, undefined, { sensitivity: 'base' });
+
 /** One entry of a list: the part that shows or opens it, then its remove button. */
 export function ListItem({
   className,

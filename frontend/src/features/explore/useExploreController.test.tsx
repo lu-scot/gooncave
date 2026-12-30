@@ -95,6 +95,7 @@ let answers: Record<string, Answer>;
 let calls: Call[];
 let controller: ReturnType<typeof useExploreController>;
 let root: ReturnType<typeof createRoot> | null = null;
+let client: QueryClient;
 /** Renders the harness again, as a router does when the URL changes. */
 let rerender: () => Promise<void>;
 
@@ -120,7 +121,7 @@ const open = async (feed?: ExploreFeed) => {
     return null;
   }
   root = createRoot(document.createElement('div'));
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   rerender = async () =>
     act(async () =>
       root?.render(
@@ -424,6 +425,142 @@ describe('feeds', () => {
 
     expect(shown()).toEqual(['new', 'later']);
     expect(controller.readHidden).toBe(true);
+  });
+
+  describe('when the subscriptions change', () => {
+    const follow = (tags: string[]) => {
+      answers['/settings/subscriptions/tags'] = () => ({ tags, artists: [] });
+      return act(async () => { await client.invalidateQueries(); });
+    };
+    beforeEach(() => {
+      answers['/explore/subscriptions'] = () =>
+        ({ posts: [post('fox'), post('wolf'), post('cat')], hasMore: false, nextCursor: null, newestAt: 5, siteErrors: [] });
+      answers['/explore/subscriptions/new'] = () => ({ count: 2 });
+      answers['/explore/subscriptions/changed'] = () => ({ gone: ['site:fox'], restarted: false });
+      answers['/explore/subscriptions/catch-up'] = () => ({ posts: [], more: false, failed: false, nextCursor: null });
+    });
+
+    it('takes away only the posts gone and asks for the ones an added search brings', async () => {
+      await open('subscribed');
+      await follow(['wolf']);
+      await waitFor(() => callsTo('/explore/subscriptions/catch-up').length === 1);
+
+      expect(shown()).toEqual(['wolf', 'cat']);
+      expect(callsTo('/explore/subscriptions')).toHaveLength(1);
+      expect(callsTo('/explore/subscriptions/changed')[0].body).toEqual({
+        sites: ['site'], posts: ['site:fox', 'site:wolf', 'site:cat']
+      });
+      expect(callsTo('/explore/subscriptions/catch-up')[0].body).toEqual({
+        sites: ['site'], posts: ['site:wolf', 'site:cat'], cursor: null, newestAt: 5, unread: false
+      });
+    });
+
+    it('puts the posts of an added search at their dates, without loading the feed again', async () => {
+      const dated = (id: string, day: number) => post(id, { createdAt: `2026-12-${day}T00:00:00Z` });
+      answers['/explore/subscriptions'] = () =>
+        ({ posts: [dated('new', 20), dated('old', 10)], hasMore: false, nextCursor: null, newestAt: 5, siteErrors: [] });
+      answers['/explore/subscriptions/changed'] = () => ({ gone: [], restarted: false });
+      const pages = [
+        { posts: [dated('added', 15)], more: true, failed: false, nextCursor: 'below' },
+        { posts: [dated('later', 12)], more: false, failed: false, nextCursor: 'below' }
+      ];
+      answers['/explore/subscriptions/catch-up'] = () => pages.shift();
+      await open('subscribed');
+      expect(controller.hasMore).toBe(false);
+      await follow(['fox', 'wolf', 'added']);
+      await waitFor(() => shown().length === 4);
+      expect(controller.hasMore).toBe(true);
+
+      expect(shown()).toEqual(['new', 'added', 'later', 'old']);
+      expect(callsTo('/explore/subscriptions')).toHaveLength(1);
+      expect(callsTo('/explore/subscriptions/catch-up')[1].body).toMatchObject({
+        posts: ['site:new', 'site:old', 'site:added']
+      });
+    });
+
+    it('asks again for the posts of an added search whose site failed, after the next return', async () => {
+      answers['/explore/subscriptions/changed'] = () => ({ gone: [], restarted: false });
+      answers['/explore/subscriptions/catch-up'] = () => ({ posts: [], more: false, failed: true, nextCursor: null });
+      await open('subscribed');
+      await follow(['wolf']);
+      await waitFor(() => callsTo('/explore/subscriptions/catch-up').length === 1);
+      close();
+      calls = [];
+      await open('subscribed');
+      await waitFor(() => callsTo('/explore/subscriptions/catch-up').length === 1);
+      expect(callsTo('/explore/subscriptions/changed')).toHaveLength(0);
+    });
+
+    it('waits for an open post to close', async () => {
+      await open('subscribed');
+      act(() => controller.openPost(controller.posts[0]));
+      router.location = { pathname: '/app/explore', search: { post: 'site:fox' } };
+      await rerender();
+      await follow(['wolf']);
+      expect(callsTo('/explore/subscriptions/changed')).toHaveLength(0);
+      expect(shown()).toEqual(['fox', 'wolf', 'cat']);
+
+      act(() => controller.closeDetail(false));
+      router.location = { pathname: '/app/explore', search: {} };
+      await rerender();
+      await waitFor(() => shown().length === 2);
+    });
+
+    it('leaves the list alone when a post opens before the answer', async () => {
+      const answer = deferred<unknown>();
+      answers['/explore/subscriptions/changed'] = () => answer.promise;
+      await open('subscribed');
+      await follow(['wolf']);
+      await waitFor(() => callsTo('/explore/subscriptions/changed').length === 1);
+      act(() => controller.openPost(controller.posts[0]));
+      await act(async () => answer.resolve({ gone: ['site:fox'], restarted: false }));
+      expect(shown()).toEqual(['fox', 'wolf', 'cat']);
+    });
+
+    it('applies on return a change made while the feed was closed', async () => {
+      await open('subscribed');
+      close();
+      calls = [];
+      answers['/settings/subscriptions/tags'] = () => ({ tags: ['wolf'], artists: [] });
+      await open('subscribed');
+      await waitFor(() => shown().length === 2);
+      expect(callsTo('/explore/subscriptions')).toHaveLength(0);
+    });
+
+    it.each([
+      ['a site has to be read again', { gone: [], restarted: true }],
+      ['no post is left', { gone: ['site:fox', 'site:wolf', 'site:cat'], restarted: false }]
+    ])('loads the first page again when %s', async (_, changed) => {
+      answers['/explore/subscriptions/changed'] = () => changed;
+      await open('subscribed');
+      await follow(['wolf']);
+      await waitFor(() => callsTo('/explore/subscriptions').length === 2 && !controller.loading);
+      expect(callsTo('/explore/subscriptions/catch-up')).toHaveLength(0);
+      expect(callsTo('/explore/subscriptions/changed')).toHaveLength(1);
+    });
+
+    it('loads the first page again when the change cannot be applied', async () => {
+      const report = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      answers['/explore/subscriptions/changed'] = () => Response.json({ error: 'Busy' }, { status: 503 });
+      await open('subscribed');
+      await follow(['wolf']);
+      await waitFor(() => callsTo('/explore/subscriptions').length === 2 && !controller.loading);
+      expect(report).toHaveBeenCalled();
+      report.mockRestore();
+    });
+
+    it('applies a second change made while the first is applied', async () => {
+      const first = deferred<unknown>();
+      answers['/explore/subscriptions/changed'] = () => first.promise;
+      await open('subscribed');
+      await follow(['wolf']);
+      await waitFor(() => callsTo('/explore/subscriptions/changed').length === 1);
+      await follow(['cat']);
+      answers['/explore/subscriptions/changed'] = () => ({ gone: ['site:wolf'], restarted: false });
+      await act(async () => first.resolve({ gone: ['site:fox'], restarted: false }));
+      await waitFor(() => shown().length === 1);
+      expect(shown()).toEqual(['cat']);
+    });
   });
 
   it('continues History from its cursor and drops the entries removed from it', async () => {

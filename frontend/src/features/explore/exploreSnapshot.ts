@@ -18,8 +18,9 @@ import {
  * has to be a list under it to scroll through.
  *
  * A module-level value rather than a store: nothing renders off it. It is
- * read once when the view mounts and written once when it goes away, and it
- * deliberately does not survive a reload — a fresh page is a fresh search.
+ * read once when the view mounts and written once when it goes away. A reload
+ * starts a fresh search, except on a phone, which closes the app by itself:
+ * there `exploreResume` puts back what the core kept.
  */
 
 /** Everything that decides what explore searches for. */
@@ -31,6 +32,8 @@ export type ExploreQuery = {
   popularWindow: ExploreWindow;
   popularDate: string;
   disabledSiteIds: string[];
+  /** History's filter; only an app reopened where it was brings it back. */
+  history?: { tags: string; period: ExploreWindow };
 };
 
 export type ExploreSnapshot = {
@@ -49,9 +52,13 @@ export type ExploreSnapshot = {
   subscriptionCursor: string | null;
   /** Sort date of the newest Subscribed post shown, so posts synced above it are still counted. */
   subscriptionNewestAt: number | null;
+  /** The subscriptions the Subscribed feed shows; `caughtUp` once the added ones' posts are in it. */
+  subscriptions?: { key: string; caughtUp: boolean };
   /** Posts already offered, so a resumed search shows none of them twice. */
   seen: { keys: Set<string> };
   scrollY: number;
+  /** The tile to put back at its height, after a reopening, when offsets may differ. */
+  anchor?: { anchorId: string | null; viewportTop: number | null };
 };
 
 /** The parts of a search key, in its order: names safe to log, as they never carry a search. */
@@ -61,7 +68,6 @@ const KEY_PARTS = [
   'period',
   'date',
   'sites',
-  'subscriptions',
   'unread only',
   'stacking',
   'favorite matches',
@@ -88,7 +94,6 @@ export const exploreSearchKey = (search: {
   popularWindow: ExploreWindow;
   popularDate: string;
   activeSiteKey: string;
-  subscriptionKey: string;
   unreadOnly: boolean;
   stackDuplicates: boolean;
   favoriteEveryMatchedCopy: boolean;
@@ -101,7 +106,6 @@ export const exploreSearchKey = (search: {
     search.popularWindow,
     search.popularDate,
     search.activeSiteKey,
-    search.subscriptionKey,
     search.unreadOnly ? 'unread' : 'all',
     search.stackDuplicates ? 'stacked' : 'separate',
     search.favoriteEveryMatchedCopy ? 'favorite-matches' : 'leave-matches',
@@ -132,6 +136,9 @@ export const forgetHistoryWithout = (fileId: string): void => {
   );
   if (snapshot?.isHistory && !holdsFile) snapshot = null;
 };
+
+/** Whether some results wait for their search to open. */
+export const hasExploreSnapshot = (): boolean => snapshot !== null;
 
 /** The search a mounting view should open on, when there is one to resume. */
 export const readExploreQuery = (): ExploreQuery | null => query;

@@ -46,6 +46,7 @@ const renderGallery = (overrides: Partial<GalleryViewProps>) => {
   const props: GalleryViewProps = {
     galleryFiles: [],
     duplicateGroups: [],
+    stacksSettled: true,
     duplicateScanError: null,
     sourceSites: [],
     galleryHasMore: false,

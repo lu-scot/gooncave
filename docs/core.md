@@ -30,7 +30,9 @@ Google account. Reconnect in Settings if authorization expires.
 The app lock uses a separate Keystore key for PIN verification. Android
 covers the library until it reads the native lock state, even on a fresh
 WebView origin. A cold start or five minutes away requires unlocking when
-the lock is enabled. The lock does not encrypt media files.
+the lock is enabled. The lock does not encrypt media files. Screenshots stay
+allowed. With the lock on, Android 13 and later hide the app's content in the
+recent apps screen; Android 10 to 12 show it there.
 
 ## Available behavior
 
@@ -219,7 +221,7 @@ A remote record that cannot be applied is logged and waits; the others still
 apply. A synced site that changes address or engine loses the credentials
 saved on this device.
 
-The same page downloads and imports a backup file in the snapshot format. An
+The same page downloads and imports a backup file in the snapshot format. On iPhone and Android, Download backup calls `POST /share/backup` and opens the system share sheet; elsewhere it downloads `GET /backup`. An
 import counts as changes made now: it adds and updates records and never
 deletes. Records of files the device lacks wait in `sync_records` and apply
 when the files reach the library, with or without a connected folder.
@@ -296,7 +298,7 @@ allowlist is enabled.
 | `POST /update/restart` | Closes the app and opens the installed version once, even on repeated requests; refused unless the state is `ready` |
 | `GET/PUT /settings/explore` | `recentSearches`: up to 20 Explore searches, newest first, 1–2000 characters each; shared between devices |
 | `POST /explore/gallery-matches` | `posts` (at most 100: `key`, signed `matchPreviewUrl`, `width`, `height`, `fileExt`) → `keys` of posts whose picture is a library favorite. Empty unless the duplicate policy is `favorite_all`; unsigned links, GIFs, videos and failed downloads are left out |
-| `POST /explore/copies` | `posts` (at most 100) and `earlier` (at most 5000, the posts already in the grid), each `key`, signed `matchPreviewUrl`, `width`, `height`, `fileExt`, `uploader` → `copies`: pairs `[key, otherKey]` where a post of `posts` shows the picture of a post of `earlier` or of one before it in `posts`. Two posts of one uploader on one site are not compared. Each picture's samples are kept in the cache, so an earlier post is not downloaded again. The comparison stops after 2.5 seconds; pictures not read by then are in no pair, and the log says how many |
+| `POST /explore/copies` | `posts` (at most 100) and `earlier` (at most 5000, the posts already in the grid), each `key`, signed `matchPreviewUrl`, `width`, `height`, `fileExt`, `uploader` → `copies`: pairs `[key, otherKey]` where a post of `posts` shows the picture of a post of `earlier` or of one before it in `posts`. Two posts of one uploader on one site are not compared. Each picture's samples are kept in the cache and read before anything else, without waiting for the database, so a picture seen before always counts and is not downloaded again. New pictures get 2.5 seconds; those not read by then are in no pair, the log says how many, and they are read after the answer so that the next load of the page stacks them |
 | `POST /explore/favorite`, `/explore/unfavorite` | Change the remote favorite and save/remove its managed local copy; body contains `siteId` and `remoteId`. Media URLs are resolved from the original post. The request is recorded in `pending_favorites` before the site is asked and cleared once the file is in the library; the core finishes the leftover rows when it starts, and drops one that can never be saved, such as a post the site deleted. Unsupported auto-voting returns `voteError` without undoing the favorite |
 | `GET /favorites/sync/status`, `POST /favorites/sync`, `/favorites/sync/cancel` | Background import, bounded pagination, progress, per-site errors and cancellation; optional `providers` selects site IDs or preset keys. `deleteMissing=true` removes only managed copies after a complete, error-free remote listing, and only those a second listing, read without downloads, also lacks |
 | `GET /credentials`, `PUT /credentials` | Device-only SauceNAO API key; reads return only whether a key is saved |
@@ -306,8 +308,10 @@ allowlist is enabled.
 | `GET/POST/DELETE /settings/subscriptions/pools` | Followed pools of existing sites: `siteId`, `siteName`, `poolId`, `name`, `postCount`, `coverUrl`. POST/DELETE take `siteId` and `poolId`; POST reads the name, page count and first-page preview from the site (e621 and Danbooru only); up to 500 pools. Synced between devices |
 | `GET /explore/subscriptions` | The saved feed, newest first: `sites`, opaque `cursor`, `limit` 1–100, `unread=1` to leave out read posts; returns `posts`, `hasMore`, `nextCursor`, `newestAt` (sort date of the first post, seconds) and `siteErrors`. Without a cursor it starts at the newest post and reads searches never read; when the saved posts do not fill the page, it syncs the searches not read in the last five minutes before reading older posts, and once the page is ready it starts that sync in the background |
 | `GET /explore/subscriptions/new` | `after` (a feed's `newestAt`), `sites`, `unread=1`; returns `count`, the saved posts newer than `after` |
+| `POST /explore/subscriptions/changed` | Sent by an open feed after the subscriptions changed: `sites` and `posts` (`siteId:remoteId`, the posts offered so far). Deletes the saved posts only a removed search brought, asking sites for no post, and returns `gone` (the `posts` no longer saved) and `restarted` (a site has to be read again, so the feed loads from its first page) |
+| `POST /explore/subscriptions/catch-up` | `sites`, `posts`, `cursor`, `newestAt` and `unread` of the open feed. Reads the searches never read, down to `cursor` (the last of `posts` when null), and returns `posts`: the saved ones not sent, at or below `newestAt` and above that place, newest first and at most 100. `more` asks for another call, `failed` says a site was not read, `nextCursor` is where the next feed page starts, also for a feed that had ended |
 | `GET /explore/subscriptions/progress` | `read` and `total`: the searches the running feed sync has read and has to read, and `sites`: the names of the sites it reads; all null when no sync runs. `total` is 0 while a feed page reads older posts of `sites`. `slowSites`: the sites whose searches take more than twice their usual time on this device; `slowConnection`: every site measured, two at least, is that slow. The feed names the sites and shows the count as a progress bar while its first page waits, and names them under Show more while it reads older posts |
-| `POST /duplicates/scan/start`, `GET /duplicates/scan/status`, `POST /duplicates/scan/cancel` | Background scan for visual copies. Files of one media type whose shapes are within 3% are compared; copies at different resolutions use the site-preview tolerance, and the duplicate policy keeps the largest. Optional `mediaType`, `pixelThreshold` (0–1, default 0.0005; mean difference, and no single sample may differ by more than 10 of 255 levels; two files of one size also match up to a mean of 0.01, the difference between two encodings of one picture), `sampleSize` (8–256), `videoFrames` (1–8), `maxComparisons` (1–100000). A running scan answers `busy` |
+| `POST /duplicates/scan/start`, `GET /duplicates/scan/status`, `POST /duplicates/scan/cancel` | Background scan for visual copies. Files of one media type whose shapes are within 3% are compared; copies at different resolutions use the site-preview tolerance, and the duplicate policy keeps the largest. Two sets of files join only when every file of one matches every file of the other, so a chain of pictures that each match only their neighbour is not one set. Optional `mediaType`, `pixelThreshold` (0–1, default 0.0005; mean difference, and no single sample may differ by more than 10 of 255 levels; two files of one size also match up to a mean of 0.01, the difference between two encodings of one picture), `sampleSize` (8–256), `videoFrames` (1–8), `maxComparisons` (1–100000). A running scan answers `busy` |
 | `GET /duplicates/favorites/recheck` | `{running, percent}`: whether the one-time repair of favorite links is running and how many of the files it must settle are settled (0 to 100, kept in `favorite_link_checks`, so it survives a restart). The core starts it at launch until it has run to the end (recorded in `meta` as `favorite_links.checked`). For each library image linked from more than one post it downloads every post's preview and removes the links whose picture is not the file's (same test as `/explore/gallery-matches`). Only posts of the file's exact width and height are judged; others stay, and a file where no linked post matches keeps all its links. Posts a site would not show are tried again after 30 minutes; after 4 rounds the repair is recorded as done anyway. A stop part way resumes on the next launch, skipping settled files. It starts a file only after the app has made no request for 3 seconds, so screens the person opens are not queued behind its downloads. After each round a full favorites sync starts, so posts that lost their link are downloaded again. Posts of sites that are turned off or read through the browser engine (FurAffinity, Gelbooru) and GIF or video posts are left alone. A picture counts as the same when its sample matches the file with no sharp difference. Migrations `0029` and `0030` clear earlier checks so the repair runs again. |
 | `GET/PUT /duplicates/settings` | Saved policy; PUT accepts only `{ "enabled": false }` |
 | `GET/PUT /duplicates/thumbnails` | `{ "enabled": bool }`: whether scans read the thumbnail of a picture whose original is not on this device |
@@ -621,6 +625,15 @@ as `site_auto_sync_midnight` and synced as `siteAutoSyncMidnight`. Credentials s
 and are never sent to media hosts. Live account checks remain separate from the
 fixture tests; they require the owner's account and permission for remote writes.
 
+Favorites are read last added first: `/favorites.json` on e621, `ordfav:` on
+Danbooru, the favorites page on Gelbooru and FurAffinity. Szurubooru offers
+only the date anyone last added the post (`sort:fav-date`). Sites do not say
+when a favorite was made, so an imported one is dated 1 ms before the one
+listed above it, or at the start of the sync when it is the first. Newest then
+follows the site's order, also when the first sync is interrupted and goes on
+later. Favorites already saved keep their date. e621 lists deleted posts too:
+they are not saved, cost no request of their own, and the log counts them.
+
 A full sync also notes the saved favorites the site no longer offers in
 `missing_favorites`, and when it read the whole list in `favorite_listings`.
 A device that does not keep every file keeps the files of those favorites
@@ -643,7 +656,8 @@ without counting tagged files per site.
 
 The `automatic` flag is independent of `targets`, the list of preferred sites.
 An absent flag preserves the old opt-in rule. Empty legacy targets leave search
-off. Search sends a small PNG preview to Fluffle and,
+off. Search sends a small PNG picture, made from the original or, while that is
+on another device or online, from its thumbnail, to Fluffle and,
 when an API key is saved, SauceNAO. The key is never included in URLs or
 diagnostics, and providers receive no local paths. Requests are serialized and
 cancelled when the core closes.
@@ -672,7 +686,7 @@ window share these rules (`source_jobs::schedule::queue`).
 search of the file is due, or why none is planned; with `?ahead=true`, a file
 due now also gets how many files its provider searches first, which the detail
 view asks for only with Debug info on. The `stopped` state means no attempts
-remain. `GET /sources` counts local files with an accepted match (`matched`),
+remain. `GET /sources` counts the files it can search with an accepted match (`matched`),
 those that have stopped (`failed`), the rest (`pending`) and those due now
 (`queued`). A paused file can be pending without being queued.
 `PUT /sources/settings` answers with the saved settings only; the screen reads
@@ -682,7 +696,9 @@ because its distance is relative to the other returned candidates. Before its
 tags are copied, a still picture without see-through parts is compared with the
 post's preview: a post of the file's shape that looks different shows another
 picture, and its match is removed. A post of another shape is taken for another
-crop or edit of the same picture, whose tags still apply. Each app run also copies tags once
+crop or edit of the same picture, whose tags still apply. When the original is on
+another device, the thumbnail stands in for it: a thumbnail that looks the same confirms the match,
+and one that looks different or is cropped leaves the match waiting for the original. Each app run also copies tags once
 from saved Fluffle matches that have given none yet. The most confident trusted
 match per configured site supplies its tags. Failed searches
 retain the last successful results. Removing a match removes its source tags
@@ -756,6 +772,16 @@ a cache header, so the webview does not keep a second copy.
 cargo test --locked -p gooncave-core --lib cache
 ```
 
+## Reopening where the reader was
+
+`GET` and `PUT /resume/place` hold the page and the place in it, `GET` and
+`PUT /resume/list` the posts Explore had loaded (32 MB at most). Both are JSON
+that only the frontend reads, `null` when nothing was kept, stored in the cache
+as `resume:place` and `resume:list`. Clearing or filling the cache can remove
+them; the app then starts on the Library. The iPhone and Android apps write them
+and read them before the first render (`frontend/src/features/shell/resumeApp.ts`).
+See [ADR 0018](../adr/0018-reopen-where-the-reader-was.md).
+
 ## Subscriptions
 
 Settings → Subscriptions stores searches on this device and mirrors each enabled
@@ -786,10 +812,13 @@ connection when every site is, answers slower than usual. A run the iPhone froze
 in the background measures the freeze, so it neither warns nor moves the usual
 time. The first sync of a search, after installing or after
 following it, reads one page. Adding a search keeps
-the posts saved before; removing one, or changing the site's address or engine,
-deletes the site's saved posts and reads it again from its newest posts, because
-a saved post does not record which search found it. Posts older than 365 days
-are deleted.
+the posts saved before. Removing one deletes the site's posts that show its tags
+and no tags of a search still followed (`subscriptions::Followed`). The site's
+saved posts are all deleted and read again from the newest when tags cannot tell
+(a search of only terms such as `score:>5`, only exclusions or a wildcard; a tag
+with letters other than plain Latin ones; a pool on a site other than e621) and
+when the site's address or engine changes. Posts older than 365 days are deleted
+when the feed loads from its first page, so an open feed keeps the ones it shows.
 
 The feed lists the saved posts by date. A search that may have older posts sets
 a limit: the list stops at its oldest saved post and the feed reads that
@@ -806,6 +835,13 @@ forks send no upload time in JSON, only the time of the last edit, and
 FurAffinity's inbox only the time in each thumbnail's name, which changes when
 the file is replaced. So a post never shows a date later than the post above it
 from the same search; a post read again keeps the date it was saved with.
+
+When the subscriptions change, the open feed drops the posts deleted and keeps
+the others and the reader's place (`useSubscriptionChanges`); it waits while a
+post is open. Posts of an added search that belong among the posts shown join
+them at their dates, without moving what is on screen, and its older ones come
+with Show more. It loads
+from its first page only when a site is read again or no post is left.
 
 The Subscriptions page always opens at the newest posts. Show more reads up to
 three feed pages; while it has found no post to show, as with Unread only past
@@ -829,7 +865,7 @@ verification remains separate; the tests do not change real remote watchlists.
 
 ## Optional daily statistics
 
-See [ADR 0017](../adr/0017-daily-activity.md). GET `/device` returns the installation choice as `user.statistics` (null until answered). PUT `/activity` saves a boolean locally. Every window reads this choice on return. The core checks it again before sending. The foreground app waits for pending iPhone lock checks and posts JSON
+See [ADR 0017](../adr/0017-daily-activity.md). GET `/device` returns the installation choice as `user.statistics` (null until answered). PUT `/activity` saves a boolean locally. Every window reads this choice on return. iOS can close the local server in the background, so a failed read retries like every other query and an open library stays on screen. The core checks it again before sending. The foreground app waits for pending iPhone lock checks and posts JSON
 `true` to the local `POST /activity` after consent. Debug builds, automated
 browsers and builds without an endpoint do not send remote reports. The core
 waits for the initial sync when connected, skips an unchanged successful
