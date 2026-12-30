@@ -183,6 +183,7 @@ async fn library_boundaries_reject_replaced_directories_and_inactive_roots() {
     server.stop().await;
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn scanner_refuses_a_library_root_replaced_by_a_symlink() {
     let directory = TempDir::new().unwrap();

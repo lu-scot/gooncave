@@ -10,7 +10,7 @@
 
 use crate::{
     db::{read_setting, write_setting, Database, OWNER_ID},
-    library::iso_millis,
+    library::{iso_millis, now},
     remote_folder::{Condition, Fetched, Folder, Put},
     Error, Result,
 };
@@ -204,10 +204,6 @@ const KINDS: &[&str] = &[
     "favorite_choice",
     "favorite",
 ];
-
-pub(crate) fn now() -> String {
-    iso_millis(SystemTime::now())
-}
 
 fn millis() -> u64 {
     SystemTime::now()

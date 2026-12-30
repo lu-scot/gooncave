@@ -724,7 +724,6 @@ fn the_limit_leaves_room_for_rounding_and_none_without_a_size() {
 #[test]
 fn the_free_space_of_the_library_disk_is_read() {
     let dir = tempfile::tempdir().unwrap();
-    #[cfg(unix)]
     assert!(free_space(dir.path()).is_some_and(|free| free > 0));
     assert_eq!(free_space(&dir.path().join("missing")), None);
 }

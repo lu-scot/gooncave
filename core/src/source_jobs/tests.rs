@@ -117,11 +117,7 @@ async fn a_thumbnail_confirms_a_match_when_the_original_is_on_another_device() {
         .route("/other.png", serve(true));
     let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
     let (site, thumb) = (base.clone(), thumb.to_string_lossy().into_owned());
-    let root = directory
-        .path()
-        .join("library")
-        .to_string_lossy()
-        .into_owned();
+    let root = db.library().root.to_string_lossy().into_owned();
     db.call(move |c| {
         c.execute("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
             VALUES ('fixture',?1,'Fixture','e621',?2,0,1,0,'now','now')", rusqlite::params![OWNER_ID, site])?;
@@ -893,8 +889,8 @@ async fn a_restart_keeps_the_pauses() {
     let _ = watching.await;
 }
 
-#[test]
-fn sauce_answers_pause_searches_when_its_quota_runs_out() {
+#[tokio::test(start_paused = true)]
+async fn sauce_answers_pause_searches_when_its_quota_runs_out() {
     let quota = |short, long| source_remote::Quota { short, long };
     assert_eq!(quota_wait(&quota(Some(3), Some(90))), None);
     assert_eq!(quota_wait(&quota(None, None)), None);
@@ -908,13 +904,11 @@ fn sauce_answers_pause_searches_when_its_quota_runs_out() {
     );
     // Searching files again stops near the end of the day, and only until SauceNAO's day is over.
     let now = tokio::time::Instant::now();
-    let day_ago = now
-        .checked_sub(Duration::from_secs(24 * 60 * 60 + 1))
-        .unwrap();
     assert!(keeps_reserve(Some((quota(Some(3), Some(20)), now))));
     assert!(!keeps_reserve(Some((quota(Some(3), Some(21)), now))));
-    assert!(!keeps_reserve(Some((quota(Some(3), Some(5)), day_ago))));
     assert!(!keeps_reserve(None));
+    tokio::time::advance(Duration::from_secs(24 * 60 * 60 + 1)).await;
+    assert!(!keeps_reserve(Some((quota(Some(3), Some(5)), now))));
 }
 
 #[tokio::test]
@@ -938,7 +932,7 @@ async fn new_files_are_searched_first_and_newest_first() {
             c.execute("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,preset_key,enabled,sort_order,created_at,updated_at)
                 VALUES ('active',?1,'Example','e621','https://example.test',1,'E621',1,0,'now','now')", [OWNER_ID])?;
             crate::db::write_setting(c, "source_targets", &json!(["E621"]))?;
-            let ready = json!({"FLUFFLE": crate::library::iso_millis(SystemTime::now())}).to_string();
+            let ready = json!({"FLUFFLE": crate::library::iso_millis(SystemTime::UNIX_EPOCH)}).to_string();
             assert_eq!(progress(c, &ready)?["failed"],0);
             assert_eq!(c.query_row("SELECT count(*) FROM source_retries", [], |row| row.get::<_,i64>(0))?, 0);
             Ok((due_files(c, "FLUFFLE", &ready, false, -1)?, due_files(c, "FLUFFLE", &ready, true, -1)?))

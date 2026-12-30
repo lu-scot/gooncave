@@ -74,10 +74,15 @@ fn unreachable_folder(error: reqwest::Error, url: &Url) -> Error {
     eprintln!("WebDAV request failed: {error:?}");
     let host = url.host_str().unwrap_or("the server");
     let mut causes = String::new();
+    let mut refused = false;
     let mut source: Option<&dyn std::error::Error> = Some(&error);
     while let Some(cause) = source {
         causes.push_str(&cause.to_string().to_lowercase());
         causes.push('\n');
+        // Each system words it differently.
+        refused |= cause
+            .downcast_ref::<std::io::Error>()
+            .is_some_and(|error| error.kind() == std::io::ErrorKind::ConnectionRefused);
         source = cause.source();
     }
     let message = if causes.contains("dns error") || causes.contains("failed to lookup address") {
@@ -86,7 +91,7 @@ fn unreachable_folder(error: reqwest::Error, url: &Url) -> Error {
         format!("The certificate of {host} is not valid for this address, so the connection is not secure. Use the address the server's certificate was issued for.")
     } else if error.is_timeout() {
         silent(host)
-    } else if causes.contains("connection refused") {
+    } else if refused {
         format!("{host} refused the connection. Check that the server is on and that the address and port are right.")
     } else if error.is_redirect() {
         format!("{host} redirected the request too many times. Check the folder address.")

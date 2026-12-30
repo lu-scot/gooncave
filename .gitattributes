@@ -1,0 +1,3 @@
+# The same bytes on every computer: git on Windows would write CRLF, and the hash that the core
+# keeps of each database migration would change with the computer that built the app.
+* text=auto eol=lf

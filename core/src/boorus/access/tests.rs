@@ -122,6 +122,15 @@ async fn stored_site() -> (tempfile::TempDir, Database) {
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
     let body = json!({"name": "Rule34", "engine": "gelbooru", "baseUrl": "https://api.rule34.xxx", "username": "4141023", "apiKey": "k", "sessionCookie": "pass_hash=x"});
     create(State(db.clone()), Ok(Json(body))).await.unwrap();
+    // Saved long ago: a change in the same tick of the clock would leave the same date.
+    db.call(|c| {
+        Ok(c.execute(
+            "UPDATE user_booru_sites SET updated_at='2026-01-01T00:00:00.000Z'",
+            [],
+        )?)
+    })
+    .await
+    .unwrap();
     (dir, db)
 }
 /// The site as a request would load it now.

@@ -234,9 +234,11 @@ issues and PRs from being smaller than that cost.
   scheduled agent: `gh workflow run weekly-release.yml --ref main`.
   To choose one shared version, add `-f version=1.3.0`.
 - Attach `GoonCave-iphone.ipa` and `GoonCave-linux-x86_64.flatpak` built by
-  that run. The `.flatpak` file is signed and names the Flatpak repository, so
+  that run, and from version 3 `GoonCave-android.apk` and
+  `GoonCave-windows-x64.exe`. The `.flatpak` file is signed and names the Flatpak repository, so
   an install made from it updates from there once the owner publishes a
-  release. Package filenames omit the version.
+  release. Installed Windows copies look for their update under that exact
+  file name. Package filenames omit the version.
   Attach no checksum or metadata files. Future platforms join the same version
   when approved.
 - After the draft is ready, write `**New**` and `**Fixed**` lists; omit an

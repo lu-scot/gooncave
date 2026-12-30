@@ -98,9 +98,10 @@ async fn the_end_of_the_window_s_lines_fails_what_still_waits() {
     assert!(closed);
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn portal_signals_become_one_percentage_and_an_outcome() {
-    use update::{step, Step};
+    use flatpak::{step, Step};
     use zbus::{OwnedVariant, Str};
     let info = |fields: &[(&str, u32)]| {
         fields
@@ -121,9 +122,10 @@ fn portal_signals_become_one_percentage_and_an_outcome() {
     assert_eq!(step(&failed), Step::Failed("denied".into()));
 }
 
+#[cfg(target_os = "linux")]
 #[test]
 fn flatpak_identity_ignores_runtime_updates_and_requires_an_app_commit() {
     let info = "runtime-commit=runtime\napp-commit=installed\n";
-    assert_eq!(update::app_commit(info).unwrap(), "installed");
-    assert!(update::app_commit("runtime-commit=runtime\napp-commit=").is_err());
+    assert_eq!(flatpak::app_commit(info).unwrap(), "installed");
+    assert!(flatpak::app_commit("runtime-commit=runtime\napp-commit=").is_err());
 }

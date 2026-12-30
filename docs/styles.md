@@ -110,6 +110,8 @@ time track; tapping the open view in the menu clears its search and glides to th
 
 Moving between the views of the menu changes the page at once, with no slide.
 Within Settings, opening a deeper page slides it in and returning slides it out.
+The moving pages reach the edges of their column, from the menu to the window's
+right edge and from its top to its bottom, over the padding of `.page-shell`.
 Pages at the same depth switch immediately. Reduced motion disables the slides,
 and an interactive back swipe controls the movement itself on platforms with the app gesture.
 Android uses only system Back. The Subscriptions search input can shrink with its wrapper so Subscribe and the clear button stay separate.

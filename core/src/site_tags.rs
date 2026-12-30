@@ -9,7 +9,8 @@ use crate::{
     boorus::{self, Site},
     db::{Database, OWNER_ID},
     files::not_found,
-    library, source_store, Error, Result,
+    library::now,
+    source_store, Error, Result,
 };
 use axum::{
     extract::{Path, State},
@@ -52,10 +53,6 @@ impl Default for Job {
             waiting: Mutex::default(),
         }
     }
-}
-
-fn now() -> String {
-    library::iso_millis(std::time::SystemTime::now())
 }
 
 impl Job {

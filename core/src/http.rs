@@ -65,7 +65,16 @@ fn saved_port_listener(connection: &mut rusqlite::Connection) -> Result<TcpListe
     let socket = TcpSocket::new_v4()?;
     #[cfg(unix)]
     socket.set_reuseaddr(true)?;
-    socket.bind((std::net::Ipv4Addr::LOCALHOST, port).into()).map_err(|error| {
+    let bind = |port| socket.bind((std::net::Ipv4Addr::LOCALHOST, port).into());
+    let bound = match bind(port) {
+        // Windows reserves other port ranges at each start, for Hyper-V and WSL.
+        Err(error) if port != 0 && error.kind() == std::io::ErrorKind::PermissionDenied => {
+            eprintln!("The system does not allow GoonCave's saved local port {port} any more, so it takes a new one: {error}");
+            bind(0)
+        }
+        bound => bound,
+    };
+    bound.map_err(|error| {
         if error.kind() == std::io::ErrorKind::AddrInUse {
             Error::Storage("GoonCave's saved local port is in use. Close another running copy of GoonCave or the application using that port, then open GoonCave again.".into())
         } else { Error::Io(error) }

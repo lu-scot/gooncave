@@ -6,6 +6,8 @@ import path from 'node:path';
 
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 
+import { enterLibrary, FILE_CARD } from './library';
+
 const CORE = path.resolve(__dirname, '..', '..', 'target', 'debug', 'gooncave-desktop');
 // Outside Electron, `require('electron')` returns the binary's path and downloads it on first use.
 const ELECTRON_BINARY: unknown = createRequire(__filename)('electron');
@@ -110,6 +112,34 @@ test('restarting into an update ends the app with the code its launcher waits fo
   expect(launcher).toContain('-eq 75 ] && exec flatpak-spawn --latest-version gooncave');
 });
 
+for (const [when, ready] of [
+  ['after Restart', `{"ready":"data:text/html,<title>GoonCave</title>","scripts":{}}`],
+  ['at the start, when an earlier run downloaded it', '']
+]) {
+  test(`an installer is started once the core has ended, ${when}`, async () => {
+    const core = path.join(home, 'core.sh');
+    const installer = path.join(home, 'installer.sh');
+    const started = path.join(home, 'started');
+    const message = JSON.stringify({ restart: true, installer });
+    fs.writeFileSync(
+      core,
+      `#!/bin/sh\n${ready && `echo '${ready}'\n`}while [ ! -e '${home}/installed' ]; do sleep 0.1; done\necho '${message}'\nread line\nsleep 0.5\ntouch '${home}/core-ended'\n`,
+      { mode: 0o755 }
+    );
+    fs.writeFileSync(
+      installer,
+      `#!/bin/sh\n[ -e '${home}/core-ended' ] && printf '%s' "$*" > '${started}.part' && mv '${started}.part' '${started}'\n`,
+      { mode: 0o755 }
+    );
+    await launch(core);
+    if (ready) await expect(await app.firstWindow()).toHaveTitle(/GoonCave/);
+    const exited = new Promise((resolve) => child.once('exit', resolve));
+    fs.writeFileSync(path.join(home, 'installed'), '');
+    expect(await exited).toBe(0);
+    await expect.poll(() => fs.existsSync(started) && fs.readFileSync(started, 'utf8')).toBe('--updated --force-run');
+  });
+}
+
 for (const logs of ['on', 'off']) {
   test(`with logs ${logs}, the window's errors are ${logs === 'on' ? 'logged' : 'neither logged nor printed'}`, async () => {
     const data = path.join(home, 'data', 'app.gooncave.desktop');
@@ -164,16 +194,9 @@ test('Welcome keeps the whole icon below the desktop title bar', async () => {
   expect((await icon.boundingBox())!.y).toBeGreaterThanOrEqual(barHeight);
 });
 
-async function enterLibrary() {
-  const page = await app.firstWindow();
-  await page.getByRole('button', { name: 'No thanks' }).click();
-  await page.getByRole('button', { name: 'Explore GoonCave' }).click();
-  return page;
-}
-
 test('the window has no system title bar and its heading moves the window', async () => {
   await launch(CORE);
-  const page = await enterLibrary();
+  const page = await enterLibrary(app);
   const heading = page.locator('.page-header');
   await expect(heading).toBeVisible();
   const style = await heading.evaluate((element) => {
@@ -210,8 +233,8 @@ test('the heading still moves the window with the pictures scrolled under it', a
     fs.writeFileSync(path.join(library, `picture-${index}.png`), Buffer.concat([picture, Buffer.from(String(index))]));
   }
   await launch(CORE);
-  const page = await enterLibrary();
-  await expect(page.locator('[data-test-id="file-card"]').first()).toBeVisible();
+  const page = await enterLibrary(app);
+  await expect(page.locator(FILE_CARD).first()).toBeVisible({ timeout: 30_000 });
   await expect.poll(
     () => page.evaluate(() => document.documentElement.scrollHeight - window.innerHeight),
     { timeout: 30_000 }
@@ -236,7 +259,7 @@ test('the heading still moves the window with the pictures scrolled under it', a
 
 test('the window behind the page has the page colour, not white', async () => {
   await launch(CORE);
-  const page = await enterLibrary();
+  const page = await enterLibrary(app);
   await expect(page.locator('.page-header')).toBeVisible();
   // Where the page has not painted yet (a fast scroll, going back) the window itself shows.
   await expectPageColor(page);
@@ -244,7 +267,7 @@ test('the window behind the page has the page colour, not white', async () => {
 
 test('the window has the page colour before the page is painted', async () => {
   await launch(CORE);
-  const page = await enterLibrary();
+  const page = await enterLibrary(app);
   await expect(page.locator('.page-header')).toBeVisible();
   // A hidden window paints nothing, like a slow computer before its first paint.
   await app.evaluate(({ BrowserWindow }) => {
@@ -260,7 +283,7 @@ test('the window has the page colour before the page is painted', async () => {
 
 test("a pool's heading leaves room for the window buttons and moves the window", async () => {
   await launch(CORE);
-  const page = await enterLibrary();
+  const page = await enterLibrary(app);
   await expect(page.locator('.page-header')).toBeVisible();
   await page.goto(new URL('/app/pool?site=e621&pool=1', page.url()).href);
   const heading = page.locator('.pool-head');
@@ -300,8 +323,8 @@ test('an open file leaves room for the window buttons above it, and the window s
   fs.mkdirSync(library, { recursive: true });
   fs.copyFileSync(path.resolve(__dirname, '..', '..', 'frontend', 'public', 'apple-touch-icon.png'), path.join(library, 'picture.png'));
   await launch(CORE);
-  const page = await enterLibrary();
-  await page.locator('[data-test-id="file-card"]').first().click();
+  const page = await enterLibrary(app);
+  await page.locator(FILE_CARD).first().click();
   const frame = page.locator('.file-detail-frame');
   await expect(frame).toBeVisible();
   const style = await frame.evaluate((element) => ({
@@ -315,4 +338,48 @@ test('an open file leaves room for the window buttons above it, and the window s
   expect(style.region).toBe('drag');
   expect(style.picture).toBe('no-drag');
   expect(style.scrollbar).toBe('none');
+});
+
+test('a Settings page slides from the edges of the window with its way back in the bar', async () => {
+  await launch(CORE);
+  const page = await enterLibrary(app);
+  await page.goto(new URL('/app/settings/appearance', page.url()).href);
+  const back = page.locator('.settings-page .settings-subpage-back');
+  await expect(back).toBeVisible();
+  const placed = await back.boundingBox();
+  await page.evaluate(() => window.scrollTo(0, 150));
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(150);
+
+  /** Holds the slide at `at` ms of its 400: where the moving page and its way back are. */
+  const hold = async (moving: string, at: number) => {
+    await expect(page.locator('.settings-stage[data-slide]')).toHaveCount(1);
+    return page.evaluate(
+      ([selector, time]) => {
+        for (const animation of document.getAnimations()) {
+          animation.pause();
+          animation.currentTime = time;
+        }
+        const box = document.querySelector(selector)!.getBoundingClientRect();
+        const link = document.querySelector(`${selector} .settings-subpage-back`)!.getBoundingClientRect();
+        const menu = document.querySelector('.app-menu')!.getBoundingClientRect();
+        return {
+          coversTop: box.top <= 0,
+          coversSides: Math.abs(box.left - menu.right) <= 1 && box.right >= window.innerWidth - 1,
+          link: { x: link.x, y: link.y, width: link.width, height: link.height }
+        };
+      },
+      [moving, at] as const
+    );
+  };
+  const finish = async () => {
+    await page.evaluate(() => document.getAnimations().forEach((animation) => animation.finish()));
+    await expect(page.locator('.settings-stage[data-slide]')).toHaveCount(0);
+  };
+
+  // Clicked from the page: Playwright would wait for the slide it has to hold.
+  await back.getByRole('link').evaluate((link: HTMLElement) => link.click());
+  expect(await hold('.settings-leaving > *', 0)).toEqual({ coversTop: true, coversSides: true, link: placed });
+  await finish();
+  await page.getByRole('link', { name: /appearance/i }).first().evaluate((link: HTMLElement) => link.click());
+  expect(await hold('.settings-page', 400 - 0.01)).toEqual({ coversTop: true, coversSides: true, link: placed });
 });

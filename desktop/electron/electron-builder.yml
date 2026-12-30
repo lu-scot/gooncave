@@ -1,0 +1,33 @@
+# The Windows installer. desktop/windows/package.sh prepares target/windows-runtime and runs it.
+appId: app.gooncave.desktop
+directories:
+  output: ../../target/windows-installer
+files:
+  - main.js
+  - browser.js
+  - links.js
+  - package.json
+extraResources:
+  - from: ../../target/release/gooncave-desktop.exe
+    to: core/gooncave-desktop.exe
+  # Beside the core: Windows looks for the programs it starts, and for the libraries they load, there first.
+  - from: ../../target/windows-runtime
+    to: core
+  - from: ../icons/app-icon-512.png
+    to: icons/app-icon-512.png
+  - from: ../../LICENSE
+    to: LICENSE.txt
+publish: null
+win:
+  icon: ../icons/app-icon-512.png
+  target:
+    - target: nsis
+      arch: x64
+nsis:
+  artifactName: GoonCave-windows-x64.exe
+  # For the current user, so neither the install nor an update asks for an administrator.
+  oneClick: true
+  perMachine: false
+  # The library stays; desktop/shell/src/windows.rs downloads whole installers, so no block map.
+  deleteAppDataOnUninstall: false
+  differentialPackage: false

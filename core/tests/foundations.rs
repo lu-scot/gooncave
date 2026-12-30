@@ -363,6 +363,7 @@ async fn media_streams_ranges_and_refuses_paths_outside_the_selected_folder() {
     let directory = TempDir::new().unwrap();
     let media = directory.path().join("media");
     std::fs::create_dir(&media).unwrap();
+    let media = media.canonicalize().unwrap();
     std::fs::write(media.join("sample.mp4"), b"0123456789").unwrap();
     std::fs::write(directory.path().join("outside.mp4"), b"private").unwrap();
     let database = Database::open(directory.path(), &media).unwrap();

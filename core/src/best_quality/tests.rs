@@ -155,8 +155,8 @@ async fn file(db: &Database, name: &str) -> (String, String) {
     let name = name.to_owned();
     db.call(move |c| {
         Ok(c.query_row(
-            "SELECT id, sha256 FROM files WHERE path LIKE '%/' || ?1",
-            [name],
+            "SELECT id, sha256 FROM files WHERE path LIKE '%' || ?1",
+            [format!("{}{name}", std::path::MAIN_SEPARATOR)],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?)
     })
@@ -462,7 +462,7 @@ async fn a_rule34_copy_is_replaced_by_a_larger_e621_duplicate_and_keeps_its_favo
     db.call(|c| {
         c.execute(
             &format!("INSERT INTO favorite_items (user_id, provider, remote_id, file_path, source_url, created_at, updated_at)
-             SELECT ?1, 'rule34', '55', path, 'https://rule34.example.org/55', {NOW}, {NOW} FROM files WHERE path LIKE '%/rule34.png'"),
+             SELECT ?1, 'rule34', '55', path, 'https://rule34.example.org/55', {NOW}, {NOW} FROM files WHERE path LIKE '%rule34.png'"),
             [OWNER_ID],
         )?;
         Ok(())
@@ -921,7 +921,7 @@ async fn the_favorites_sync_decides_which_favorites_are_downloaded_and_sees_a_re
         )?;
         c.execute(
             &format!("INSERT INTO favorite_items (user_id, provider, remote_id, file_path, created_at, updated_at)
-             SELECT ?1, 'fixture', '1', path, {NOW}, {NOW} FROM files WHERE path LIKE '%/saved.png'"),
+             SELECT ?1, 'fixture', '1', path, {NOW}, {NOW} FROM files WHERE path LIKE '%saved.png'"),
             [OWNER_ID],
         )?;
         Ok(())
@@ -1085,7 +1085,7 @@ async fn a_post_on_a_site_turned_off_takes_no_place_in_a_round() {
     db.call(|c| {
         c.execute(
             &format!("INSERT INTO favorite_items (user_id, provider, remote_id, file_path, created_at, updated_at)
-             SELECT ?1, 'fixture', '5', path, {NOW}, {NOW} FROM files WHERE path LIKE '%/small.png'"),
+             SELECT ?1, 'fixture', '5', path, {NOW}, {NOW} FROM files WHERE path LIKE '%small.png'"),
             [OWNER_ID],
         )?;
         c.execute("UPDATE user_booru_sites SET enabled = 0 WHERE id = 'fixture'", [])?;

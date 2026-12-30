@@ -779,7 +779,10 @@ async fn a_file_from_another_device_shows_then_opens_from_the_sync_folder() {
         .value("SELECT path FROM files WHERE location_type = 'LOCAL'")
         .await
         .unwrap();
-    assert!(path.ends_with(&format!("{SYNCED_DIR}/{sha}.png")), "{path}");
+    assert!(
+        Path::new(&path).ends_with(format!("{SYNCED_DIR}/{sha}.png")),
+        "{path}"
+    );
     assert_eq!(
         std::fs::read(&path).unwrap(),
         std::fs::read(&files.first).unwrap()
@@ -874,15 +877,10 @@ async fn a_favorite_opens_from_its_site_while_the_sync_folder_does_not_answer() 
     );
 }
 
-/// How long opening a freed 12-megapixel favorite may take when its site answers at once: the
-/// person waits this long for the full picture. On a desktop it takes about 40 ms; decoding the
-/// picture again took 0.75 s.
-const OPEN_FROM_SITE: Duration = Duration::from_millis(500);
-
 #[tokio::test]
-async fn a_freed_favorite_opens_from_its_site_without_a_sync_folder_in_time() {
+async fn a_freed_favorite_opens_from_its_site_without_drawing_its_thumbnail_again() {
     if !allows_local_sites(
-        "originals::tests::a_freed_favorite_opens_from_its_site_without_a_sync_folder_in_time",
+        "originals::tests::a_freed_favorite_opens_from_its_site_without_drawing_its_thumbnail_again",
     ) {
         return;
     }
@@ -910,9 +908,18 @@ async fn a_freed_favorite_opens_from_its_site_without_a_sync_folder_in_time() {
         b.value("SELECT location_type FROM files").await.as_deref(),
         Some("LOCAL")
     );
+    // The person waits for this, and drawing the thumbnail is the slow part: on a desktop opening
+    // takes about 40 ms. Timed on the same computer, so a busy one changes both.
+    let started = std::time::Instant::now();
+    let kind = crate::media::MediaKind::Image;
+    let probe = crate::media::probe(&photo, kind).await.unwrap();
+    crate::media::thumbnail(&photo, kind, probe, dir.path(), "again", false)
+        .await
+        .unwrap();
+    let drawing = started.elapsed();
     assert!(
-        took < OPEN_FROM_SITE,
-        "opening a freed favorite took {took:?}, more than {OPEN_FROM_SITE:?}"
+        took < drawing,
+        "opening a freed favorite took {took:?}, drawing its thumbnail {drawing:?}"
     );
 }
 

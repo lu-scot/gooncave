@@ -18,7 +18,9 @@ const linkTarget = (uri, origin) => {
   const prefix = `${origin}/open-folder?path=`;
   if (uri.startsWith(prefix)) {
     try {
-      return { kind: 'folder', path: decodeURIComponent(uri.slice(prefix.length)) };
+      // The core names Windows folders as \\?\C:\…, which Explorer does not open.
+      const folder = decodeURIComponent(uri.slice(prefix.length)).replace(/^\\\\\?\\(?=[A-Za-z]:)/, '');
+      return { kind: 'folder', path: folder };
     } catch (error) {
       console.error(`Cannot read the folder in ${uri}: ${error}`);
       return { kind: 'none' };

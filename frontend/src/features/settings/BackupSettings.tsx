@@ -70,11 +70,12 @@ export function BackupFile() {
   // The app's own share sheet (iPhone and Android). A browser download does nothing in those shells.
   const shareSheet = useDeviceProfile().data?.capabilities?.shareSheet === true;
   const download = useMutation({
+    // Resolves with whether the backup is known to be saved. The desktop window asks where to
+    // save after this returns, and a browser reports the download itself.
     mutationFn: async () => {
-      const name = `gooncave-backup-${localDayKey(new Date())}.json.gz`;
-      if (isAndroidApp() || shareSheet) return await api.saveBackup() ? name : null;
-      saveFile(await api.downloadBackup(), name);
-      return name;
+      if (isAndroidApp() || shareSheet) return api.saveBackup();
+      saveFile(await api.downloadBackup(), `gooncave-backup-${localDayKey(new Date())}.json.gz`);
+      return false;
     }
   });
   const restore = useMutation({
@@ -111,9 +112,7 @@ export function BackupFile() {
         <p className="text-sm mt-2 break-words" role="status">
           {isAndroidApp()
             ? 'Saved the backup in the location you chose.'
-            : shareSheet
-              ? 'Shared the backup from the share sheet.'
-              : `Saved as ${download.data}. It is in your Downloads folder, unless your browser asked you to choose another.`}
+            : 'Shared the backup from the share sheet.'}
         </p>
       ) : null}
       {restore.isSuccess ? <ImportProgress /> : null}

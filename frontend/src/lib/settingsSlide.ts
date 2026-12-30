@@ -64,7 +64,7 @@ export function useSettingsSlide(
       const stage = stageRef.current;
       const page = currentPage();
       if (stage) delete stage.dataset.slide;
-      if (page) page.style.minHeight = '';
+      if (page) page.removeAttribute('style');
       leavingRef.current?.replaceChildren();
     };
 
@@ -85,14 +85,26 @@ export function useSettingsSlide(
       ) {
         return;
       }
+      const shell = stage.parentElement;
+      if (!shell) return;
+      const edge = getComputedStyle(shell);
       const stageBox = stage.getBoundingClientRect();
-      const top = page.getBoundingClientRect().top;
+      const shellBox = shell.getBoundingClientRect();
+      // On a wide screen the shell runs on under the menu: the column starts where the menu ends.
+      const menuEnd = document.querySelector('.app-menu')?.getBoundingClientRect().right ?? 0;
+      const left = Math.max(shellBox.left, menuEnd);
+      stage.style.setProperty('--slide-edge-top', edge.paddingTop);
+      stage.style.setProperty('--slide-edge-right', edge.paddingRight);
+      stage.style.setProperty('--slide-edge-bottom', edge.paddingBottom);
+      stage.style.setProperty('--slide-edge-left', `${stageBox.left - left}px`);
+      const top = page.getBoundingClientRect().top - parseFloat(edge.paddingTop);
       const copy = page.cloneNode(true) as HTMLElement;
       copy.inert = true;
       copy.style.top = `${top}px`;
       copy.style.minHeight = `${window.innerHeight - top}px`;
-      leaving.style.left = `${stageBox.left}px`;
-      leaving.style.width = `${stageBox.width}px`;
+      copy.style.setProperty('--slide-window-top', `${-top}px`);
+      leaving.style.left = `${left}px`;
+      leaving.style.width = `${shellBox.right - left}px`;
       leaving.replaceChildren(copy);
       pending = direction;
     });
@@ -107,12 +119,12 @@ export function useSettingsSlide(
         clear();
         return;
       }
-      // The new page covers the window to its bottom edge, or the page left
-      // shows under it, without making the document any taller.
-      const shell = stage.parentElement;
-      const shellPadding = shell ? parseFloat(getComputedStyle(shell).paddingBottom) : 0;
+      stage.dataset.slide = direction;
+      // The new page covers the window to its bottom edge, or the page left shows under it.
+      // Measured with the slide on, which moves the page over the padding around it.
       const top = page.getBoundingClientRect().top;
-      page.style.minHeight = `${Math.max(0, document.documentElement.clientHeight - top - shellPadding)}px`;
+      page.style.minHeight = `${Math.max(0, document.documentElement.clientHeight - top)}px`;
+      page.style.setProperty('--slide-window-top', `${-top}px`);
       const settle = (event: AnimationEvent) => {
         if (event.target === page) clear();
       };
@@ -124,7 +136,6 @@ export function useSettingsSlide(
         page.removeEventListener('animationend', settle);
         page.removeEventListener('animationcancel', settle);
       };
-      stage.dataset.slide = direction;
     });
 
     return () => {

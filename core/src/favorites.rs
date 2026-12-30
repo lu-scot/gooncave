@@ -3,7 +3,8 @@ use crate::{
     booru_http::Transport,
     boorus::{self, Site},
     db::{Database, OWNER_ID},
-    library, Error, Result,
+    library::{self, now},
+    Error, Result,
 };
 use axum::{
     extract::State,
@@ -228,9 +229,6 @@ impl Default for Job {
             writes: tokio::sync::Mutex::new(()),
         }
     }
-}
-fn now() -> String {
-    library::iso_millis(std::time::SystemTime::now())
 }
 impl Job {
     pub(crate) fn mark_removed(&self, provider: String, id: &str, removed: bool) -> Result<()> {

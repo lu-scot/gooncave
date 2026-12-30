@@ -9,7 +9,7 @@ use crate::{
     boorus::{self, Site},
     db::{read_setting, write_setting, Database, OWNER_ID},
     duplicates,
-    library::{self, iso_millis},
+    library::{self, iso_millis, now},
     Error, Result,
 };
 use axum::{
@@ -51,10 +51,6 @@ const RUN_COLUMNS: &[&str] = &[
     "error",
     "completed_at",
 ];
-
-fn now() -> String {
-    iso_millis(SystemTime::now())
-}
 
 fn conflict(message: &str) -> Response {
     (StatusCode::CONFLICT, Json(json!({"error": message}))).into_response()

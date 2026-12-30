@@ -7,7 +7,7 @@
 use crate::{
     db::Database,
     gallery_matches,
-    library::iso_millis,
+    library::now,
     media::{self, MediaKind},
     Error, Result,
 };

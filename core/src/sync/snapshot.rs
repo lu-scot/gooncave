@@ -36,7 +36,7 @@ pub(super) fn remote(record: SnapshotRecord) -> std::result::Result<Remote, Unre
             .map_err(|_| Unreadable::Damaged)?;
     // One format keeps the text comparison in `merge` in time order, and a time in the
     // future cannot outrank every later change.
-    let at = iso_millis(SystemTime::from(at).min(SystemTime::now()));
+    let at = iso_millis(SystemTime::from(at).min(crate::library::clock()));
     // The text stays as written: parsing it again could round a float and make equal
     // data look different. Valid JSON that starts with `{` is an object.
     let data = match record.data {

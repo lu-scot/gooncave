@@ -1,5 +1,6 @@
 use super::*;
 use crate::library::NOW;
+use std::path::MAIN_SEPARATOR;
 
 /// Site `mine` has: `online` (REMOTE), `held` (downloaded, file on disk), `shared`
 /// (downloaded, also linked to site `other`); `other` also has `elsewhere`.
@@ -10,16 +11,16 @@ fn seed(c: &Connection, root: &str) -> Result<()> {
                ('mine', '{OWNER_ID}', 'Mine', 'danbooru', 'https://x.example', 0, 1, 0, {NOW}, {NOW}),
                ('other', '{OWNER_ID}', 'Other', 'danbooru', 'https://y.example', 0, 1, 1, {NOW}, {NOW});
              INSERT INTO files (id, folder_id, location_type, path, size_bytes, mtime, sha256, media_type, created_at, updated_at) VALUES
-               ('online', 'f', 'REMOTE', '{root}/online', 1, {NOW}, 'sha-online', 'IMAGE', {NOW}, {NOW}),
-               ('held', 'f', 'LOCAL', '{root}/held.png', 1, {NOW}, 'sha-held', 'IMAGE', {NOW}, {NOW}),
-               ('shared', 'f', 'LOCAL', '{root}/shared.png', 1, {NOW}, 'sha-shared', 'IMAGE', {NOW}, {NOW}),
-               ('elsewhere', 'f', 'REMOTE', '{root}/elsewhere', 1, {NOW}, 'sha-elsewhere', 'IMAGE', {NOW}, {NOW});
+               ('online', 'f', 'REMOTE', '{root}{MAIN_SEPARATOR}online', 1, {NOW}, 'sha-online', 'IMAGE', {NOW}, {NOW}),
+               ('held', 'f', 'LOCAL', '{root}{MAIN_SEPARATOR}held.png', 1, {NOW}, 'sha-held', 'IMAGE', {NOW}, {NOW}),
+               ('shared', 'f', 'LOCAL', '{root}{MAIN_SEPARATOR}shared.png', 1, {NOW}, 'sha-shared', 'IMAGE', {NOW}, {NOW}),
+               ('elsewhere', 'f', 'REMOTE', '{root}{MAIN_SEPARATOR}elsewhere', 1, {NOW}, 'sha-elsewhere', 'IMAGE', {NOW}, {NOW});
              INSERT INTO favorite_items (user_id, provider, remote_id, file_path, created_at, updated_at) VALUES
-               ('{OWNER_ID}', 'mine', '1', '{root}/online', {NOW}, {NOW}),
-               ('{OWNER_ID}', 'mine', '2', '{root}/held.png', {NOW}, {NOW}),
-               ('{OWNER_ID}', 'mine', '3', '{root}/shared.png', {NOW}, {NOW}),
-               ('{OWNER_ID}', 'other', '3', '{root}/shared.png', {NOW}, {NOW}),
-               ('{OWNER_ID}', 'other', '4', '{root}/elsewhere', {NOW}, {NOW});
+               ('{OWNER_ID}', 'mine', '1', '{root}{MAIN_SEPARATOR}online', {NOW}, {NOW}),
+               ('{OWNER_ID}', 'mine', '2', '{root}{MAIN_SEPARATOR}held.png', {NOW}, {NOW}),
+               ('{OWNER_ID}', 'mine', '3', '{root}{MAIN_SEPARATOR}shared.png', {NOW}, {NOW}),
+               ('{OWNER_ID}', 'other', '3', '{root}{MAIN_SEPARATOR}shared.png', {NOW}, {NOW}),
+               ('{OWNER_ID}', 'other', '4', '{root}{MAIN_SEPARATOR}elsewhere', {NOW}, {NOW});
              INSERT INTO file_tags (file_id, tag, category, source, created_at, updated_at) VALUES
                ('held', 'a', 'general', 'mine', {NOW}, {NOW}), ('held', 'b', 'general', 'other', {NOW}, {NOW});
              INSERT INTO site_tag_reads (file_id, source) VALUES ('held', 'mine'), ('held', 'other');

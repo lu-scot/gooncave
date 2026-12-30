@@ -20,6 +20,9 @@ test('an open-folder link opens the file manager instead of loading in the windo
     kind: 'folder',
     path: '/home/me/My Library#1'
   });
+  for (const [asked, opened] of [['\\\\?\\C:\\Users\\me', 'C:\\Users\\me'], ['\\\\?\\UNC\\nas\\me', '\\\\?\\UNC\\nas\\me']]) {
+    assert.equal(linkTarget(`${origin}/open-folder?path=${encodeURIComponent(asked)}`, origin).path, opened);
+  }
   assert.deepEqual(linkTarget('http://127.0.0.1:39761/open-folder?path=%E0%A4%A', origin), { kind: 'none' });
   assert.deepEqual(linkTarget('https://evil.test/open-folder?path=%2F', origin), { kind: 'outside' });
   assert.deepEqual(linkTarget('http://127.0.0.1:39761/app/gallery', origin), { kind: 'app' });

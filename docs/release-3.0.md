@@ -3,7 +3,7 @@
 [Android #688](https://github.com/lu-scot/gooncave/issues/688) and
 [Windows #683](https://github.com/lu-scot/gooncave/issues/683) target the
 same 3.0.0 release as Linux and iPhone. The [current workflow](versioning.md)
-adds Android from version 3. Windows packaging remains a launch dependency.
+adds Android and Windows from version 3.
 Android ships as a signed GitHub APK. Google Play is not part of 3.0 and has its
 own issue, [#811](https://github.com/lu-scot/gooncave/issues/811).
 
@@ -41,22 +41,21 @@ Provider requests still require HTTPS. See the [Android feature inventory](featu
 
 ## 4. Prove the Windows installer
 
-Proposed first target: a per-user Windows 11 x64 installer on GitHub.
-Reuse the current Electron window and Rust desktop process to limit changes.
-The early Tauri proposal in ADR 0004 predates the [current desktop build](development.md).
-Confirm the OS range, installer format and publisher before packaging.
+A per-user installer for Windows 11 x64 on GitHub, with the Electron window and Rust
+process of Linux ([ADR 0019](../adr/0019-windows-installer.md)). It is not signed in 3.0.
 
-- [ ] Build on a clean Windows runner. Package the frontend, Electron, Rust executable, FFmpeg and ffprobe with required runtimes and redistribution notices. Decide whether to ship tagging after validating a Windows runtime against [core support](core.md).
-- [ ] Choose a [Windows signing service or certificate](https://learn.microsoft.com/windows/apps/package-and-deploy/code-signing-options). Sign and timestamp the executables and installer. Verify publisher and signature on a clean machine. Record SmartScreen behavior.
-- [ ] Install as a standard user without developer tools. Check paths with spaces and Unicode, locked files, provider login, playback, sync, application exit and process cleanup.
-- [ ] Route updates to the Windows installer. Test an upgrade over a signed candidate, a failed install and uninstall. Verify the library survives and document how to remove remaining data.
+- [x] Package the frontend, Electron, Rust executable, FFmpeg, ffprobe and required runtimes with their notices.
+- [x] Add a CI job that builds the installer, installs it, opens the Library, installs over it and removes it.
+- [ ] Record what Windows shows for the downloaded installer on a clean computer.
+- [ ] On a clean Windows computer check provider login, playback, sync and a locked file.
+- [ ] After 3.0.0 is out, check Update and Restart from it to the next release.
 
 ## 5. Rehearse one release
 
 | Destination | Proposed new output | Acceptance check |
 | --- | --- | --- |
 | GitHub draft | `GoonCave-android.apk` | Verify signature and install directly on a clean phone |
-| GitHub draft | `GoonCave-windows-x64.exe` | Verify signature and upgrade on a clean Windows profile |
+| GitHub draft | `GoonCave-windows-x64.exe` | Install, and install over it, on a clean Windows profile |
 
 - [ ] Verify release detection for Windows paths and run the Android-only release fixture. Require the existing [suites](testing.md) and platform-specific build, install and smoke checks.
 - [ ] Extend `.github/workflows/weekly-release.yml` to build all four platforms from one commit. Use the explicit 3.0.0 override only for launch. Verify Settings → Report issue on every device. Keep database, backup and sync versions independent.

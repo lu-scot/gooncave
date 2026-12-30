@@ -43,6 +43,7 @@ jobs:
       relevant: ${{ steps.filter.outputs.relevant }}
       website: ${{ steps.filter.outputs.website }}
       flatpak: ${{ steps.filter.outputs.flatpak }}
+      windows: ${{ steps.filter.outputs.windows }}
       ios: ${{ steps.filter.outputs.ios }}
       ios-tests: ${{ steps.filter.outputs.ios-tests }}
       memory: ${{ steps.filter.outputs.memory }}
@@ -79,6 +80,19 @@ jobs:
               - .github/workflows/flatpak.yml
               - core/**
               - desktop/**
+              - Cargo.toml
+              - Cargo.lock
+              - rust-toolchain.toml
+            # What can break the Windows core or its package. The interface is the one the Linux jobs test.
+            windows:
+              - .gitattributes
+              - .github/workflows/ci.yml
+              - .github/workflows/windows.yml
+              - core/**
+              - desktop/electron/**
+              - desktop/icons/**
+              - desktop/shell/**
+              - desktop/windows/**
               - Cargo.toml
               - Cargo.lock
               - rust-toolchain.toml
@@ -246,7 +260,7 @@ jobs:
 
       # Specs must import `test` from tests/helpers.ts, or they skip its console check.
       - name: Lint browser tests
-        run: npx eslint --max-warnings=0 tests playwright.config.ts 'desktop/electron/*.ts'
+        run: npx eslint --max-warnings=0 tests playwright.config.ts 'desktop/electron/*.ts' 'desktop/windows/*.ts'
 
       - name: Test daily statistics
         run: node --test activity/worker.test.mjs
@@ -460,6 +474,16 @@ jobs:
       version: pr-${{ github.event.pull_request.number }}
     secrets:
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+
+  windows:
+    name: Windows app
+    needs: changes
+    # As for the Flatpak, a skipped build still reports its checks.
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/windows.yml
+    with:
+      skip: ${{ needs.changes.outputs.windows == 'false' }}
+      version: pr-${{ github.event.pull_request.number }}
 
   android:
     name: Android APK

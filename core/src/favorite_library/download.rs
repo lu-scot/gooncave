@@ -57,10 +57,26 @@ pub(crate) fn free_space(dir: &Path) -> Option<u64> {
             .ok()
             .map(|s| s.f_bavail.saturating_mul(s.f_frsize))
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
     {
-        let _ = dir;
-        None
+        use std::os::windows::ffi::OsStrExt;
+        let path: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+        let mut free = 0;
+        // SAFETY: `path` ends with a zero, `free` outlives the call, and Windows accepts null for the totals.
+        let read = unsafe {
+            windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(
+                path.as_ptr(),
+                &mut free,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+            )
+        };
+        if read == 0 {
+            let error = std::io::Error::last_os_error();
+            eprintln!("[developer] Cannot read the free space of the library disk: {error}");
+            return None;
+        }
+        Some(free)
     }
 }
 

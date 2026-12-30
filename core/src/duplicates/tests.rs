@@ -31,7 +31,14 @@ async fn copies_at_another_resolution_are_one_group_and_another_picture_is_not()
         .as_array()
         .unwrap()
         .iter()
-        .map(|f| f["path"].as_str().unwrap().rsplit('/').next().unwrap())
+        .map(|f| {
+            f["path"]
+                .as_str()
+                .unwrap()
+                .rsplit(std::path::MAIN_SEPARATOR)
+                .next()
+                .unwrap()
+        })
         .collect();
     names.sort_unstable();
     assert_eq!(names, ["large.jpg", "small.png"]);

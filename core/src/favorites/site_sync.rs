@@ -384,7 +384,7 @@ pub(super) async fn sync_site(
         == Mode::Full {
             delete_missing: true,
         };
-    let start = SystemTime::now();
+    let start = library::clock();
     let started = library::iso_millis(start);
     // Sites list the last favorite first and do not say when it was made. Each one saved here is
     // dated just before the one listed above it, or the oldest, saved last, would lead Newest.
@@ -395,7 +395,7 @@ pub(super) async fn sync_site(
     // A post that is gone or is not media is listed, but asks for no retry and holds up nothing.
     let mut retry = false;
     for n in 1..=remote::PAGE_LIMIT {
-        let listed = library::iso_millis(SystemTime::now());
+        let listed = library::now();
         let read = remote::page(t, site, n, cursor).await;
         // A listing that works says nothing about adding favorites; one the site refuses does.
         if read.is_err() {

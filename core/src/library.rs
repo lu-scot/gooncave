@@ -54,9 +54,29 @@ impl Progress {
     }
 }
 
-/// The current time, as [`iso_millis`] writes it.
+/// The current time as SQLite's `now` reads it, for times stored in or compared with the database.
+pub(crate) fn clock() -> SystemTime {
+    // `SystemTime::now` runs up to 16 ms ahead of the clock SQLite and the file system use here.
+    #[cfg(windows)]
+    {
+        let mut read = Default::default();
+        // SAFETY: `read` outlives the call, which only writes it.
+        unsafe {
+            windows_sys::Win32::System::SystemInformation::GetSystemTimeAsFileTime(&mut read)
+        };
+        let ticks = (u64::from(read.dwHighDateTime) << 32) | u64::from(read.dwLowDateTime);
+        // Windows counts 100 ns ticks from 1601.
+        const UNIX_EPOCH_TICKS: u64 = 116_444_736_000_000_000;
+        let since = Duration::from_micros((ticks - UNIX_EPOCH_TICKS) / 10);
+        SystemTime::UNIX_EPOCH + since
+    }
+    #[cfg(not(windows))]
+    SystemTime::now()
+}
+
+/// [`clock`], as [`iso_millis`] writes it.
 pub(crate) fn now() -> String {
-    iso_millis(SystemTime::now())
+    iso_millis(clock())
 }
 /// `2026-01-31T12:00:00.123Z`, the reference backend's timestamp format, truncated to milliseconds.
 pub(crate) fn iso_millis(time: SystemTime) -> String {

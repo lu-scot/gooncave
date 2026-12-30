@@ -11,8 +11,24 @@ const { Engine, CLOSED, UNREACHABLE } = require('./browser');
 const { isAppUri, linkTarget } = require('./links');
 
 const ICON = path.join(__dirname, '..', 'icons', 'app-icon-512.png');
-// The Flatpak sets GOONCAVE_CORE; a development run uses the debug build.
-const CORE = process.env.GOONCAVE_CORE ?? path.join(__dirname, '..', '..', 'target', 'debug', 'gooncave-desktop');
+const WINDOWS = process.platform === 'win32';
+const CORE_NAME = WINDOWS ? 'gooncave-desktop.exe' : 'gooncave-desktop';
+// The Flatpak sets GOONCAVE_CORE, the Windows package has it in its resources, and a development
+// run uses the debug build.
+const CORE =
+  process.env.GOONCAVE_CORE ??
+  (app.isPackaged
+    ? path.join(process.resourcesPath, 'core', CORE_NAME)
+    : path.join(__dirname, '..', '..', 'target', 'debug', CORE_NAME));
+
+if (WINDOWS) {
+  // The id the installer gives its shortcuts, so the open window and its pinned icon are one.
+  app.setAppUserModelId('app.gooncave.desktop');
+  // Beside the library (data_directory in desktop/shell), so one folder holds everything the app keeps.
+  if (process.env.LOCALAPPDATA) {
+    app.setPath('userData', path.join(process.env.LOCALAPPDATA, 'app.gooncave.desktop', 'window'));
+  }
+}
 
 // desktop/flatpak/gooncave.sh opens the installed update after this exit code: a relaunch from
 // here would stay in this sandbox, which keeps the old version.
@@ -25,6 +41,7 @@ let window = null;
 let closing = false;
 let reopen = false;
 let restart = false;
+let installer = null;
 let failure = null;
 
 const send = (message) => {
@@ -184,6 +201,7 @@ const receive = (line) => {
     failure = message.failed;
   } else if (message.restart) {
     restart = true;
+    installer = message.installer ?? null;
     quit();
   } else if (Number.isInteger(message.id) && message.fetch && engine) {
     answer(message.id, engine.fetch(message.fetch));
@@ -196,14 +214,28 @@ const receive = (line) => {
   }
 };
 
+// The core has ended by now, so the installer can replace every file. It shows its own progress
+// and opens the new version.
+const runInstaller = () => {
+  const started = spawn(installer, ['--updated', '--force-run'], { detached: true, stdio: 'ignore' });
+  started.once('spawn', () => app.exit(0));
+  started.once('error', (error) => {
+    console.error(`Cannot start the installer ${installer}: ${error}`);
+    failAndQuit('Update not installed', 'GoonCave could not start the installer. Open GoonCave again, or download the new version from the releases page. Your saved data has not been deleted.');
+  });
+};
+
 const startCore = () => {
   const args = [];
-  try {
-    args.push('--pictures', app.getPath('pictures'));
-  } catch (error) {
-    console.error(`No Pictures folder to move an earlier library from: ${error}`);
+  // Only Linux had versions that kept the library in Pictures.
+  if (!WINDOWS) {
+    try {
+      args.push('--pictures', app.getPath('pictures'));
+    } catch (error) {
+      console.error(`No Pictures folder to move an earlier library from: ${error}`);
+    }
   }
-  core = spawn(CORE, args, { stdio: ['pipe', 'pipe', 'inherit'] });
+  core = spawn(CORE, args, { stdio: ['pipe', 'pipe', 'inherit'], windowsHide: true });
   readline.createInterface({ input: core.stdout }).on('line', receive);
   core.on('error', (error) => {
     console.error(`Cannot start the core at ${CORE}: ${error}`);
@@ -216,6 +248,7 @@ const startCore = () => {
     // The window is gone already: a core that stopped badly while closing says why on stderr.
     if (closing) {
       if (code !== 0) console.error(`The core ended with ${code ?? signal} while closing.`);
+      if (installer) return runInstaller();
       if (restart) return app.exit(RESTART_INTO_UPDATE);
       if (reopen) app.relaunch();
       app.quit();
@@ -253,7 +286,11 @@ if (!app.requestSingleInstanceLock()) {
       allow(permission === 'fullscreen' || permission === 'clipboard-sanitized-write')
     );
     session.defaultSession.on('will-download', (_event, item) => {
-      item.setSaveDialogOptions({ defaultPath: path.join(app.getPath('downloads'), item.getFilename()) });
+      item.setSaveDialogOptions({
+        // Without a title the dialog shows the page's blob address.
+        title: 'Save as',
+        defaultPath: path.join(app.getPath('downloads'), item.getFilename())
+      });
     });
     startCore();
   });

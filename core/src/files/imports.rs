@@ -419,7 +419,7 @@ pub(super) async fn import_upload(
                     // Content added again goes to the top of the Gallery, not to its old date.
                     tx.execute(
                         "UPDATE files SET raised_at = ?2, gallery_at = ?2 WHERE sha256 = ?1",
-                        params![&scanned.sha256, crate::sync::now()],
+                        params![&scanned.sha256, crate::library::now()],
                     )?;
                     tx.commit()?;
                     Ok(id)
