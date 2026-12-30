@@ -92,6 +92,26 @@ test('a participant without the flag leaves the day without a weekly count', asy
   assert.deepEqual(rows(), [['2026-12-25', 2, 3, 1, 1, null]]);
 });
 
+test('weeks run from Monday to Sunday and show unique users only when measured', t => {
+  const { sql } = setup(t);
+  const add = sql.prepare('INSERT INTO totals VALUES(?, ?, ?, 0, 0, ?)');
+  for (const [day, users, first] of [
+    ['2026-12-13', 9, 9],
+    ['2026-12-14', 4, 4], ['2026-12-20', 6, 3],
+    ['2026-12-21', 4, 4], ['2026-12-22', 2, null],
+    ['2026-12-28', 5, 5], ['2027-01-03', 3, 1],
+    ['2027-01-04', 8, 2]
+  ]) add.run(day, users, users, first);
+  const weeks = sql.prepare('SELECT * FROM weekly ORDER BY monday').all().map(row => Object.values(row));
+  assert.deepEqual(weeks, [
+    ['2026-12-07', 1, 9, 9, 9, 9],
+    ['2026-12-14', 2, 7, 5, 6, 10],
+    ['2026-12-21', 2, null, 3, 4, 6],
+    ['2026-12-28', 2, 6, 4, 5, 8],
+    ['2027-01-04', 1, null, 8, 8, 8]
+  ]);
+});
+
 test('0002 keeps existing rows and the previous Worker working', t => {
   const sql = new DatabaseSync(':memory:');
   t.after(() => sql.close());

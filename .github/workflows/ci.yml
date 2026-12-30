@@ -249,7 +249,7 @@ jobs:
         run: npx eslint --max-warnings=0 tests playwright.config.ts 'desktop/electron/*.ts'
 
       - name: Test daily statistics
-        run: node --test activity/worker.test.mjs activity/dashboard.test.mjs
+        run: node --test activity/worker.test.mjs
 
       - name: Test the speed comparison and profile converters
         run: npm run test:speed-tools

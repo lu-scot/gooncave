@@ -12,3 +12,11 @@ FROM (
   FROM reports GROUP BY day, participant, coalesce(participant, installation)
 ) GROUP BY day
 UNION ALL SELECT * FROM totals;
+
+CREATE VIEW weekly AS
+SELECT date(day, '-6 days', 'weekday 1') AS monday, count(*) AS days_with_data,
+       CASE WHEN count(first_this_week) = count(*) AND sum(first_this_week) >= max(estimated_users)
+            THEN sum(first_this_week) END AS unique_users,
+       avg(estimated_users) AS average_users, max(estimated_users) AS busiest_day,
+       sum(estimated_users) AS sum_of_days
+FROM daily GROUP BY monday;

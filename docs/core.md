@@ -841,10 +841,8 @@ again. No backlog of offline days is sent. The Worker returns 503 while any earl
 ### Operator setup
 
 The gooncave-activity Worker receives reports at
-`https://gooncave-activity.imagesearch.workers.dev/activity`. The separate
-gooncave-activity-dashboard Worker shows the totals. Their configurations,
-`activity/wrangler.jsonc` and `activity/wrangler.dashboard.jsonc`, bind the same
-D1 database.
+`https://gooncave-activity.imagesearch.workers.dev/activity` and uses the DB
+binding in `activity/wrangler.jsonc`.
 
 Run these commands from `activity/`, in this order:
 
@@ -870,35 +868,7 @@ Run these commands from `activity/`, in this order:
    npx wrangler deploy
    ```
 
-4. Deploy the dashboard, which answers 403 until steps 5 and 6 are done:
-
-   ```bash
-   npx wrangler deploy --config wrangler.dashboard.jsonc
-   ```
-
-5. Turn on Cloudflare Access for the dashboard:
-
-   - Enable Zero Trust once for the account. Its Free plan asks for payment
-     details without charging.
-   - Open **Workers & Pages > gooncave-activity-dashboard > Access**. Select
-     **Protect this Worker behind Access**, then **All traffic**. Choose an
-     authentication policy and select **Apply Access**.
-   - In **Zero Trust > Access controls > Applications**, edit the application.
-     Leave one policy, with action **Allow** and an **Emails** selector holding
-     only the owner's address. The **Cloudflare account** option would admit
-     every account member.
-
-6. In the same application, open **Additional settings** and copy the
-   **Application Audience (AUD) Tag**. Paste it when this command asks for the
-   value:
-
-   ```bash
-   npx wrangler secret put ACCESS_AUD --config wrangler.dashboard.jsonc
-   ```
-
-7. Open the dashboard address printed by step 4 in a private window. Check that
-   it requires sign-in and refuses another email address. Then check that
-   ingestion still answers 400 to an empty request without sign-in:
+4. Check that ingestion answers 400 to an empty request:
 
    ```bash
    curl -i -d '' https://gooncave-activity.imagesearch.workers.dev/activity
@@ -906,9 +876,7 @@ Run these commands from `activity/`, in this order:
 
 For another app reuse `worker.mjs` and `migrations/` with a separate
 configuration, Worker name, schedule and database. Apply the migrations to that
-database before deploying. To reuse the dashboard, also give it its own
-configuration, Worker name, Access application and `ACCESS_AUD`, and change the
-GoonCave names in `dashboard-page.mjs`. Never reuse GoonCave's database ID.
+database before deploying. Never reuse GoonCave's database ID.
 Verify scheduled cleanup and rate limits before enabling client reporting.
 Deploy ingestion before releasing a client that sends `firstThisWeek`: the earlier
 Worker answers 400 to it.
@@ -921,24 +889,19 @@ for [Android and Windows 3.0](release-3.0.md).
 
 ### Read the statistics
 
-The dashboard shows one row per ISO week with its seven days, newest first. Days
-and weeks follow UTC. Choose 30, 90 or 365 days; the range extends to whole weeks.
-Unique users of a week are the sum of `first_this_week` over its days. The week is
-not measured when a day with data has no `first_this_week`, or when the sum is
-below the busiest day. With one day of data, that day is the week. Otherwise it
-shows the average of its closed days with data and the range between the busiest
-day and the sum of the days.
+No page shows the statistics. The owner reads them from `activity/`, or runs the
+same queries in the private D1 console:
 
-A warning lists earlier days whose reports still wait for cleanup, from 00:10 UTC
-for yesterday. New reports are refused until that cleanup succeeds. Check the
-scheduled runs of gooncave-activity. If D1 cannot be read, the page shows an
-error instead of zero.
-
-The same daily data is available in the private D1 console:
-
-```sql
-SELECT * FROM daily ORDER BY day DESC LIMIT 30;
+```bash
+npx wrangler d1 execute gooncave-activity --remote --command "SELECT * FROM daily ORDER BY day DESC LIMIT 30"
+npx wrangler d1 execute gooncave-activity --remote --command "SELECT * FROM weekly ORDER BY monday DESC LIMIT 12"
 ```
+
+Days and weeks follow UTC. Today and the current week are partial. Weekly rows
+start on `monday`. Unique_users is the sum of first_this_week over the days. It is
+null, not measured, when a day has no first_this_week or when the sum is below the
+busiest day. The real number then lies between busiest_day and sum_of_days.
+Average_users covers the days with data, today included.
 
 Each linked group and each unlinked installation counts once in estimated_users.
 Installations counts distinct installation codes. Multiple_installations counts
@@ -950,20 +913,5 @@ can inflate estimates. Shared libraries and opt-outs can lower them. Devices
 may report different groups until sync converges. They can also count twice in a
 week if the second reports before syncing the first one's date.
 
-### Run the dashboard locally
-
-From `activity/`, create the local D1 database and start the dashboard:
-
-```bash
-npx wrangler d1 migrations apply gooncave-activity --local --config wrangler.dashboard.jsonc
-npx wrangler dev --config wrangler.dashboard.jsonc --var ACCESS_AUD:local
-```
-
-The local database starts empty and is separate from production. The
-`access.dev` block in the configuration simulates Access only in `wrangler dev`.
-
-From the repository root, test ingestion, cleanup and the dashboard on Node 24:
-
-```bash
-node --test activity/worker.test.mjs activity/dashboard.test.mjs
-```
+Test ingestion, cleanup and both views with `node --test activity/worker.test.mjs`
+on Node 24.
