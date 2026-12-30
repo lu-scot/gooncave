@@ -298,7 +298,17 @@ async fn local_request(request: Request, next: Next, authority: String) -> Respo
     let site_valid = headers
         .get("sec-fetch-site")
         .is_none_or(|value| value == "same-origin" || value == "none");
-    if !host_valid || !origin_valid || !site_valid {
+    // Android's opening page has another origin and replaces itself with the library. The start
+    // page alone holds no library data, and as a whole document no other site can read or frame it.
+    let opens_library = request.method() == axum::http::Method::GET
+        && request.uri().path() == "/"
+        && headers
+            .get("sec-fetch-mode")
+            .is_some_and(|value| value == "navigate")
+        && headers
+            .get("sec-fetch-dest")
+            .is_some_and(|value| value == "document");
+    if !host_valid || !origin_valid || !(site_valid || opens_library) {
         return (
             StatusCode::FORBIDDEN,
             Json(json!({"error": "Open GoonCave on this device to use its library."})),

@@ -1,8 +1,8 @@
 package app.gooncave.android
 
+import android.os.Build
 import android.os.Bundle
 import android.os.SystemClock
-import android.view.WindowManager
 import androidx.activity.result.ActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import java.lang.ref.WeakReference
@@ -55,9 +55,9 @@ class MainActivity : TauriActivity() {
         return try { result.get(5, TimeUnit.MINUTES) } finally { pending.compareAndSet(result, null) }
     }
 
-    fun secureWindow() {
-        if (Vault.enabled()) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    /** Keeps the app lock's content out of the recent apps screen, and leaves screenshots allowed. */
+    fun hideInRecents() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) setRecentsScreenshotEnabled(!Vault.enabled())
     }
 
     override fun onStop() {
@@ -73,7 +73,7 @@ class MainActivity : TauriActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         Device.context = applicationContext
         Device.activity = WeakReference(this)
-        secureWindow()
+        hideInRecents()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         SyncJob.monitor(applicationContext)

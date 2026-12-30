@@ -9,6 +9,10 @@ import { BackupFile } from './BackupSettings';
 
 const toastError = vi.hoisted(() => vi.fn());
 vi.mock('sonner', () => ({ toast: { error: toastError } }));
+const device = vi.hoisted(() => ({ shareSheet: false }));
+vi.mock('@/hooks/device', () => ({
+  useDeviceProfile: () => ({ data: { capabilities: { shareSheet: device.shareSheet } } })
+}));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -18,6 +22,7 @@ let root: ReturnType<typeof createRoot>;
 let host: HTMLElement;
 
 beforeEach(async () => {
+  device.shareSheet = false;
   progress = { scanning: false, files: 10, found: 10, waiting: 618 };
   importStatus = 200;
   vi.stubGlobal('fetch', vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
@@ -114,4 +119,20 @@ it('waits for Android to save the backup and stays quiet on cancellation', async
   vi.mocked(fetch).mockResolvedValueOnce(Response.json({ saved: true }));
   await act(async () => download.click());
   await shows('Saved the backup');
+});
+
+it('hands the backup to the share sheet on iPhone instead of a browser download', async () => {
+  device.shareSheet = true;
+  await act(async () => root.render(
+    <QueryClientProvider client={new QueryClient()}><BackupFile /></QueryClientProvider>
+  ));
+  const clicks = vi.spyOn(HTMLAnchorElement.prototype, 'click');
+  vi.mocked(fetch).mockResolvedValueOnce(Response.json({ saved: true }));
+  const download = [...host.querySelectorAll('button')].find((b) => b.textContent === 'Download backup');
+  await act(async () => download?.click());
+  await vi.waitFor(() => expect(fetch).toHaveBeenCalledWith(
+    expect.stringContaining('/share/backup'), expect.objectContaining({ method: 'POST' })
+  ));
+  expect(clicks).not.toHaveBeenCalled();
+  await shows('Shared the backup from the share sheet.');
 });
