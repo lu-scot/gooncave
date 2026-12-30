@@ -85,6 +85,7 @@ jobs:
               - rust-toolchain.toml
             # What can break the Windows core or its package. The interface is the one the Linux jobs test.
             windows:
+              - .gitattributes
               - .github/workflows/ci.yml
               - .github/workflows/windows.yml
               - core/**
