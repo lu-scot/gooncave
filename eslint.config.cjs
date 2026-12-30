@@ -7,6 +7,7 @@ module.exports = [
   {
     ignores: [
       'node_modules/**',
+      '**/.wrangler/**',
       'frontend/node_modules/**',
       'frontend/dist/**',
       'playwright-report/**',
@@ -17,7 +18,7 @@ module.exports = [
   },
   js.configs.recommended,
   {
-    files: ['activity/worker.mjs'],
+    files: ['activity/worker.mjs', 'activity/dashboard.mjs'],
     languageOptions: { globals: globals.worker }
   },
   {
