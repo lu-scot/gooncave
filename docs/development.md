@@ -48,9 +48,8 @@ Gradle adds the two local WebView hosts to the network policy from the
 verifier version in `Cargo.lock`. An app-only XML override would block
 signed revocation lists and can cause [false certificate failures](https://github.com/rustls/rustls-platform-verifier/issues/221).
 The APK check verifies both local hosts and a revocation host in the packaged policy.
-Gradle packages ONNX Runtime 1.30 for each `--target` of the build. Debug builds
-include x86-64 for emulators, while the release has ARM64 only. Native libraries
-are compressed, so Android extracts them at install. The APK check takes the
+Gradle packages ONNX Runtime 1.30 for each `--target` of the build: ARM64 for phones,
+x86-64 for Intel and AMD Chromebooks and emulators. Native libraries are compressed, so Android extracts them at install. The APK check takes the
 expected ABIs and requires `libonnxruntime.so` and compression for each one. The model downloads separately when you enable automatic tagging in Settings → Extra.
 
 After icon generation, the preparation script applies the launcher resources

@@ -32,7 +32,7 @@ and the local library. The network policy also permits HTTP to the Android
 verifier's list of certificate revocation servers. These serve signed lists.
 Provider requests still require HTTPS. See the [Android feature inventory](feature-inventory.md#android-development-build) for native integrations.
 
-- [ ] Test Android 10 and a current Android release on ARM64. Verify [16 KB page support](https://developer.android.com/guide/practices/page-sizes) for every native library.
+- [ ] Test Android 10 and a current Android release on ARM64 and x86-64. Verify [16 KB page support](https://developer.android.com/guide/practices/page-sizes) for every native library.
 - [ ] Build with a pinned JDK, Gradle wrapper, Android SDK, NDK and Rust targets on a clean runner. Produce a signed installable APK.
 - [ ] Start with an empty library. Import an image, play a GIF before and after downloading it, try system Back and export a backup. Repeat offline.
 - [ ] Validate private SQLite and library storage, system file pickers, persisted folder access, sharing, secure token storage, browser login return and revocation. Test denied permissions and full storage.

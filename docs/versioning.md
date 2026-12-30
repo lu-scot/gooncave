@@ -167,8 +167,10 @@ App Signing so Play and GitHub builds can update each other. Register its SHA-1
 for [Drive](development.md#android-debug-apk).
 
 The version code counts UTC seconds since 1 January 2020, so each build is
-newer than the previous one. The APK contains ARM64 libraries only, compressed to
-keep the download small. It does not install on x86-64 devices. The workflow verifies the signed APK and attaches
+newer than the previous one. The APK contains compressed libraries for ARM64
+phones and for x86-64 Chromebooks, many of which
+[cannot run ARM64 apps](https://developers.google.com/chromeos/app-development/learn/optimizing-games-publishing.md).
+32-bit devices are not supported. The workflow verifies the signed APK and attaches
 `GoonCave-android.apk` to the draft.
 
 A copy installed from Google Play asks Play for updates and links there. Any
