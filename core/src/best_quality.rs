@@ -11,7 +11,7 @@ use crate::{
     boorus::{self, Site},
     db::{read_setting, Database, OWNER_ID},
     duplicates, favorite_library, gallery_matches,
-    library::NOW,
+    library::{self, NOW},
     media::{self, MediaKind},
     source_store, Result,
 };
@@ -874,6 +874,16 @@ async fn upgrade(
 ) -> Result<Outcome> {
     let download =
         favorite_library::fetch_replacement(db, t, site, &candidate.remote_id, post).await?;
+    // The site can describe the very file the library has as a better one. Replacing a file with
+    // itself would put it in the trash.
+    let copy = download.file().to_owned();
+    let same = tokio::task::spawn_blocking(move || library::sha256_of(&copy))
+        .await
+        .map_err(|error| crate::Error::Storage(error.to_string()))??
+        == local.sha;
+    if same {
+        return Ok(Outcome::NotBetter);
+    }
     let Some((remote, sound)) = measured(download.file(), download.extension()).await else {
         return Ok(Outcome::NotBetter);
     };
