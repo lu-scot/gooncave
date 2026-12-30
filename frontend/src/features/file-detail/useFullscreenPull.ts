@@ -10,7 +10,7 @@ const PULL_GIVE = 0.5;
 const SHRINK = 0.25;
 
 /** Whether a vertical drag of `dy` px, `elapsedMs` long, changes fullscreen. */
-export const pullCommits = (
+const pullCommits = (
   fullscreen: boolean,
   dy: number,
   elapsedMs: number,

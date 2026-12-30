@@ -16,7 +16,7 @@ import { useBooruSites } from '@/hooks/booru-sites';
 import { useExtraSettings } from '@/hooks/settings';
 import { makeRandomSeed } from '@/stores/galleryUiStore';
 
-export type GalleryControllerInput = {
+type GalleryControllerInput = {
   /** Local device profile; null before the core is ready. */
   authUser: DeviceProfile | null;
 };

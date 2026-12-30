@@ -10,7 +10,7 @@ recorded in [ADR 0004](../adr/0004-flatpak-desktop-and-device-sync.md).
   at a time: connecting one disconnects the other, and only once the new one
   answered. A cancelled or failed Google sign-in leaves the old folder
   connected ([ADR 0012](../adr/0012-google-drive-sync.md)).
-- Files that are only in the old folder leave the Gallery with another folder.
+- Files that are only in the old folder leave the Library with another folder.
   GoonCave says how many before it connects one. A booru favorite counts once
   its post was deleted from the site. Files in the trash are not counted; those
   whose original is only in the old folder can no longer be restored.

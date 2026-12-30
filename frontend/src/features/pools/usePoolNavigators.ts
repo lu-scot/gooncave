@@ -9,7 +9,7 @@ import { api, type ExplorePost, type PoolNavigator } from '@/api';
  * strip this answers "where am I in it, and what comes next". One request per
  * opened post, dropped when the view moves on.
  */
-export type PoolTarget =
+type PoolTarget =
   | { kind: 'file'; fileId: string }
   | {
       kind: 'post';

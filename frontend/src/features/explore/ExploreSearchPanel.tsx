@@ -51,9 +51,9 @@ const HISTORY_PERIODS: { value: ExploreWindow; label: string }[] = [
 ];
 
 /** Subscriptions and History are feeds of their own; a search does not apply to them. */
-export const isExploreFeed = (sort: ExploreSort) => sort === 'subscribed' || sort === 'history';
+const isExploreFeed = (sort: ExploreSort) => sort === 'subscribed' || sort === 'history';
 
-export function enabledSiteCount(ctl: ExploreController) {
+function enabledSiteCount(ctl: ExploreController) {
   return ctl.searchableSites.filter((site) => !ctl.disabledSiteIds.has(site.id)).length;
 }
 

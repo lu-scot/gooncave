@@ -3,7 +3,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { haptic } from '@/lib/haptics';
 
 /** How long a finger rests on a tile before it starts selecting. */
-export const LONG_PRESS_MS = 500;
+const LONG_PRESS_MS = 500;
 /** A finger that moves farther than this is scrolling, not pressing. */
 const PRESS_SLOP_PX = 10;
 

@@ -273,9 +273,10 @@ use apply::apply;
 mod connection;
 use connection::*;
 
-/// Whether a sync folder is connected.
+/// Whether a sync folder is connected. It leaves the saved login sealed, so Android does not open
+/// its Keystore to answer.
 pub(crate) fn connected(c: &Connection) -> Result<bool> {
-    Ok(connection(c)?.is_some())
+    Ok(stored_connection(c)?.is_some())
 }
 
 /// The connected sync folder, if any.

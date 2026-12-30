@@ -4,7 +4,7 @@ import { flushSync } from 'react-dom';
 import { CLAIM_PX, commitsSwipe } from '@/lib/edgeSwipeBack';
 
 /** Something that moves with the opening; `at` gets 0 for closed, 1 for open. */
-export type OpeningLayer = {
+type OpeningLayer = {
   element: HTMLElement | null;
   at: (progress: number) => Keyframe;
 };

@@ -378,7 +378,7 @@ async fn remove(
     .await
 }
 
-/// Gallery files as History entries, in the shape of a post so one grid shows both.
+/// Library files as History entries, in the shape of a post so one grid shows both.
 /// `opened` maps a file's id to when it was opened; a file deleted since is left out.
 async fn opened_entries(
     db: &Database,
@@ -393,7 +393,7 @@ async fn opened_entries(
             .query_map(rusqlite::params_from_iter(opened.keys()), |row| {
                 let id: String = row.get(0)?;
                 Ok((format!("{LIBRARY_SITE}:{id}"), json!({
-                    "remoteId": id, "siteId": LIBRARY_SITE, "siteName": "Gallery", "engine": LIBRARY_SITE,
+                    "remoteId": id, "siteId": LIBRARY_SITE, "siteName": "Library", "engine": LIBRARY_SITE,
                     "sourceUrl": "", "previewUrl": crate::files::thumb_url(row.get::<_, Option<String>>(4)?.as_deref()),
                     "sampleUrl": null, "fileUrl": null, "width": row.get::<_, Option<i64>>(1)?,
                     "height": row.get::<_, Option<i64>>(2)?, "fileSize": row.get::<_, i64>(3)?,

@@ -1,6 +1,6 @@
 import { toast } from 'sonner';
 
-export type BulkResult<T> = { done: T[]; failed: { item: T; error: unknown }[] };
+type BulkResult<T> = { done: T[]; failed: { item: T; error: unknown }[] };
 
 /**
  * Applies `apply` to each item one after the other, so a site never sees a burst of requests,

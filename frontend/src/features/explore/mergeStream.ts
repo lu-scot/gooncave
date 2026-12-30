@@ -30,7 +30,7 @@ export const emptyStream = (): SiteStream => ({
   exhausted: false
 });
 
-export type RankedPost = { post: ExplorePost; rank: number };
+type RankedPost = { post: ExplorePost; rank: number };
 
 /** The most posts the core gives for one request. */
 const LARGEST_PAGE = 100;
@@ -78,7 +78,7 @@ const byRankDesc = (a: RankedPost, b: RankedPost) => b.rank - a.rank;
  * could still deliver. Everything above it is safe, because no unfetched
  * post can outrank it.
  */
-export const releaseFloor = (streams: Map<string, SiteStream>): number => {
+const releaseFloor = (streams: Map<string, SiteStream>): number => {
   let floor = Number.NEGATIVE_INFINITY;
   for (const stream of streams.values()) {
     if (!stream.exhausted) floor = Math.max(floor, stream.lastRank);
@@ -193,7 +193,7 @@ export type PageFetcher = (
   signal: AbortSignal
 ) => Promise<ExplorePost[]>;
 
-export type FillResult = {
+type FillResult = {
   streams: Map<string, SiteStream>;
   /** Ready to show, in order, to append to what is already on screen. */
   posts: ExplorePost[];

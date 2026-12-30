@@ -36,7 +36,7 @@ export type LoadedPage = {
 };
 
 /** Where a search has got to: each site's place, the feed cursor and the posts already offered. */
-export type SearchProgress = Pick<ExploreSnapshot, 'streams' | 'subscriptionCursor' | 'seen'>;
+type SearchProgress = Pick<ExploreSnapshot, 'streams' | 'subscriptionCursor' | 'seen'>;
 
 /**
  * Where the pages of the search on screen come from, and how far it has got: each site's place

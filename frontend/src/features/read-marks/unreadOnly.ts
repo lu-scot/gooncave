@@ -1,5 +1,5 @@
 /** The grids that carry the toggle; each remembers its own last state. */
-export type UnreadView = 'explore';
+type UnreadView = 'explore';
 
 const storageKey = (view: UnreadView) => `imagesearch.unreadOnly.${view}`;
 

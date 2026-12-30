@@ -58,7 +58,7 @@ const startsInScrolledPanel = (target: Element): boolean => {
  * The panel that rises from the bottom and follows the finger, opened by a corner
  * button: `triggerRef` also drags it open, and gets the focus back when it closes.
  */
-export function BottomPanel({
+function BottomPanel({
   open,
   setOpen,
   title,

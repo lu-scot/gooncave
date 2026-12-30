@@ -11,7 +11,7 @@ import { queryKeys } from '@/lib/query-keys';
  * answer leaves the strip out rather than raising an error — the rest of the
  * page does not depend on it.
  */
-export type RelatedTarget =
+type RelatedTarget =
   | { kind: 'file'; fileId: string }
   | {
       kind: 'post';

@@ -114,6 +114,37 @@ async fn site(db: &Database, posts: HashMap<&'static str, Post>) -> (Site, Arc<A
     (site, downloads)
 }
 
+/// A site that answers no request, counting those it gets.
+async fn site_down(db: &Database) -> (Site, Arc<AtomicUsize>) {
+    let asked = Arc::new(AtomicUsize::new(0));
+    let counted = asked.clone();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new().fallback(move || {
+        counted.fetch_add(1, Ordering::Relaxed);
+        async { axum::http::StatusCode::SERVICE_UNAVAILABLE }
+    });
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let saved = base.clone();
+    db.call(move |c| {
+        c.execute(
+            &format!("INSERT INTO user_booru_sites (id, user_id, name, engine, base_url, is_preset, enabled, sort_order, created_at, updated_at)
+             VALUES ('down', ?1, 'Down', 'e621', ?2, 0, 1, 0, {NOW}, {NOW})"),
+            params![OWNER_ID, saved],
+        )?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let site = boorus::sites(db)
+        .await
+        .unwrap()
+        .into_iter()
+        .find(|s| s.id == "down")
+        .unwrap();
+    (site, asked)
+}
+
 fn transport() -> Transport {
     Transport {
         allow_loopback: true,
@@ -1082,32 +1113,7 @@ async fn a_site_that_does_not_answer_is_left_for_a_later_round_and_nothing_is_re
     picture(&root.join("one.png"), "testsrc=s=80x60", &[]);
     picture(&root.join("two.png"), "testsrc2=s=80x60", &[]);
     library::scan(&db).await.unwrap();
-    let asked = Arc::new(AtomicUsize::new(0));
-    let counted = asked.clone();
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", listener.local_addr().unwrap());
-    let app = Router::new().fallback(move || {
-        counted.fetch_add(1, Ordering::Relaxed);
-        async { axum::http::StatusCode::SERVICE_UNAVAILABLE }
-    });
-    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-    let saved = base.clone();
-    db.call(move |c| {
-        c.execute(
-            &format!("INSERT INTO user_booru_sites (id, user_id, name, engine, base_url, is_preset, enabled, sort_order, created_at, updated_at)
-             VALUES ('down', ?1, 'Down', 'e621', ?2, 0, 1, 0, {NOW}, {NOW})"),
-            params![OWNER_ID, saved],
-        )?;
-        Ok(())
-    })
-    .await
-    .unwrap();
-    let site = boorus::sites(&db)
-        .await
-        .unwrap()
-        .into_iter()
-        .find(|s| s.id == "down")
-        .unwrap();
+    let (site, asked) = site_down(&db).await;
     for (name, post) in [("one.png", "1"), ("two.png", "2")] {
         let (id, _) = file(&db, name).await;
         found_on_fixture(&db, &site, &id, post).await;
@@ -1698,6 +1704,54 @@ async fn videos_waiting_for_wifi_do_not_hold_back_the_pictures_behind_them() {
         "no video is downloaded"
     );
     assert!(live_state().lock().unwrap().waiting_wifi);
+}
+
+#[tokio::test]
+async fn files_of_a_site_that_does_not_answer_do_not_hold_back_the_pictures_behind_them() {
+    if !allows_local_sites(
+        "best_quality::tests::files_of_a_site_that_does_not_answer_do_not_hold_back_the_pictures_behind_them",
+    ) {
+        return;
+    }
+    let (dir, db) = open_on().await;
+    let root = db.library().root.clone();
+    picture(
+        &root.join("small.png"),
+        "testsrc=s=320x240",
+        &["-vf", "scale=160:120"],
+    );
+    let large = dir.path().join("large.png");
+    picture(&large, "testsrc=s=320x240", &[]);
+    library::scan(&db).await.unwrap();
+    // More pictures than one round reads, all newer than the small one, so they come first.
+    let bytes = std::fs::read(&large).unwrap();
+    for i in 0..=BATCH {
+        let mut copy = bytes.clone();
+        copy.extend_from_slice(&i.to_le_bytes());
+        std::fs::write(root.join(format!("newer-{i}.png")), copy).unwrap();
+    }
+    library::scan(&db).await.unwrap();
+    let (down, asked) = site_down(&db).await;
+    let (up, _) = site(
+        &db,
+        HashMap::from([("1", clip_post(&large, 320, 240, "png", None))]),
+    )
+    .await;
+    let (id, old) = file(&db, "small.png").await;
+    found_on_fixture(&db, &up, &id, "1").await;
+    for i in 0..=BATCH {
+        let (id, _) = file(&db, &format!("newer-{i}.png")).await;
+        found_on_fixture(&db, &down, &id, "2").await;
+    }
+
+    assert_eq!(catch_up(&db, &transport()).await.unwrap(), 1);
+
+    assert!(trashed(&db, &old).await);
+    assert_eq!(
+        asked.load(Ordering::Relaxed),
+        2,
+        "the site is asked again only after a round that compared something"
+    );
 }
 
 #[tokio::test]

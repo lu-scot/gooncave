@@ -1,4 +1,4 @@
-export const MIN_ZOOM = 1;
+const MIN_ZOOM = 1;
 export const MAX_ZOOM = 8;
 // Wheel notches per e-fold of magnification. Tuned so one notch is a clear
 // but not jarring step on a mouse, and a trackpad flick lands somewhere

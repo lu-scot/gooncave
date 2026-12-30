@@ -32,7 +32,7 @@ export const anchorIndexOf = (
   return selectedKey ? navKeys.indexOf(selectedKey) : -1;
 };
 
-export type RelativeStep = number | 'load-next' | null;
+type RelativeStep = number | 'load-next' | null;
 
 /** The loaded index to open, or the request needed to move past its edge. */
 export const relativeStep = (

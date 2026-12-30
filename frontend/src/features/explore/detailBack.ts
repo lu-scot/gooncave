@@ -11,7 +11,7 @@ import type { ExploreDetailNav } from '@/stores/exploreUiStore';
  * - `pushed`: the results, one history entry back.
  * - `grid`: the results, in this same entry, as after a post opened from its link.
  */
-export type DetailBack =
+type DetailBack =
   | { to: 'pool' }
   | { to: 'excursion'; byHistory: boolean }
   | { to: 'pushed' }

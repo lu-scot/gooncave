@@ -1,6 +1,6 @@
 import type { BooruSite, SiteAccess, SiteAccessState } from '@/api';
 
-export type AccessFacet = keyof SiteAccess;
+type AccessFacet = keyof SiteAccess;
 
 export const ACCESS_FACETS: AccessFacet[] = ['read', 'favorites', 'login'];
 

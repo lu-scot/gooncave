@@ -35,13 +35,13 @@ const IDLE: FetchState = { loading: false, error: null };
 // Public types
 // ---------------------------------------------------------------------------
 
-export type FileDetailGalleryDep = {
+type FileDetailGalleryDep = {
   files: FileItem[];
   currentIndex: number;
   goRelative: (delta: number) => void;
 };
 
-export type FileDetailControllerInput = {
+type FileDetailControllerInput = {
   gallery: FileDetailGalleryDep;
   /** Owned by the URL (`fs` search param) so the back gesture exits it. */
   mediaFullscreen: boolean;

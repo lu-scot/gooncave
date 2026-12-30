@@ -15,8 +15,12 @@ import java.util.UUID
 object Imports {
     private const val MAX_BYTES = 500L * 1024 * 1024
 
+    // Android drops a user id written before the authority, as in content://0@authority.
+    fun foreign(uri: Uri) = uri.scheme == ContentResolver.SCHEME_CONTENT &&
+        uri.authority?.substringAfterLast('@') != Device.context.packageName + ".fileprovider"
+
     fun copy(resolver: ContentResolver, uri: Uri, folder: File): File {
-        require(uri.scheme == ContentResolver.SCHEME_CONTENT && uri.authority != Device.context.packageName + ".fileprovider")
+        require(foreign(uri))
         val type = requireNotNull(resolver.getType(uri))
         require(type.startsWith("image/") || type.startsWith("video/"))
         val ext = requireNotNull(MimeTypeMap.getSingleton().getExtensionFromMimeType(type))

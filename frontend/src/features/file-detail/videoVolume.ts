@@ -1,7 +1,7 @@
 const volumeKey = 'imagesearch.videoVolume';
 const mutedKey = 'imagesearch.videoMuted';
 
-export type VideoSound = { volume: number; muted: boolean };
+type VideoSound = { volume: number; muted: boolean };
 
 const fullVolume: VideoSound = { volume: 1, muted: false };
 

@@ -6,7 +6,7 @@ import { isAndroidApp } from '@/lib/platform';
 import { supportsViewTransitions } from '@/lib/viewTransitions';
 
 /** A touch that starts this close to the left edge is a swipe back. */
-export const EDGE_PX = 24;
+const EDGE_PX = 24;
 /** Horizontal travel before the gesture is claimed, so a tap stays a tap. */
 export const CLAIM_PX = 8;
 /**

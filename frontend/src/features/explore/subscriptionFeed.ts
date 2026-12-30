@@ -122,7 +122,7 @@ export const insertByDate = <T extends Pick<ExplorePost, 'createdAt'>>(
   return [...merged, ...added.slice(next)];
 };
 
-export type FeedDay<T> = {
+type FeedDay<T> = {
   /** Local calendar day, `YYYY-MM-DD`, or null before the first dated post. */
   key: string | null;
   /** Set on the first day of each month. */

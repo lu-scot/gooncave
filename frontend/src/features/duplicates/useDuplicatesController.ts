@@ -14,8 +14,8 @@ import {
   useUpdateDuplicateSettings
 } from '@/hooks/duplicates';
 
-export type DuplicatesControllerInput = { authUser: DeviceProfile | null };
-export type DuplicatesControllerOutput = { viewProps: DuplicatesViewProps };
+type DuplicatesControllerInput = { authUser: DeviceProfile | null };
+type DuplicatesControllerOutput = { viewProps: DuplicatesViewProps };
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? '' : 's'}`;
 

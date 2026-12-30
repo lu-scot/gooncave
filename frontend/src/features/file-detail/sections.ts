@@ -42,7 +42,7 @@ const canonicalSources: Record<string, string> = {
   'api.rule34.xxx': 'rule34'
 };
 
-export const normalizeSourceKey = (value: string) => value.trim().toLowerCase();
+const normalizeSourceKey = (value: string) => value.trim().toLowerCase();
 
 export const canonicalizeSourceKey = (value: string): string => {
   const key = normalizeSourceKey(value);
@@ -51,7 +51,7 @@ export const canonicalizeSourceKey = (value: string): string => {
   return key;
 };
 
-export const normalizeSourceName = (value: string): string => {
+const normalizeSourceName = (value: string): string => {
   let cleaned = value.trim();
   if (!cleaned) return '';
   cleaned = cleaned.replace(/^index\s*#?\d+:\s*/i, '');
@@ -62,7 +62,7 @@ export const normalizeSourceName = (value: string): string => {
   return cleaned;
 };
 
-export const looksLikeFilename = (value: string): boolean => {
+const looksLikeFilename = (value: string): boolean => {
   if (!value) return false;
   const lower = value.toLowerCase();
   if (lower.includes('/') || lower.includes('\\')) return true;
@@ -265,7 +265,7 @@ export const buildTagSourceSummary = (
   return sources.join(', ') || 'none';
 };
 
-export type HighlightContext = {
+type HighlightContext = {
   booruSiteNameById: Readonly<Record<string, string>>;
 };
 

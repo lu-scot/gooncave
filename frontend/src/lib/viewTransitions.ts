@@ -14,7 +14,7 @@ export const supportsViewTransitions =
 export const galleryTileImage = (fileId: string): string =>
   `.gallery-thumb[data-file-id=${JSON.stringify(fileId)}] img`;
 
-export type PageChange = 'detail-open' | 'detail-close';
+type PageChange = 'detail-open' | 'detail-close';
 
 const PAGE = '.page-shell';
 const MENU = '.app-menu';

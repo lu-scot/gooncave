@@ -1080,42 +1080,50 @@ struct Round {
     replaced: usize,
 }
 
+/// What a run of rounds leaves for later. The next rounds skip it, or a full batch of files that
+/// wait would hold back every file behind it.
+#[derive(Default)]
+struct Postponed {
+    /// Hashes of files that wait for Wi-Fi or disk space.
+    files: std::collections::HashSet<String>,
+    /// Ids of sites that did not answer or asked for a pause.
+    sites: std::collections::HashSet<String>,
+}
+
 /// Compares the posts due in one round. Returns how many files were replaced.
 #[cfg(test)]
 pub(crate) async fn check(db: &Database, t: &Transport) -> Result<usize> {
-    Ok(round(db, t, &mut std::collections::HashSet::new())
-        .await?
-        .replaced)
+    Ok(round(db, t, &mut Postponed::default()).await?.replaced)
 }
 
 /// Runs rounds until no post is due, or only posts on sites that do not answer, or that wait for
 /// Wi-Fi or disk space, are. Returns how many files were replaced.
 pub(crate) async fn catch_up(db: &Database, t: &Transport) -> Result<usize> {
     live(|l| l.waiting_wifi = false);
-    // Files that wait are left out of the next rounds, or a full batch of them would hold back
-    // every file behind it.
-    let mut waiting_files = std::collections::HashSet::new();
+    let mut postponed = Postponed::default();
     let mut replaced = 0;
     loop {
-        let left_before = waiting_files.len();
-        let round = round(db, t, &mut waiting_files).await?;
+        let before = (postponed.files.len(), postponed.sites.len());
+        let round = round(db, t, &mut postponed).await?;
         replaced += round.replaced;
-        if round.compared == 0 && waiting_files.len() == left_before {
+        if round.compared == 0 && (postponed.files.len(), postponed.sites.len()) == before {
             return Ok(replaced);
+        }
+        // A pause can last seconds and a run hours: a site is asked again after each round that
+        // compared something.
+        if round.compared > 0 {
+            postponed.sites.clear();
         }
     }
 }
 
-/// One round; `waiting_files` are the hashes of files left for later, which it skips and adds to.
-async fn round(
-    db: &Database,
-    t: &Transport,
-    waiting_files: &mut std::collections::HashSet<String>,
-) -> Result<Round> {
+/// One round; it skips what is `postponed` and adds to it.
+async fn round(db: &Database, t: &Transport, postponed: &mut Postponed) -> Result<Round> {
     let _round = ROUND.lock().await;
-    let sites = boorus::sites(db).await?;
+    let mut sites = boorus::sites(db).await?;
+    sites.retain(|s| !postponed.sites.contains(&s.id));
     let lookup = sites.clone();
-    let skipped = waiting_files.clone();
+    let skipped = postponed.files.clone();
     let waiting = db
         .background_read(move |c| {
             if !enabled(c)? {
@@ -1125,14 +1133,12 @@ async fn round(
         })
         .await?;
     let (mut compared, mut replaced) = (0, 0);
-    // Sites that did not answer or asked for a pause; their posts wait for a later round.
-    let mut resting = std::collections::HashSet::new();
     for (local, candidates) in waiting {
         for candidate in candidates {
             let Some(site) = sites
                 .iter()
                 .find(|s| s.enabled && provider(s) == candidate.provider)
-                .filter(|s| !resting.contains(&s.id))
+                .filter(|s| !postponed.sites.contains(&s.id))
             else {
                 continue;
             };
@@ -1151,7 +1157,7 @@ async fn round(
                     if !on_unmetered() {
                         live(|l| l.waiting_wifi = true);
                     }
-                    waiting_files.insert(local.sha.clone());
+                    postponed.files.insert(local.sha.clone());
                     continue;
                 }
                 Err(error) => {
@@ -1160,7 +1166,7 @@ async fn round(
                         site.id
                     );
                     if crate::booru_http::site_unavailable(&error) {
-                        resting.insert(site.id.clone());
+                        postponed.sites.insert(site.id.clone());
                         continue;
                     }
                     (Outcome::Failed, None)

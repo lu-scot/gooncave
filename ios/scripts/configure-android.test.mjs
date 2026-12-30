@@ -26,6 +26,8 @@ test('regeneration updates the verifier without duplicating it or silently losin
   const generated = readFileSync(manifest, 'utf8');
   assert.equal(generated.match(/\.SyncJob/g)?.length, 1);
   assert.equal(generated.match(/\.ReceiveActivity/g)?.length, 1);
+  // Without it a rotation restarts the activity mid-copy and offers the same import again.
+  assert.match(generated, /\.ReceiveActivity"[^>]*android:configChanges="[^"]*orientation[^"]*screenSize/);
   assert.doesNotMatch(generated, /MANAGE_EXTERNAL_STORAGE|READ_MEDIA|READ_EXTERNAL_STORAGE/);
   const output = readFileSync(build, 'utf8');
   for (const host of ['127.0.0.1', 'tauri.localhost']) {

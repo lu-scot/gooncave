@@ -7,7 +7,7 @@
 // Enter and a removed chip search straight away.
 export const TAG_SEARCH_DELAY_MS = 1000;
 
-export type ActiveTagTerm = {
+type ActiveTagTerm = {
   /** The term with its `~` or `-` stripped, which is what to look up. */
   query: string;
   /** The prefix to put back when the suggestion is inserted. */

@@ -5,7 +5,7 @@ import { create } from 'zustand';
 import { isAndroidApp, isIos } from '@/lib/platform';
 import { logDeveloper } from '@/lib/windowErrorLog';
 
-export type Biometry = 'faceID' | 'touchID' | 'biometric' | 'none';
+type Biometry = 'faceID' | 'touchID' | 'biometric' | 'none';
 
 const stateSchema = z.object({
   code: z.boolean(),
