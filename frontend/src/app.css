@@ -37,14 +37,8 @@
   .btn-sm {
     @apply h-8 px-3 text-xs;
   }
-  .btn-lg {
-    @apply h-10 px-6;
-  }
   .btn-primary {
     @apply bg-primary text-primary-foreground hover:bg-primary/90;
-  }
-  .btn-secondary {
-    @apply bg-secondary text-secondary-foreground hover:bg-secondary/80;
   }
   .btn-success {
     @apply bg-success text-success-foreground hover:bg-success/90;
@@ -52,44 +46,14 @@
   .btn-danger {
     @apply bg-destructive text-destructive-foreground hover:bg-destructive/90;
   }
-  .btn-warning {
-    @apply bg-warning text-warning-foreground hover:bg-warning/90;
-  }
-  .btn-info {
-    @apply bg-primary text-primary-foreground hover:bg-primary/90;
-  }
-  .btn-light {
-    @apply bg-secondary text-secondary-foreground hover:bg-secondary/80;
-  }
-  .btn-dark {
-    @apply bg-background text-foreground hover:bg-background/90;
-  }
   .btn-link {
     @apply text-primary underline-offset-4 hover:underline bg-transparent border-0 h-auto p-0;
-  }
-  .btn-outline-primary {
-    @apply border border-primary text-primary hover:bg-primary hover:text-primary-foreground;
-  }
-  .btn-outline-secondary {
-    @apply border border-input text-foreground hover:bg-accent hover:text-accent-foreground;
-  }
-  .btn-outline-success {
-    @apply border border-success text-success hover:bg-success hover:text-success-foreground;
   }
   .btn-outline-danger {
     @apply border border-destructive text-destructive hover:bg-destructive hover:text-destructive-foreground;
   }
-  .btn-outline-warning {
-    @apply border border-warning text-warning hover:bg-warning hover:text-warning-foreground;
-  }
-  .btn-outline-info {
-    @apply border border-primary text-primary hover:bg-primary hover:text-primary-foreground;
-  }
   .btn-outline-light {
     @apply border border-input text-foreground hover:bg-accent hover:text-accent-foreground;
-  }
-  .btn-outline-dark {
-    @apply border border-foreground text-foreground hover:bg-foreground hover:text-background;
   }
   /* Expressive button group: separate segments with tight inner corners
      and pill ends; the chosen segment keeps the shape of its place. */
@@ -119,18 +83,6 @@
   .card-body {
     @apply p-4;
   }
-  .card-header {
-    @apply border-b px-4 py-3 font-medium;
-  }
-  .card-footer {
-    @apply border-t px-4 py-3;
-  }
-  .card-title {
-    @apply text-lg font-semibold leading-none tracking-tight;
-  }
-  .card-text {
-    @apply text-sm leading-relaxed;
-  }
 
   /* Forms */
   .form-control {
@@ -142,9 +94,6 @@
   }
   .form-control-sm {
     @apply h-8 text-xs px-3.5;
-  }
-  .form-control-lg {
-    @apply h-10 text-base px-4;
   }
   textarea.form-control {
     @apply h-auto min-h-[80px] py-2 rounded-2xl;
@@ -183,152 +132,18 @@
   .row > [class*=' col'] {
     @apply px-2;
   }
-  .col {
-    @apply flex-1 min-w-0;
-  }
-  .col-auto {
-    @apply flex-none w-auto;
-  }
-  .col-1 {
-    @apply w-[8.333%];
-  }
-  .col-2 {
-    @apply w-[16.666%];
-  }
-  .col-3 {
-    @apply w-[25%];
-  }
-  .col-4 {
-    @apply w-[33.333%];
-  }
-  .col-5 {
-    @apply w-[41.666%];
-  }
-  .col-6 {
-    @apply w-[50%];
-  }
-  .col-7 {
-    @apply w-[58.333%];
-  }
-  .col-8 {
-    @apply w-[66.666%];
-  }
-  .col-9 {
-    @apply w-[75%];
-  }
-  .col-10 {
-    @apply w-[83.333%];
-  }
-  .col-11 {
-    @apply w-[91.666%];
-  }
   .col-12 {
     @apply w-full;
-  }
-
-  @media (min-width: 768px) {
-    .col-md-1 {
-      @apply w-[8.333%];
-    }
-    .col-md-2 {
-      @apply w-[16.666%];
-    }
-    .col-md-3 {
-      @apply w-[25%];
-    }
-    .col-md-4 {
-      @apply w-[33.333%];
-    }
-    .col-md-5 {
-      @apply w-[41.666%];
-    }
-    .col-md-6 {
-      @apply w-[50%];
-    }
-    .col-md-7 {
-      @apply w-[58.333%];
-    }
-    .col-md-8 {
-      @apply w-[66.666%];
-    }
-    .col-md-9 {
-      @apply w-[75%];
-    }
-    .col-md-10 {
-      @apply w-[83.333%];
-    }
-    .col-md-11 {
-      @apply w-[91.666%];
-    }
-    .col-md-12 {
-      @apply w-full;
-    }
-  }
-  @media (min-width: 1024px) {
-    .col-lg-1 {
-      @apply w-[8.333%];
-    }
-    .col-lg-2 {
-      @apply w-[16.666%];
-    }
-    .col-lg-3 {
-      @apply w-[25%];
-    }
-    .col-lg-4 {
-      @apply w-[33.333%];
-    }
-    .col-lg-5 {
-      @apply w-[41.666%];
-    }
-    .col-lg-6 {
-      @apply w-[50%];
-    }
-    .col-lg-12 {
-      @apply w-full;
-    }
   }
 
   .g-0 {
     @apply gap-0;
   }
-  .g-1 {
-    @apply gap-1;
-  }
   .g-2 {
     @apply gap-2;
   }
-  .g-3 {
-    @apply gap-4;
-  }
   .g-4 {
     @apply gap-6;
-  }
-  .g-5 {
-    @apply gap-12;
-  }
-  .gx-0 {
-    @apply gap-x-0;
-  }
-  .gx-1 {
-    @apply gap-x-1;
-  }
-  .gx-2 {
-    @apply gap-x-2;
-  }
-  .gx-3 {
-    @apply gap-x-4;
-  }
-  .gy-0 {
-    @apply gap-y-0;
-  }
-  .gy-1 {
-    @apply gap-y-1;
-  }
-  .gy-2 {
-    @apply gap-y-2;
-  }
-  .gy-3 {
-    @apply gap-y-4;
   }
 
   /* Badges */
@@ -344,20 +159,11 @@
   .badge.bg-success {
     @apply bg-success text-success-foreground;
   }
-  .badge.bg-danger {
-    @apply bg-destructive text-destructive-foreground;
-  }
   .badge.bg-warning {
     @apply bg-warning text-warning-foreground;
   }
   .badge.bg-info {
     @apply bg-primary text-primary-foreground;
-  }
-  .badge.bg-light {
-    @apply bg-secondary text-secondary-foreground;
-  }
-  .badge.bg-dark {
-    @apply bg-background text-foreground;
   }
 
   /* Alerts */
@@ -382,30 +188,6 @@
   progress.progress::-webkit-progress-bar { @apply bg-secondary; }
   progress.progress::-webkit-progress-value { @apply bg-primary; }
   progress.progress::-moz-progress-bar { @apply bg-primary; }
-  .progress-bar-striped {
-    background-image: linear-gradient(
-      45deg,
-      rgba(255, 255, 255, 0.15) 25%,
-      transparent 25%,
-      transparent 50%,
-      rgba(255, 255, 255, 0.15) 50%,
-      rgba(255, 255, 255, 0.15) 75%,
-      transparent 75%,
-      transparent
-    );
-    background-size: 1rem 1rem;
-  }
-  .progress-bar-animated {
-    animation: progress-bar-stripes 1s linear infinite;
-  }
-  @keyframes progress-bar-stripes {
-    from {
-      background-position: 1rem 0;
-    }
-    to {
-      background-position: 0 0;
-    }
-  }
 
   /* Tables */
   .table {
@@ -413,18 +195,6 @@
   }
   .table > :not(caption) > * > * {
     @apply px-2 py-2 border-b border-border;
-  }
-  .table-sm > :not(caption) > * > * {
-    @apply px-1 py-1;
-  }
-  .table-borderless > :not(caption) > * > * {
-    @apply border-0;
-  }
-  .table-responsive {
-    @apply relative w-full overflow-x-auto;
-  }
-  .table-dark {
-    @apply text-foreground;
   }
 
   /* List group */
@@ -2482,11 +2252,6 @@ html.panel-over-keyboard #root {
 
 /* The wrapper is what the dropdown anchors to, so it has to carry the
    input's own flex sizing rather than shrink to the text. */
-/* Matches the folder picker's own width cap rather than an inline px. */
-.tag-alias-input {
-  max-width: 200px;
-}
-
 .gallery-tag-search {
   position: relative;
   display: flex;
@@ -2618,11 +2383,6 @@ html.panel-over-keyboard #root {
   overflow-wrap: anywhere;
 }
 
-.settings-section-flat {
-  padding-left: 1rem;
-  padding-right: 1rem;
-}
-
 .settings-section-card,
 .content-shell-card {
   background: transparent !important;
@@ -2646,11 +2406,6 @@ html.panel-over-keyboard #root {
   padding-top: 0;
   padding-left: 0;
   padding-right: 0;
-}
-
-.file-detail-page {
-  min-height: 100vh;
-  background: hsl(var(--page-background));
 }
 
 .file-detail-frame {
@@ -2775,24 +2530,9 @@ html.panel-over-keyboard #root {
   background: hsl(var(--page-background));
 }
 
-.file-detail-preview-label {
-  color: hsl(var(--foreground) / 0.58);
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  font-size: 0.72rem;
-  font-weight: 600;
-}
-
 .file-detail-preview-body {
   padding-top: 1rem;
   padding-bottom: 2rem;
-}
-
-.file-detail-preview-name {
-  color: hsl(var(--foreground));
-  font-weight: 600;
-  margin-bottom: 0.35rem;
-  overflow-wrap: anywhere;
 }
 
 /* The app's page inset lives on .page-chrome, which the detail view sits
@@ -2804,10 +2544,6 @@ html.panel-over-keyboard #root {
   background: hsl(var(--page-background));
   width: 100%;
   @apply px-4;
-}
-
-.file-detail-scroll {
-  background: hsl(var(--page-background));
 }
 
 .file-detail-media-wrap {
@@ -3271,80 +3007,6 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
   .file-detail-panel
   .file-detail-fullscreen-btn {
   display: none;
-}
-
-.file-detail-back-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  background: none;
-  border: none;
-  color: hsl(var(--accent-link));
-  font-size: 0.9rem;
-  cursor: pointer;
-  padding: 0.25rem 0.5rem;
-  border-radius: 0.3rem;
-  transition: background 0.15s ease;
-}
-
-@media (hover: hover) {
-  .file-detail-back-btn:hover {
-    background: hsl(var(--foreground) / 0.08);
-  }
-}
-
-.file-detail-back-icon {
-  width: 1rem;
-  height: 1rem;
-}
-
-.duplicate-pair {
-  background: hsl(var(--surface-card-raised) / 0.6);
-}
-
-.duplicate-card {
-  border: 1px solid hsl(var(--foreground) / 0.15);
-  border-radius: 0.6rem;
-  background: hsl(var(--surface-card-raised));
-  padding: 0.75rem;
-  display: flex;
-  flex-direction: column;
-  gap: 0.5rem;
-  height: 100%;
-}
-
-.duplicate-card.is-suggested {
-  border-color: rgba(46, 204, 113, 0.6);
-  box-shadow: 0 0 0 1px rgba(46, 204, 113, 0.15);
-}
-
-.duplicate-thumb {
-  width: 100%;
-  aspect-ratio: 4 / 3;
-  border-radius: 0.5rem;
-  background: hsl(var(--surface-media));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  overflow: hidden;
-}
-
-.duplicate-thumb img {
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
-}
-
-.duplicate-suggested-badge {
-  font-size: 0.65rem;
-}
-
-.duplicate-suggested-reason {
-  font-size: 0.75rem;
-}
-
-.duplicate-path {
-  word-break: break-all;
 }
 
 .file-detail-nav {
@@ -4267,13 +3929,6 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
   cursor: pointer;
 }
 
-/* How many stored tags an alias merged into this pill. Removing it takes
-   all of them, so the pill has to admit it holds more than one. */
-.file-detail-edit-tags-icon {
-  width: 1rem;
-  height: 1rem;
-}
-
 /* Editing is on: the pencil is tinted with the accent, lighter than a filled chip. */
 .file-detail-edit-tags-button.is-active,
 .file-detail-edit-tags-button.is-active:hover {
@@ -4335,15 +3990,6 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
 .credential-card {
   width: 100%;
   max-width: 400px;
-}
-
-.favorites-configured-divider {
-  margin: 1.25rem 0;
-  width: 100%;
-  display: block;
-  border: 0;
-  border-top: 1px solid hsl(var(--foreground) / 0.24);
-  opacity: 1;
 }
 
 /* Whether a site reads, changes favorites and signs in: a chip in the list of sites, an icon on
@@ -4450,10 +4096,6 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
   min-height: 2.75rem;
 }
 
-.favorites-site-switch.favorites-site-switch--tight {
-  min-height: 0;
-}
-
 .favorites-site-switch .form-check-label {
   line-height: 1.25;
 }
@@ -4538,20 +4180,7 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
   background: hsl(var(--primary-foreground));
 }
 
-.favorites-site-toggle-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 0.5rem;
-}
-
-.favorites-site-toggle-col {
-  min-width: 0;
-}
-
 @media (min-width: 768px) {
-  .favorites-site-toggle-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
 
   .pool-head-action {
     width: auto;
@@ -5481,13 +5110,13 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
    fill; an unchosen control is a quieter container colour than the chosen
    one, which takes the accent. Groups of rows sit on the section panel.
    The colours come from the tokens in index.css. */
-:root :is(.btn-outline-light, .btn-outline-secondary) {
+:root .btn-outline-light {
   border-color: hsl(var(--muted));
   background: hsl(var(--muted));
 }
 
 @media (hover: hover) {
-  :root :is(.btn-outline-light, .btn-outline-secondary):hover {
+  :root .btn-outline-light:hover {
     border-color: hsl(var(--secondary));
     background: hsl(var(--secondary));
     color: hsl(var(--secondary-foreground));
@@ -5559,28 +5188,13 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
   --tonal: var(--destructive);
 }
 
-:root .btn-outline-warning {
-  --tonal: var(--warning);
-}
-
-:root .btn-outline-primary,
-:root .btn-outline-info {
-  --tonal: var(--primary);
-}
-
-:root .btn-outline-success {
-  --tonal: var(--success);
-}
-
-:root
-  :is(.btn-outline-danger, .btn-outline-warning, .btn-outline-primary, .btn-outline-info, .btn-outline-success) {
+:root .btn-outline-danger {
   border-color: transparent;
   background: hsl(var(--tonal) / 0.16);
 }
 
 @media (hover: hover) {
-  :root
-    :is(.btn-outline-danger, .btn-outline-warning, .btn-outline-primary, .btn-outline-info, .btn-outline-success):hover {
+  :root .btn-outline-danger:hover {
     background: hsl(var(--tonal) / 0.3);
     color: hsl(var(--tonal));
   }
@@ -5598,11 +5212,6 @@ body:has(> .phone-actions) .file-detail-frame.is-fullscreen .video-controls {
 /* A one-line box (a saved login) keeps less height than a full panel. */
 :root .rounded.border.border-secondary.credential-card {
   padding: 0.75rem 0.75rem 0.75rem 1.25rem;
-}
-
-:root .duplicate-card {
-  border-color: hsl(var(--section));
-  background: hsl(var(--section));
 }
 
 :root .floating-capsule {

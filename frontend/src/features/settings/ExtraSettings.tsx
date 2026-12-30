@@ -359,7 +359,7 @@ export function ExtraSettings({
               Maximum grid columns
             </label>
             <span className="block text-muted-foreground text-xs">
-              Columns in Explore and Gallery on wide screens.
+              Columns in Explore and Library on wide screens.
             </span>
           </span>
           <select

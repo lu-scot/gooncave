@@ -57,25 +57,27 @@ export function useActivity(allowed: boolean | null) {
       busy = true;
       window.clearTimeout(timer);
       const midnight = new Date().setUTCHours(24, 0, 0, 0);
+      // A failed report is tried again like a pending one.
+      let status: z.infer<typeof result> = 'pending';
       try {
         const response = await apiFetch(`${API_BASE}/activity`, {
           method: 'POST', headers: jsonHeaders, body: 'true', signal: controller.signal
         });
-        const status = result.parse(await handle<unknown>(response));
-        if (controller.signal.aborted || status === 'disabled' || status === 'unconfigured') return;
-        const now = Date.now();
-        const cleanup = new Date(now).setUTCHours(0, AFTER_CLEANUP_MINUTE, 0, 0);
-        const retryAt = Math.max(now + RETRY_MS, cleanup);
-        if (status === 'pending' && retries < MAX_RETRIES && retryAt < midnight) {
-          retries++;
-          timer = window.setTimeout(start, retryAt - now);
-        } else {
-          timer = window.setTimeout(resume, Math.max(0, midnight - now));
-        }
+        status = result.parse(await handle<unknown>(response));
       } catch (error) {
         if (!controller.signal.aborted) console.warn('Daily statistics unavailable', error);
       } finally {
         busy = false;
+      }
+      if (controller.signal.aborted || status === 'disabled' || status === 'unconfigured') return;
+      const now = Date.now();
+      const cleanup = new Date(now).setUTCHours(0, AFTER_CLEANUP_MINUTE, 0, 0);
+      const retryAt = Math.max(now + RETRY_MS, cleanup);
+      if (status === 'pending' && retries < MAX_RETRIES && retryAt < midnight) {
+        retries++;
+        timer = window.setTimeout(start, retryAt - now);
+      } else {
+        timer = window.setTimeout(resume, Math.max(0, midnight - now));
       }
     };
     const start = () => void report();

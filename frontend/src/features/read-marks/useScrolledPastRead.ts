@@ -8,7 +8,7 @@ import { queueRead, type ReadScope } from './readQueue';
  * with the virtualised gallery grid, which applies the same rule from the
  * virtualizer's own measurements instead of an observer.
  */
-export const ROWS_BEHIND = 2;
+const ROWS_BEHIND = 2;
 /** Used before the grid has laid out; matches the grid's minimum column width. */
 const FALLBACK_ROW_HEIGHT = 220;
 

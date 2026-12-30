@@ -23,7 +23,7 @@ pub(super) async fn tag(
         "IMAGE" => crate::media::MediaKind::Image,
         _ => {
             return Err(Error::Invalid(
-                "This media type cannot be tagged. Add tags by hand in Gallery.".into(),
+                "This media type cannot be tagged. Add tags by hand in the Library.".into(),
             ))
         }
     };
@@ -137,7 +137,7 @@ pub(super) async fn process(db: &Database, generation: u64) -> Result<()> {
                     .file_name()
                     .and_then(|n| n.to_str())
                     .unwrap_or("this file");
-                last_error = Some(format!("Could not tag {name}. {error} Check the file in Gallery, then turn tagging off and on to retry."));
+                last_error = Some(format!("Could not tag {name}. {error} Check the file in the Library, then turn tagging off and on to retry."));
                 failed.push(file.id);
             }
         }

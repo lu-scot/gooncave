@@ -20,7 +20,7 @@ const sonnerColumn = (width: number) =>
  * the toasts' column count: a toast on the left of a wide window stays low beside the buttons on
  * the right.
  */
-export function measureToastFloor(): number {
+function measureToastFloor(): number {
   const height = window.innerHeight;
   const shown = [...document.querySelectorAll(TOASTS)]
     .map((element) => element.getBoundingClientRect())

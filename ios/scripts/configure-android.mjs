@@ -24,7 +24,7 @@ if (!configured.includes('.SyncJob')) {
 }
 if (!configured.includes('.ReceiveActivity')) {
   configured = configured.replace('</application>', `
-        <activity android:name=".ReceiveActivity" android:exported="true">
+        <activity android:name=".ReceiveActivity" android:exported="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|locale|layoutDirection|fontScale">
             <intent-filter>
                 <action android:name="android.intent.action.SEND"/>
                 <action android:name="android.intent.action.SEND_MULTIPLE"/>

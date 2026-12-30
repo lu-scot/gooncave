@@ -31,7 +31,7 @@ export const originalsSchema = z.object({
   })
 });
 export type Originals = z.infer<typeof originalsSchema>;
-export const sizeSchema = z.object({ files: z.number().int().nonnegative(), bytes: z.number().nonnegative() });
+const sizeSchema = z.object({ files: z.number().int().nonnegative(), bytes: z.number().nonnegative() });
 export const keepPreviewSchema = z.object({ download: sizeSchema, free: sizeSchema, staying: sizeSchema });
 export type KeepPreview = z.infer<typeof keepPreviewSchema>;
 export const trashSettingsSchema = z.object({ enabled: z.boolean(), days: z.number().int().positive() });
@@ -200,7 +200,7 @@ export type ExtraSettings = {
 
 /** The sizes the cache can be limited to, in GB, smallest first; 0 means no limit. */
 export const CACHE_LIMITS_GB = [1, 3, 5, 10, 0] as const;
-export type CacheLimitGb = (typeof CACHE_LIMITS_GB)[number];
+type CacheLimitGb = (typeof CACHE_LIMITS_GB)[number];
 
 /**
  * Mirrors the backend defaults, used while the real settings are still in
@@ -248,7 +248,7 @@ export type SubscriptionTargets = {
 };
 
 /** A FurAffinity account whose watchlist could not be synced with the artists. */
-export type ArtistSyncError = {
+type ArtistSyncError = {
   siteId: string;
   siteName: string;
   error: string;
@@ -295,7 +295,7 @@ export type DuplicateGroup = {
   files: DuplicateFile[];
 };
 
-export type DuplicateScanStats = {
+type DuplicateScanStats = {
   totalFiles: number;
   eligibleFiles: number;
   comparedFiles: number;
@@ -304,12 +304,12 @@ export type DuplicateScanStats = {
   pixelThreshold: number;
 };
 
-export type DuplicateScanResult = {
+type DuplicateScanResult = {
   groups: DuplicateGroup[];
   stats: DuplicateScanStats;
 };
 
-export type DuplicateScanProgress = {
+type DuplicateScanProgress = {
   phase: 'preparing' | 'exact-hash' | 'phash' | 'signature' | 'done';
   processed: number;
   total: number;
@@ -336,7 +336,7 @@ export type DuplicateSettings = {
   preferredProviders: string[];
 };
 
-export type DuplicatePolicyAction = {
+type DuplicatePolicyAction = {
   id: string;
   groupKey: string;
   kind: 'add_favorite' | 'confirm_favorite' | 'remove_favorite' | 'reuse_file' | 'delete_file' | 'attention';
@@ -442,7 +442,7 @@ export type BooruCredentialSchema =
   | 'token'
   | 'none';
 
-export type BooruEngineCapabilities = {
+type BooruEngineCapabilities = {
   favorites: boolean;
   tags: boolean;
   sourceMatch: boolean;
@@ -502,17 +502,17 @@ export type SiteAccess = {
   login: SiteAccessState | null;
 };
 
-export type BooruDetectionAttemptStatus =
+type BooruDetectionAttemptStatus =
   'matched' | 'no-match' | 'http-error' | 'network-error' | 'timeout';
 
-export type BooruDetectionAttempt = {
+type BooruDetectionAttempt = {
   engine: BooruEngineType;
   status: BooruDetectionAttemptStatus;
   httpStatus?: number;
   error?: string;
 };
 
-export type BooruDetectionSample = {
+type BooruDetectionSample = {
   postId: string;
   thumbUrl: string | null;
   postUrl: string;
@@ -597,7 +597,7 @@ export type FavoriteSourceLink = {
 
 export type FileTagRefreshStatus = 'queued' | 'running' | 'done' | 'error';
 
-export type FileTagRefreshJob = {
+type FileTagRefreshJob = {
   id: string;
   fileId: string;
   status: FileTagRefreshStatus;
@@ -805,7 +805,7 @@ export type FileStarResponse = {
   stars: number;
   nextStarAt: string | null;
 };
-export type FavoriteSyncResult = {
+type FavoriteSyncResult = {
   provider: string;
   siteName: string;
   fetched: number;
@@ -814,7 +814,7 @@ export type FavoriteSyncResult = {
   skipped: number;
   errors: string[];
 };
-export type FavoriteSyncProgress = {
+type FavoriteSyncProgress = {
   provider: string;
   siteName: string;
   stage: 'idle' | 'fetching' | 'downloading' | 'deleting' | 'done' | 'error';

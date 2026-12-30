@@ -1,6 +1,6 @@
 import type { PoolPage } from '@/api';
 
-export type PoolSnapshot = {
+type PoolSnapshot = {
   siteId: string;
   poolId: string;
   pages: PoolPage[];

@@ -16,7 +16,7 @@ const normalizeComparablePath = (value: string): string => {
 // Public types
 // ---------------------------------------------------------------------------
 
-export type FoldersControllerInput = {
+type FoldersControllerInput = {
   authUser: DeviceProfile | null;
   libraryRoot: string;
 };

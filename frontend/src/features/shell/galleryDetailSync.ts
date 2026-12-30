@@ -10,7 +10,7 @@
  * moved since the last pass wins, and only the *other* side is touched, so a
  * change can never bounce back.
  */
-export type DetailUrlSyncInput = {
+type DetailUrlSyncInput = {
   urlFileId?: string;
   previousUrlFileId?: string;
   selectedFileId?: string;
@@ -23,7 +23,7 @@ export type DetailUrlSyncInput = {
   exitedFullscreen?: boolean;
 };
 
-export type DetailUrlSyncAction =
+type DetailUrlSyncAction =
   /** URL gained a file (link, forward, direct load) — open it. */
   | { type: 'open'; fileId: string }
   /** URL lost its file (back button) — drop the selection. */

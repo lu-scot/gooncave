@@ -43,7 +43,7 @@ const emptySourceProgress: SourceProgress = {
   queued: 0
 };
 
-export type SourceFavoritesControllerInput = {
+type SourceFavoritesControllerInput = {
   authUser: DeviceProfile | null;
   onFileSources: boolean;
 };

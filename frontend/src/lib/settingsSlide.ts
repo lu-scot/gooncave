@@ -5,7 +5,7 @@ import { isSwipeBackRunning } from '@/lib/edgeSwipeBack';
 
 type TabLocation = { pathname: string };
 
-export type SlideDirection = 'push' | 'pop';
+type SlideDirection = 'push' | 'pop';
 
 const SETTINGS_ROUTE = '/app/settings';
 /**

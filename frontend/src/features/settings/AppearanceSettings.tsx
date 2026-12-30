@@ -149,7 +149,7 @@ function QuickActionPicker({ page, label }: (typeof QUICK_PAGES)[number]) {
       ) : null}
       {page === 'file' && chosen === 'vote' && loaded && !starsEnabled ? (
         <p className="appearance-group-description mb-0">
-          Gallery stars are off, so no button shows here.{' '}
+          Library stars are off, so no button shows here.{' '}
           <Link to="/app/settings/extra">Open Extra to turn it on</Link>.
         </p>
       ) : null}

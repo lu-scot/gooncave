@@ -70,6 +70,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.version != '' && needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     environment: android-release
     defaults:
       run:

@@ -33,6 +33,7 @@ async fn history_mixes_posts_with_opened_files_but_not_files_only_marked_read() 
         .unwrap();
     assert_eq!(first["posts"][0]["remoteId"], "here");
     assert_eq!(first["posts"][0]["siteId"], LIBRARY_SITE);
+    assert_eq!(first["posts"][0]["siteName"], "Library");
     assert_eq!(first["posts"][0]["libraryLocation"], "LOCAL");
 
     let cursor = first["nextCursor"].as_str().unwrap().to_owned();

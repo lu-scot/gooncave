@@ -24,7 +24,7 @@ export const DETAIL_SECTIONS = [
   { id: 'info', label: 'File info' }
 ] as const;
 
-export type DetailSection = (typeof DETAIL_SECTIONS)[number]['id'];
+type DetailSection = (typeof DETAIL_SECTIONS)[number]['id'];
 
 export type QuickPage = keyof typeof QUICK_ACTIONS;
 export type QuickAction = (typeof QUICK_ACTIONS)[QuickPage][number];

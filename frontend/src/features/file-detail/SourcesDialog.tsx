@@ -91,7 +91,7 @@ export function SiteLogo({
   );
 }
 
-export type SourceCard = {
+type SourceCard = {
   key: string;
   url: string;
   /** What found the link: a favourite, or the scan provider. */

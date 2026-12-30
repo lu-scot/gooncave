@@ -27,7 +27,7 @@ class ReceiveActivity : Activity() {
             Intent.ACTION_SEND_MULTIPLE -> intent.getParcelableArrayListExtra<Uri>(Intent.EXTRA_STREAM).orEmpty()
             else -> emptyList()
         }
-        if (items.isEmpty() || items.any { it.scheme != "content" || it.authority == "$packageName.fileprovider" }) {
+        if (items.isEmpty() || items.any { !Imports.foreign(it) }) {
             finish()
             return
         }

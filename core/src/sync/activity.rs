@@ -51,7 +51,7 @@ fn pending(c: &Connection, job: &Job, day: &str) -> Result<Value> {
     if read_setting(c, CONSENT, &Value::Null)? != true {
         return Ok(json!("disabled"));
     }
-    let linked = connection(c)?.is_some();
+    let linked = connected(c)?;
     if linked && !job.snapshot()["lastSyncAt"].is_string() {
         return Ok(json!("pending"));
     }

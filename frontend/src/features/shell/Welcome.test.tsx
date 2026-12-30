@@ -168,3 +168,22 @@ it('counts a visible app on the next UTC day and retries after cleanup', async (
     vi.useRealTimers();
   }
 });
+
+it('tries a failed report again, then on the next UTC day', async () => {
+  vi.useFakeTimers();
+  vi.setSystemTime(new Date('2026-12-25T23:00:00Z'));
+  try {
+    vi.stubEnv('DEV', false);
+    vi.spyOn(navigator, 'webdriver', 'get').mockReturnValue(false);
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fetch = vi.fn().mockRejectedValue(new Error('offline'));
+    vi.stubGlobal('fetch', fetch);
+    render(true);
+    await vi.advanceTimersByTimeAsync(180_000);
+    expect(fetch).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(3_420_000);
+    expect(fetch).toHaveBeenCalledTimes(4);
+  } finally {
+    vi.useRealTimers();
+  }
+});

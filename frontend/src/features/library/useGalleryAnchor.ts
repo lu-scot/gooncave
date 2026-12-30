@@ -9,7 +9,7 @@ import { GALLERY_SCROLL_KEY, seedListPlace } from '@/features/shell/windowScroll
 // list holds very deep, or in another order, must not load the whole library.
 const MAX_SEARCHED_FILES = 5000;
 
-export type GalleryAnchor = {
+type GalleryAnchor = {
   /** The file the reader was on, then the ones after it, in the old order. */
   after: string[];
   /** The ones before it, nearest first: used when nothing after it is left. */
