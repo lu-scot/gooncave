@@ -80,7 +80,7 @@ async fn short_sync_stops_at_the_first_page_already_in_the_library() {
     let requests = std::sync::Arc::new(AtomicUsize::new(0));
     let counter = requests.clone();
     let app = axum::Router::new().route(
-            "/posts.json",
+            "/favorites.json",
             axum::routing::get(move || {
                 counter.fetch_add(1, Ordering::SeqCst);
                 // A full page, so a full sync would read the next one.
@@ -138,12 +138,9 @@ async fn short_sync_stops_after_a_page_that_adds_nothing_new() {
     let requests = std::sync::Arc::new(AtomicUsize::new(0));
     let counter = requests.clone();
     let app = axum::Router::new().route(
-            "/posts.json",
-            axum::routing::get(move |query: axum::extract::RawQuery| {
-                // Favorites pages ask for `fav:`; lookups of single posts do not.
-                if query.0.unwrap_or_default().contains("fav%3A") {
-                    counter.fetch_add(1, Ordering::SeqCst);
-                }
+            "/favorites.json",
+            axum::routing::get(move || {
+                counter.fetch_add(1, Ordering::SeqCst);
                 // A full page, so a full sync would read the next one.
                 let posts = (1..=remote::PAGE_SIZE)
                     .map(|id| json!({"id":id,"file":{"url":null},"tags":{},"pools":[],"relationships":{}}))
@@ -186,7 +183,7 @@ async fn short_sync_stops_after_a_page_that_adds_nothing_new() {
 async fn sync_does_not_restore_a_favorite_removed_after_its_page_was_fetched() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
-    let app=axum::Router::new().route("/posts.json",axum::routing::get(||async{Json(json!({"posts":[{"id":7,"file":{"url":null},"tags":{},"pools":[],"relationships":{}}]}))}));
+    let app=axum::Router::new().route("/favorites.json",axum::routing::get(||async{Json(json!({"posts":[{"id":7,"file":{"url":null},"tags":{},"pools":[],"relationships":{}}]}))}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let site = Site {
         id: "fixture".into(),
@@ -229,7 +226,7 @@ async fn a_removed_favorite_whose_file_stays_can_be_removed_again_or_favorited_o
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
     let app = axum::Router::new()
             .route(
-                "/posts.json",
+                "/favorites.json",
                 axum::routing::get(|| async {
                     Json(json!({"posts":[{"id":7,"file":{"url":null},"tags":{},"pools":[],"relationships":{}}]}))
                 }),
@@ -316,7 +313,7 @@ async fn a_favorite_that_can_never_be_saved_does_not_stop_removals() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
     // Post 7 has no file, as a deleted post or one the site keeps to itself.
-    let app=axum::Router::new().route("/posts.json",axum::routing::get(||async{Json(json!({"posts":[{"id":7,"file":{"url":null},"tags":{},"pools":[],"relationships":{}}]}))}));
+    let app=axum::Router::new().route("/favorites.json",axum::routing::get(||async{Json(json!({"posts":[{"id":7,"file":{"url":null},"tags":{},"pools":[],"relationships":{}}]}))}));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let site = Site {
         id: "fixture".into(),
@@ -358,7 +355,7 @@ async fn sync_follows_choices_another_device_made_after_its_page_was_fetched() {
     let worker = db.clone();
     // The choices arrive while the site answers: 7 was removed, 8 favorited.
     let app = axum::Router::new().route(
-            "/posts.json",
+            "/favorites.json",
             axum::routing::get(move || async move {
                 worker
                     .call(|c| {
@@ -424,7 +421,7 @@ async fn sync_keeps_favorites_added_after_its_remote_snapshot() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
     let app = axum::Router::new().route(
-        "/posts.json",
+        "/favorites.json",
         axum::routing::get(|| async { Json(json!({"posts":[]})) }),
     );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -668,7 +665,7 @@ async fn a_favorite_hidden_by_a_removal_between_two_pages_is_not_removed() {
     // Post 1 is unfavorited on the site after the first page is read, so 51 moves to page 1
     // and the second page starts at 52.
     let app = axum::Router::new().route(
-        "/posts.json",
+        "/favorites.json",
         axum::routing::get(
             move |axum::extract::Query(q): axum::extract::Query<HashMap<String, String>>| {
                 let first = asked.fetch_add(1, Ordering::SeqCst) == 0;
@@ -767,14 +764,13 @@ async fn held_download(
     let picture = picture.into_inner();
     let single = post.clone();
     let app = axum::Router::new()
-        .route("/favorites.json", post_route())
+        .route(
+            "/favorites.json",
+            post_route().get(move || async move { Json(json!({ "posts": [post] })) }),
+        )
         .route(
             "/posts/{id}",
             get(move || async move { Json(json!({ "post": single })) }),
-        )
-        .route(
-            "/posts.json",
-            get(move || async move { Json(json!({ "posts": [post] })) }),
         )
         .route(
             "/file.png",
@@ -1048,7 +1044,7 @@ async fn missing_after_full_syncs(listings: Vec<Value>, syncs: usize) -> (Vec<St
     use std::sync::atomic::{AtomicUsize, Ordering};
     let asked = std::sync::Arc::new(AtomicUsize::new(0));
     let app = axum::Router::new().route(
-        "/posts.json",
+        "/favorites.json",
         axum::routing::get(move || {
             let n = asked.fetch_add(1, Ordering::SeqCst).min(listings.len() - 1);
             let answer = listings[n].clone();
@@ -1174,4 +1170,156 @@ async fn a_gelbooru_page_whose_posts_were_all_deleted_does_not_end_the_list() {
     let (missing, listed) = missing_after(app, "gelbooru", 1).await;
     assert_eq!(missing, ["2"]);
     assert!(listed);
+}
+
+/// Library files under Newest after e621 lists the favorites `listed`, last added first. The
+/// first `saved` of them come from a sync that stopped there, and `between` then changes the
+/// library.
+async fn newest_after_sync(
+    listed: [usize; 4],
+    saved: usize,
+    between: fn(&rusqlite::Connection),
+) -> Vec<String> {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    library::scan(&db).await.unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let posts = |ids: &[usize]| {
+        ids.iter().map(|id| json!({"id":id,"file":{"url":format!("{base}/file/{id}.png"),"ext":"png"},"tags":{},"pools":[],"relationships":{}})).collect::<Vec<_>>()
+    };
+    let pages = [posts(&listed[..saved]), posts(&listed)];
+    let asked = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let app = axum::Router::new()
+        .route(
+            "/favorites.json",
+            get(move || {
+                let page = pages[asked
+                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                    .min(1)]
+                .clone();
+                async move { Json(page) }
+            }),
+        )
+        .route(
+            "/file/{name}",
+            get(
+                |axum::extract::Path(name): axum::extract::Path<String>| async move {
+                    // A different picture for each post: equal ones would be one content.
+                    let shade = name.trim_end_matches(".png").parse::<u8>().unwrap() * 20;
+                    let mut png = std::io::Cursor::new(Vec::new());
+                    image::DynamicImage::ImageRgb8(image::RgbImage::from_pixel(
+                        64,
+                        64,
+                        image::Rgb([shade; 3]),
+                    ))
+                    .write_to(&mut png, image::ImageFormat::Png)
+                    .unwrap();
+                    png.into_inner()
+                },
+            ),
+        );
+    let seeded = base.clone();
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    db.call(move |c| {
+        c.execute(&format!("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,username,api_key,is_preset,enabled,sort_order,created_at,updated_at) VALUES ('fixture',?1,'Fixture','e621',?2,'fake-user','fake-key',0,1,0,{NOW},{NOW})"), params![OWNER_ID, seeded])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let site = boorus::site(&db, "fixture".into()).await.unwrap().unwrap();
+    let t = Transport {
+        allow_loopback: true,
+    };
+    let mode = Mode::Full {
+        delete_missing: false,
+    };
+    sync_site(&db, &t, &site, mode, &mut progress(&site))
+        .await
+        .unwrap();
+    db.call(move |c| {
+        between(c);
+        Ok(())
+    })
+    .await
+    .unwrap();
+    sync_site(&db, &t, &site, mode, &mut progress(&site))
+        .await
+        .unwrap();
+    server.abort();
+    db.call(|c| {
+        let mut s = c.prepare("SELECT fav.remote_id FROM files f JOIN favorite_items fav ON fav.file_path=f.path ORDER BY f.gallery_at DESC, f.sha256 DESC")?;
+        let ids = s.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(ids)
+    })
+    .await
+    .unwrap()
+}
+#[tokio::test]
+async fn newest_shows_synced_favorites_in_the_order_the_site_lists_them() {
+    if !allows_local_sites(
+        "favorites::tests::newest_shows_synced_favorites_in_the_order_the_site_lists_them",
+    ) {
+        return;
+    }
+    assert_eq!(
+        newest_after_sync([3, 9, 1, 5], 4, |_| ()).await,
+        ["3", "9", "1", "5"]
+    );
+}
+#[tokio::test]
+async fn favorites_saved_after_an_interrupted_sync_stay_below_the_newer_ones() {
+    if !allows_local_sites(
+        "favorites::tests::favorites_saved_after_an_interrupted_sync_stay_below_the_newer_ones",
+    ) {
+        return;
+    }
+    assert_eq!(
+        newest_after_sync([3, 9, 1, 5], 2, |_| ()).await,
+        ["3", "9", "1", "5"]
+    );
+}
+/// Dates favorite 9 and its file years before the sync that saved it.
+fn date_nine_earlier(c: &rusqlite::Connection) {
+    c.execute_batch(
+        "UPDATE favorite_items SET created_at='2020-01-01T00:00:00.000Z' WHERE remote_id='9';
+         UPDATE files SET gallery_at='2020-01-01T00:00:00.000Z'
+         WHERE path=(SELECT file_path FROM favorite_items WHERE remote_id='9');",
+    )
+    .unwrap();
+}
+#[tokio::test]
+async fn a_favorite_downloaded_again_keeps_the_later_ones_below_it() {
+    if !allows_local_sites(
+        "favorites::tests::a_favorite_downloaded_again_keeps_the_later_ones_below_it",
+    ) {
+        return;
+    }
+    let newest = newest_after_sync([3, 9, 1, 5], 2, |c| {
+        date_nine_earlier(c);
+        c.execute(
+            "DELETE FROM files WHERE path=(SELECT file_path FROM favorite_items WHERE remote_id='9')",
+            [],
+        )
+        .unwrap();
+    });
+    assert_eq!(newest.await, ["3", "9", "1", "5"]);
+}
+#[tokio::test]
+async fn new_favorites_stay_below_one_another_device_saved() {
+    if !allows_local_sites("favorites::tests::new_favorites_stay_below_one_another_device_saved") {
+        return;
+    }
+    let newest = newest_after_sync([3, 9, 1, 5], 2, |c| {
+        date_nine_earlier(c);
+        c.execute(
+            "UPDATE favorite_items SET provider='elsewhere' WHERE remote_id='9'",
+            [],
+        )
+        .unwrap();
+    });
+    // This device's own row for 9 is the second one.
+    let mut newest = newest.await;
+    newest.dedup();
+    assert_eq!(newest, ["3", "9", "1", "5"]);
 }

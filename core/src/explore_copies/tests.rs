@@ -132,6 +132,47 @@ async fn a_smaller_recompressed_copy_on_another_site_is_found_on_the_page_and_ac
         [["second:2", "first:1"]]
     );
 
+    // Out of time from the start: what is already known still counts, whatever the database is
+    // busy with, and what is not gets read for the next time.
+    let late = || {
+        vec![
+            post("second", "2", "copy.jpg", (320, 240)),
+            post("second", "3", "other.png", (640, 480)),
+            post("first", "6", "late.png", (640, 480)),
+        ]
+    };
+    std::fs::copy(remote.join("other.png"), remote.join("late.png")).unwrap();
+    let first = post("first", "1", "original.png", (640, 480));
+    assert_eq!(
+        copies(&db, &t, late(), vec![first], Duration::ZERO)
+            .await
+            .unwrap(),
+        [["second:2", "first:1"]]
+    );
+    let stacked = async {
+        while copies(&db, &t, late(), Vec::new(), Duration::ZERO)
+            .await
+            .unwrap()
+            != [["first:6", "second:3"]]
+        {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    tokio::time::timeout(budget, stacked)
+        .await
+        .expect("a picture read after the time limit is stacked at a later load");
+
+    // Kept comparisons that cannot be read, here folders: the pictures are read again.
+    for kept in std::fs::read_dir(&db.library().cache).unwrap() {
+        let kept = kept.unwrap().path();
+        std::fs::remove_file(&kept).unwrap();
+        std::fs::create_dir(&kept).unwrap();
+    }
+    assert_eq!(
+        copies(&db, &t, late(), Vec::new(), budget).await.unwrap(),
+        [["first:6", "second:3"]]
+    );
+
     let unread = vec![
         post("first", "5", "missing.png", (640, 480)),
         post("second", "2", "copy.jpg", (320, 240)),

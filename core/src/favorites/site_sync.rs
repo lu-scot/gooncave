@@ -190,6 +190,43 @@ pub(super) async fn all_saved(db: &Database, site: &Site, posts: &[Value]) -> Re
     })
     .await
 }
+/// When each of `posts` already saved was made a favorite, by post id. A row another device saved
+/// under its own site key counts too, by the post's address.
+async fn favorite_dates(
+    db: &Database,
+    site: &Site,
+    posts: &[Value],
+) -> Result<HashMap<String, SystemTime>> {
+    let provider = remote::provider(site);
+    let ids = posts
+        .iter()
+        .map(|post| engines::id(&post["remoteId"]))
+        .collect::<Result<Vec<_>>>()?;
+    let urls = ids
+        .iter()
+        .map(|id| engines::post_url(site, id))
+        .collect::<Result<Vec<_>>>()?;
+    let rows = db
+        .call(move |c| {
+            let mut s = c.prepare_cached("SELECT remote_id,min(created_at) FROM favorite_items WHERE user_id=?1 AND remote_id IN (SELECT value FROM json_each(?3)) AND (provider=?2 OR source_url IN (SELECT value FROM json_each(?4))) GROUP BY remote_id")?;
+            let rows = s
+                .query_map(params![OWNER_ID, provider, json!(ids).to_string(), json!(urls).to_string()], |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+                })?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(rows)
+        })
+        .await?;
+    Ok(rows
+        .into_iter()
+        .filter_map(|(id, at)| {
+            let at =
+                time::OffsetDateTime::parse(&at, &time::format_description::well_known::Rfc3339)
+                    .ok()?;
+            Some((id, at.into()))
+        })
+        .collect())
+}
 /// Whether the listing says the site has no file for this post. The other engines list only ids,
 /// so their posts always count as having one.
 fn without_file(site: &Site, post: &Value) -> bool {
@@ -347,7 +384,11 @@ pub(super) async fn sync_site(
         == Mode::Full {
             delete_missing: true,
         };
-    let started = library::iso_millis(SystemTime::now());
+    let start = SystemTime::now();
+    let started = library::iso_millis(start);
+    // Sites list the last favorite first and do not say when it was made. Each one saved here is
+    // dated just before the one listed above it, or the oldest, saved last, would lead Newest.
+    let mut above = start;
     let mut cursor = None;
     let mut cursors = HashSet::new();
     let mut seen = Listed::default();
@@ -374,7 +415,9 @@ pub(super) async fn sync_site(
             }
         }
         let empty = posts.is_empty();
+        let dates = favorite_dates(db, site, &posts).await?;
         let mut fresh = 0;
+        let mut fileless = 0;
         let added_before = p["added"].as_u64();
         for post in posts {
             let id = engines::id(&post["remoteId"])?;
@@ -382,6 +425,11 @@ pub(super) async fn sync_site(
                 continue;
             }
             fresh += 1;
+            let has_no_file = without_file(site, &post);
+            let made = above - Duration::from_millis(1);
+            if let Some(at) = dates.get(&id) {
+                above = *at;
+            }
             p["fetched"] = json!(seen.ids.len());
             p["total"] = json!(seen.ids.len());
             p["stage"] = json!("downloading");
@@ -396,10 +444,24 @@ pub(super) async fn sync_site(
                         != Some(&true)
                         && !chosen_since(db, site, &id, "removed", &listed).await?)
                 };
-                match import(db, t, site, &id, Some(post), kept).await {
+                match import(
+                    db,
+                    t,
+                    site,
+                    &id,
+                    Some(post),
+                    library::iso_millis(made),
+                    kept,
+                )
+                .await
+                {
                     Ok(imported) => {
                         let added = imported.as_ref().is_some_and(|imported| imported.added);
                         if let Some(imported) = imported.filter(|imported| imported.added) {
+                            // A favorite whose file was only missing keeps the date it had.
+                            if !dates.contains_key(&id) {
+                                above = made;
+                            }
                             if let Err(error) =
                                 crate::originals::free_imported_favorite(db, &imported.file_id)
                                     .await
@@ -413,6 +475,10 @@ pub(super) async fn sync_site(
                     // A post no sync can save (gone, no file, not media) is no fault of the
                     // sync: it goes to the log, and only what a retry can fix is shown.
                     Err(error) if crate::favorite_library::cannot_save(&error) => {
+                        if has_no_file {
+                            fileless += 1;
+                            continue;
+                        }
                         eprintln!(
                             "[developer] {}: favorite {id} is not saved: {error}",
                             site.name
@@ -432,6 +498,12 @@ pub(super) async fn sync_site(
                 s["message"] = json!(format!("{}: importing favorites", site.name));
                 s["progress"]["providers"] = json!([p]);
             })?;
+        }
+        if fileless > 0 {
+            eprintln!(
+                "[developer] {}: {fileless} favorites on page {n} have no file on the site",
+                site.name
+            );
         }
         // Favorites come newest first, so a page that added nothing ends a short sync even when
         // it holds a post that cannot be saved.

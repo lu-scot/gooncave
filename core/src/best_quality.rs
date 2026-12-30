@@ -1042,8 +1042,14 @@ async fn swap(
         if !current {
             return Ok(Outcome::NotBetter);
         }
-        let new_id =
-            favorite_library::save(db, site, &candidate.remote_id, download, favorite).await?;
+        let new_id = favorite_library::save(
+            db,
+            site,
+            &candidate.remote_id,
+            download,
+            favorite.then(crate::library::now),
+        )
+        .await?;
         let old = local.sha.clone();
         db.call(move |c| {
             let tx = c.transaction()?;
