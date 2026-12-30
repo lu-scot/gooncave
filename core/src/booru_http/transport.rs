@@ -131,7 +131,10 @@ impl Transport {
         let mut clients = clients.lock().unwrap_or_else(|p| p.into_inner());
         clients.retain(|_, (built, _)| built.elapsed() < CLIENT_LIFETIME);
         if clients.len() >= MAX_CLIENTS {
-            clients.clear();
+            let oldest = clients.iter().min_by_key(|(_, (built, _))| *built);
+            if let Some(oldest) = oldest.map(|(key, _)| key.clone()) {
+                clients.remove(&oldest);
+            }
         }
         clients.insert(key, (Instant::now(), client.clone()));
         Ok(client)

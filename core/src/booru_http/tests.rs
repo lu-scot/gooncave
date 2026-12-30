@@ -292,9 +292,15 @@ async fn requests_to_one_site_share_a_connection() {
     let t = Transport {
         allow_loopback: true,
     };
-    for _ in 0..2 {
-        t.text(url.clone(), HeaderMap::new()).await.unwrap();
+    // Building a client opens no connection.
+    let other = |port: usize| Url::parse(&format!("http://127.0.0.1:{port}/")).unwrap();
+    for port in 1..MAX_CLIENTS {
+        t.client(&other(port)).await.unwrap();
     }
+    t.text(url.clone(), HeaderMap::new()).await.unwrap();
+    // One site more than fits takes the place of the oldest, not of the one in use.
+    t.client(&other(MAX_CLIENTS)).await.unwrap();
+    t.text(url, HeaderMap::new()).await.unwrap();
     let peers = peers.lock().unwrap();
     assert_eq!(peers.len(), 2);
     assert_eq!(peers[0], peers[1]);

@@ -159,6 +159,23 @@ async fn a_thumbnail_confirms_a_match_when_the_original_is_on_another_device() {
     assert!(refused.contains("Keep on device"), "{refused}");
     let next = next_restorable(&db, String::new(), String::new()).await;
     assert!(next.unwrap().is_some(), "the match waits for the original");
+
+    // With the original on this device, a match on another picture is removed.
+    drawing(false)
+        .save(directory.path().join("library/a.png"))
+        .unwrap();
+    db.call(|c| Ok(c.execute("UPDATE files SET location_type='LOCAL'", [])?))
+        .await
+        .unwrap();
+    let file = db
+        .call(|c| source_store::any_file(c, "file"))
+        .await
+        .unwrap()
+        .unwrap();
+    let other = shows_file(&db, &transport, &site, &file, &post("other.png"), &url).await;
+    assert!(!other.unwrap());
+    let next = next_restorable(&db, String::new(), String::new()).await;
+    assert!(next.unwrap().is_none(), "the match is gone");
     server.abort();
 }
 
