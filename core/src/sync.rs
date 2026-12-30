@@ -84,6 +84,7 @@ const BACKUP_KEY: &str = "sync.lastBackup";
 /// each device.
 const SHARED_SETTINGS: &[&str] = &[
     activity::GROUP,
+    activity::WEEK,
     "blacklist.settings",
     crate::duplicate_policy::SETTINGS_KEY,
     "shortcuts.bindings",

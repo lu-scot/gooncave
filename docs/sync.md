@@ -177,7 +177,7 @@ from the presence of targets and ignore the switch.
 | `source_retries` | One manual retry per stopped file and available provider on this device. |
 | `user_settings` keys not listed above (grid columns, the cache size, WD14, Debug info, the sync connection) | Chosen per device. |
 | `cache_entries`, `cache_usage` and the `cache/` folder | What this device loaded from the sites; each device fills its own. |
-| Optional statistics | Only the random activity.group seed is shared. The installation seed, last delivery and consent stay local. Changing folders clears the local group and waits for the new folder’s first successful sync. Incoming seeds must be UUIDv4. The seed can remain in the synced library and its backups after opting out. |
+| Optional statistics | Only the random activity.group seed and activity.week, the UTC date of the first report of the week, are shared. The installation seed, last delivery and consent stay local. Changing folders clears the local group and waits for the new folder’s first successful sync. It keeps activity.week, because that person was already counted this week. An incoming date of an earlier ISO week does not replace the local one. Incoming seeds must be UUIDv4 and incoming dates YYYY-MM-DD. Both can remain in the synced library and its backups after opting out. |
 | Appearance (mode, accent, quick buttons) | Chosen per device; stored in the browser's local storage, not in the database. |
 
 The choice under **Matching images** (`duplicates.policy`) is one for the whole
