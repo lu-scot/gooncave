@@ -1,8 +1,11 @@
 use super::*;
+use chrono::{Datelike, IsoWeek, NaiveDate};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 pub(super) const GROUP: &str = "activity.group";
+/// The UTC date of the first report of the week, from any device of the folder.
+pub(super) const WEEK: &str = "activity.week";
 const INSTALLATION: &str = "activity.installation";
 const SENT: &str = "activity.sent";
 
@@ -22,6 +25,30 @@ pub(super) fn parse_seed(value: &Value) -> Option<Uuid> {
         .as_str()
         .and_then(|s| Uuid::parse_str(s).ok())
         .filter(|id| id.get_version_num() == 4)
+}
+
+pub(super) fn parse_day(value: &Value) -> Option<NaiveDate> {
+    let text = value.as_str()?;
+    // Parsing alone also accepts "2026-1-5".
+    text.parse::<NaiveDate>()
+        .ok()
+        .filter(|day| day.to_string() == text)
+}
+
+fn week(day: &Value) -> Option<IsoWeek> {
+    parse_day(day).map(|day| day.iso_week())
+}
+
+/// Whether this device reported in a later week than the one that arrives, which happens when it
+/// joins a folder or imports a backup.
+pub(super) fn reported_after(c: &Connection, incoming: &Value) -> Result<bool> {
+    Ok(week(&read_setting(c, WEEK, &Value::Null)?) > week(incoming))
+}
+
+/// Stays true for the rest of that first day, so its payload still counts as sent.
+fn first_this_week(c: &Connection, day: &str) -> Result<bool> {
+    let first = read_setting(c, WEEK, &Value::Null)?;
+    Ok(first == day || week(&first) != week(&json!(day)))
 }
 
 fn seed(c: &Connection, key: &str) -> Result<Uuid> {
@@ -44,6 +71,7 @@ fn event(c: &Connection, day: &str, linked: bool) -> Result<Value> {
         "day": day,
         "installation": daily(INSTALLATION)?,
         "group": linked.then(|| daily(GROUP)).transpose()?,
+        "firstThisWeek": first_this_week(c, day)?,
     }))
 }
 
@@ -60,6 +88,16 @@ fn pending(c: &Connection, job: &Job, day: &str) -> Result<Value> {
         return Ok(json!("sent"));
     }
     Ok(payload)
+}
+
+fn record_sent(c: &mut Connection, payload: &Value) -> Result<()> {
+    let tx = c.transaction()?;
+    write_setting(&tx, SENT, payload)?;
+    if payload["firstThisWeek"] == true {
+        write_setting(&tx, WEEK, &payload["day"])?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 pub(super) async fn report(
@@ -86,7 +124,7 @@ pub(super) async fn report(
         .map_err(|_| Error::Storage("Could not start usage reporting".into()))?;
     match client.post(url).json(&payload).send().await {
         Ok(response) if response.status() == reqwest::StatusCode::NO_CONTENT => {
-            db.call(move |c| write_setting(c, SENT, &payload)).await?;
+            db.call(move |c| record_sent(c, &payload)).await?;
             Ok(Json(json!("sent")))
         }
         _ => Ok(Json(json!("pending"))),
@@ -150,6 +188,83 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn only_the_first_day_of_an_iso_week_is_flagged() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+        let job = db.sync.clone();
+        db.call(move |c| {
+            write_setting(c, CONSENT, &json!(true))?;
+            // 2027-01-01 is still in week 53 of 2026.
+            for (day, first) in [
+                ("2026-12-30", true),
+                ("2026-12-31", false),
+                ("2027-01-01", false),
+                ("2027-01-04", true),
+                ("2027-01-05", false),
+            ] {
+                let payload = pending(c, &job, day)?;
+                assert_eq!(payload["firstThisWeek"], first, "{day}");
+                record_sent(c, &payload)?;
+                assert_eq!(pending(c, &job, day)?, "sent", "{day}");
+            }
+            assert_eq!(read_setting(c, WEEK, &Value::Null)?, "2027-01-04");
+            write_setting(c, WEEK, &json!("invalid"))?;
+            assert_eq!(event(c, "2027-01-05", false)?["firstThisWeek"], true);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_second_device_is_flagged_only_on_the_day_of_the_first_report() {
+        use crate::sync::tests::{serve, Device};
+        let (url, _) = serve().await;
+        let a = Device::open(&url, &[]).await;
+        a.db.call(|c| {
+            let payload = event(c, "2026-12-29", true)?;
+            record_sent(c, &payload)
+        })
+        .await
+        .unwrap();
+        a.sync(Trigger::Full).await;
+        let b = Device::open(&url, &[]).await;
+        b.sync(Trigger::Full).await;
+        b.db.call(|c| {
+            assert_eq!(event(c, "2026-12-29", true)?["firstThisWeek"], true);
+            assert_eq!(event(c, "2026-12-30", true)?["firstThisWeek"], false);
+            Ok(())
+        })
+        .await
+        .unwrap();
+    }
+
+    #[tokio::test]
+    async fn joining_a_folder_keeps_the_date_of_a_later_week() {
+        use crate::sync::tests::{serve, Device};
+        let (url, _) = serve().await;
+        let set = |device: &Device, day: &'static str| {
+            let db = device.db.clone();
+            async move { db.call(move |c| write_setting(c, WEEK, &json!(day))).await }
+        };
+        let a = Device::open(&url, &[]).await;
+        set(&a, "2026-12-24").await.unwrap();
+        a.sync(Trigger::Full).await;
+        let b = Device::open(&url, &[]).await;
+        set(&b, "2026-12-28").await.unwrap();
+        b.sync(Trigger::Full).await;
+        a.sync(Trigger::Full).await;
+        // In the same week the folder's date wins: that day already counted the group.
+        let c = Device::open(&url, &[]).await;
+        set(&c, "2026-12-29").await.unwrap();
+        c.sync(Trigger::Full).await;
+        for device in [&a, &b, &c] {
+            let next = device.db.call(|c| event(c, "2026-12-29", true)).await;
+            assert_eq!(next.unwrap()["firstThisWeek"], false);
+        }
+    }
+
+    #[tokio::test]
     async fn two_installations_in_one_folder_share_only_the_daily_group() {
         use crate::sync::tests::{serve, Device};
         let (url, _) = serve().await;
@@ -165,12 +280,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn moving_folders_forgets_the_old_group_and_sync_time() {
+    async fn moving_folders_forgets_the_old_group_and_sync_time_but_not_the_week() {
         use crate::sync::tests::{serve, Device};
         let (url, _) = serve().await;
         let a = Device::open(&url, &[]).await;
         a.sync(Trigger::Full).await;
-        a.db.call(|c| event(c, "2026-12-25", true)).await.unwrap();
+        a.db.call(|c| {
+            let payload = event(c, "2026-12-25", true)?;
+            record_sent(c, &payload)
+        })
+        .await
+        .unwrap();
         a.db.sync.set_status(json!({"lastSyncAt":"2026-12-25"}));
         let next = Saved::Webdav(super::super::connection::Webdav {
             url: format!("{url}/other"),
@@ -187,5 +307,7 @@ mod tests {
             .await
             .unwrap()
             .is_null());
+        let next = a.db.call(|c| event(c, "2026-12-26", true)).await.unwrap();
+        assert_eq!(next["firstThisWeek"], false);
     }
 }

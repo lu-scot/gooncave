@@ -876,13 +876,46 @@ again. No backlog of offline days is sent. The Worker returns 503 while any earl
 
 ### Operator setup
 
-The dedicated gooncave-activity Worker uses the DB binding in
-`activity/wrangler.jsonc`. From `activity/`, check the personal account
-with `npx wrangler whoami` before using `npx wrangler deploy`. The deployed
-endpoint is `https://gooncave-activity.imagesearch.workers.dev/activity`.
-For another app reuse worker.mjs and schema.sql with a separate configuration,
-Worker name, schedule and database. Never reuse GoonCave's database ID.
+The gooncave-activity Worker receives reports at
+`https://gooncave-activity.imagesearch.workers.dev/activity` and uses the DB
+binding in `activity/wrangler.jsonc`.
+
+Run these commands from `activity/`, in this order:
+
+1. Check that the personal account is selected:
+
+   ```bash
+   npx wrangler whoami
+   ```
+
+2. Apply the database migrations:
+
+   ```bash
+   npx wrangler d1 migrations apply gooncave-activity --remote
+   ```
+
+   `0001_initial.sql` changes nothing on the existing database.
+   `0002_first_this_week.sql` must come before the new ingestion Worker, whose
+   insert names the new column. The old Worker keeps working in between.
+
+3. Deploy ingestion:
+
+   ```bash
+   npx wrangler deploy
+   ```
+
+4. Check that ingestion answers 400 to an empty request:
+
+   ```bash
+   curl -i -d '' https://gooncave-activity.imagesearch.workers.dev/activity
+   ```
+
+For another app reuse `worker.mjs` and `migrations/` with a separate
+configuration, Worker name, schedule and database. Apply the migrations to that
+database before deploying. Never reuse GoonCave's database ID.
 Verify scheduled cleanup and rate limits before enabling client reporting.
+Deploy ingestion before releasing a client that sends `firstThisWeek`: the earlier
+Worker answers 400 to it.
 
 After privacy approval, set the repository variable
 GOONCAVE_ACTIVITY_URL to the deployed HTTPS URL ending in /activity for future
@@ -890,16 +923,31 @@ Flatpak and iPhone builds. Leaving it unset disables delivery. Disable the route
 to stop previously distributed clients. Review delivery and consent separately
 for [Android and Windows 3.0](release-3.0.md).
 
-In the private D1 console run:
+### Read the statistics
 
-```sql
-SELECT * FROM daily ORDER BY day DESC LIMIT 30;
+No page shows the statistics. The owner reads them from `activity/`, or runs the
+same queries in the private D1 console:
+
+```bash
+npx wrangler d1 execute gooncave-activity --remote --command "SELECT * FROM daily ORDER BY day DESC LIMIT 30"
+npx wrangler d1 execute gooncave-activity --remote --command "SELECT * FROM weekly ORDER BY monday DESC LIMIT 12"
 ```
+
+Days and weeks follow UTC. Today and the current week are partial. Weekly rows
+start on `monday`. Unique_users is the sum of first_this_week over the days. It is
+null, not measured, when a day has no first_this_week or when the sum is below the
+busiest day. The real number then lies between busiest_day and sum_of_days.
+Average_users covers the days with data, today included.
 
 Each linked group and each unlinked installation counts once in estimated_users.
 Installations counts distinct installation codes. Multiple_installations counts
 groups with two or more codes. Unlinked counts reports without a group.
+First_this_week counts participants whose first report of the week came that day.
+It is null when a participant of the day reported without the flag.
 A missing day means no reports were recorded. Reinstalls and separate libraries
 can inflate estimates. Shared libraries and opt-outs can lower them. Devices
-may report different groups until sync converges. Test aggregation and cleanup
-with `node --test activity/worker.test.mjs` on Node 24.
+may report different groups until sync converges. They can also count twice in a
+week if the second reports before syncing the first one's date.
+
+Test ingestion, cleanup and both views with `node --test activity/worker.test.mjs`
+on Node 24.
