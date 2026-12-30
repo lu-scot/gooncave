@@ -47,10 +47,6 @@ pub(super) fn date_copies(c: &Connection, groups: &[Value]) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn now() -> String {
-    iso_millis(std::time::SystemTime::now())
-}
-
 impl Job {
     pub(crate) fn snapshot(&self) -> Value {
         self.state

@@ -3,7 +3,7 @@ use crate::{
     boorus,
     db::{read_setting, write_setting, Database, OWNER_ID},
     gallery_matches,
-    library::iso_millis,
+    library::{self, iso_millis},
     media::{self, MediaKind},
     source_matches::Match,
     source_remote,

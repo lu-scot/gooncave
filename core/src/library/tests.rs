@@ -117,3 +117,17 @@ async fn a_scan_leaves_out_favorites_still_downloading_and_gives_a_gif_no_length
     assert!(!left_behind.exists(), "a download left behind goes");
     assert!(transfer.exists(), "an iPhone transfer waits to be adopted");
 }
+
+/// A time the app reads before SQLite does is never the later one: a favorite saved during a sync
+/// would look older than the start of that sync.
+#[test]
+fn the_clock_is_never_ahead_of_the_database() {
+    let c = rusqlite::Connection::open_in_memory().unwrap();
+    for _ in 0..1000 {
+        let read = now();
+        let stored: String = c
+            .query_row(&format!("SELECT {NOW}"), [], |r| r.get(0))
+            .unwrap();
+        assert!(read <= stored, "{read} is after {stored}");
+    }
+}

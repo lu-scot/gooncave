@@ -45,7 +45,7 @@ rustix = { version = "1", features = ["fs"] }
 
 # Already built for tokio; reads the free space of a disk.
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_SystemInformation"] }
 
 [target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
 notify = { version = "8", default-features = false }

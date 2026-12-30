@@ -221,8 +221,7 @@ pub(super) async fn usable_providers(db: &Database) -> Vec<(&'static str, Durati
 
 /// From when automatic searches can use each provider, for [`next_search`] and [`progress`].
 pub(crate) async fn ready(db: &Database) -> String {
-    // The queries compare this with SQLite's clock, which on Windows lags by up to one 16 ms tick.
-    let now = SystemTime::now() - Duration::from_millis(16);
+    let now = library::clock();
     let from = usable_providers(db)
         .await
         .into_iter()
@@ -341,7 +340,7 @@ pub(crate) fn next_search(
         return Ok(json!({"state":if paused {"off"} else {"stopped"}}));
     };
     let mut answer = json!({"state":"scheduled","at":at});
-    if ahead && at.as_str() <= iso_millis(SystemTime::now()).as_str() {
+    if ahead && at.as_str() <= library::now().as_str() {
         let queued = due_files(c, provider, ready, false, -1)?;
         if let Some(place) = queued.iter().position(|queued| queued == id) {
             answer["ahead"] = json!(place);

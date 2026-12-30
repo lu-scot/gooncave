@@ -187,6 +187,11 @@ The core opens the library database with three connections (`core/src/db.rs`):
 When a job holds one of the first two for more than a second, the log says for
 how long and names the code.
 
+A time that is stored in the database or compared with one comes from
+`library::clock` or `library::now`, not `SystemTime::now`. On Windows the
+latter runs up to 16 ms ahead of SQLite's `now`, so a favorite saved during a
+sync could look older than the start of that sync.
+
 ## Sync
 
 Settings → Backup & sync connects Google Drive or a WebDAV folder, one at a
@@ -221,7 +226,8 @@ A remote record that cannot be applied is logged and waits; the others still
 apply. A synced site that changes address or engine loses the credentials
 saved on this device.
 
-The same page downloads and imports a backup file in the snapshot format. On iPhone and Android, Download backup calls `POST /share/backup` and opens the system share sheet; elsewhere it downloads `GET /backup`. An
+The same page downloads and imports a backup file in the snapshot format. On iPhone and Android, Download backup calls `POST /share/backup` and opens the system share sheet; elsewhere it downloads `GET /backup`.
+The desktop window then asks where to save it, so the page does not say that it was saved. An
 import counts as changes made now: it adds and updates records and never
 deletes. Records of files the device lacks wait in `sync_records` and apply
 when the files reach the library, with or without a connected folder.
