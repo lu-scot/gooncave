@@ -110,6 +110,29 @@ test('restarting into an update ends the app with the code its launcher waits fo
   expect(launcher).toContain('-eq 75 ] && exec flatpak-spawn --latest-version gooncave');
 });
 
+test('an update that comes as an installer starts it once the core has ended', async () => {
+  const core = path.join(home, 'core.sh');
+  const installer = path.join(home, 'installer.sh');
+  const started = path.join(home, 'started');
+  const message = JSON.stringify({ restart: true, installer });
+  fs.writeFileSync(
+    core,
+    `#!/bin/sh\necho '{"ready":"data:text/html,<title>GoonCave</title>","scripts":{}}'\nwhile [ ! -e '${home}/installed' ]; do sleep 0.1; done\necho '${message}'\nread line\nsleep 0.5\ntouch '${home}/core-ended'\n`,
+    { mode: 0o755 }
+  );
+  fs.writeFileSync(
+    installer,
+    `#!/bin/sh\n[ -e '${home}/core-ended' ] && printf '%s' "$*" > '${started}.part' && mv '${started}.part' '${started}'\n`,
+    { mode: 0o755 }
+  );
+  await launch(core);
+  await expect(await app.firstWindow()).toHaveTitle(/GoonCave/);
+  const exited = new Promise((resolve) => child.once('exit', resolve));
+  fs.writeFileSync(path.join(home, 'installed'), '');
+  expect(await exited).toBe(0);
+  await expect.poll(() => fs.existsSync(started) && fs.readFileSync(started, 'utf8')).toBe('--updated --force-run');
+});
+
 for (const logs of ['on', 'off']) {
   test(`with logs ${logs}, the window's errors are ${logs === 'on' ? 'logged' : 'neither logged nor printed'}`, async () => {
     const data = path.join(home, 'data', 'app.gooncave.desktop');

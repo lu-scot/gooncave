@@ -1,7 +1,7 @@
 # Feature inventory
 
 This is the list of features the Rust core must cover on every platform:
-desktop, iPhone and the Android development build. A platform reaches parity when every row works on it.
+desktop (Linux and Windows), iPhone and the Android development build. A platform reaches parity when every row works on it.
 The decision behind the core is
 [ADR 0004](../adr/0004-flatpak-desktop-and-device-sync.md).
 
@@ -13,7 +13,7 @@ here in the same change.
 
 The [debug APK](development.md#android-debug-apk) shares the local library,
 Accounts and Explore routes. Android handles Back gestures and buttons. A dialog closes first, then fullscreen media, then the open detail. Settings and pool pages use their Back link destinations. Unhandled actions fall through to WebView history and Android.
-Settings → Extra offers on-device WD14 tagging with the same model and download as Linux.
+Settings → Extra offers on-device WD14 tagging with the same model and download as Linux and Windows.
 Android checks provider certificates using the platform verifier and allows
 it to download signed revocation lists from the hosts in its network policy.
 The database and library live in app-private storage. Site caches are
@@ -98,7 +98,7 @@ work with either answer. See [daily statistics](core.md#optional-daily-statistic
 | Keep the best quality | `/app/settings/extra`, `frontend/src/features/settings/BestQualityProgress.tsx` | `GET /best-quality/status`, `PUT /settings/extra` | Off by default. When a post shows a library picture, video or GIF with more pixels, or as many with less compression, the better file replaces it in place and keeps its tags, stars, marks, favorites and Library place; the old file goes to the trash. A video or a GIF is replaced only by one of its own format, with the same length, frames and sound. With Debug info also on, Extra shows the progress: state (also when videos wait for Wi-Fi on iPhone), files compared, outcomes and the latest replacements. |
 | Donate and credits | Settings, `frontend/src/features/settings/SettingsMenu.tsx` | None | Open the Support page in the system browser from the centered Donate link below the settings list. The credits below it link to laskystar and e1547. |
 | Report issue | `/app/settings/report`, `frontend/src/features/settings/ReportIssueSettings.tsx` | `GET /report`, `POST /report/logging`, `POST /report/window-error` | Logs start off. Turn them on per device before reproducing an issue. Read the latest log, edit it, copy it or open a prefilled GitHub issue. |
-| New version | `/app/settings` and every main page, `frontend/src/features/app-update/` | `GET /update`, `GET/POST /update/install`, `POST /update/restart` | When GitHub has a newer release, a card says so in the side menu, or at the top of Library and Explore on a phone, until it is closed; What's new shows the release notes. On Linux, Update installs it with its progress and Restart opens it; on iPhone, Open releases opens the page. A failed install offers Try again and the releases page. |
+| New version | `/app/settings` and every main page, `frontend/src/features/app-update/` | `GET /update`, `GET/POST /update/install`, `POST /update/restart` | When GitHub has a newer release, a card says so in the side menu, or at the top of Library and Explore on a phone, until it is closed; What's new shows the release notes. On Linux and Windows, Update installs it with its progress and Restart opens it; on iPhone, Open releases opens the page. A failed install offers Try again and the releases page. |
 | Health | None | `GET /health` | The interface can tell that the core is running. |
 
 ## Background work

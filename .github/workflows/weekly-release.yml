@@ -32,6 +32,7 @@ jobs:
       sha: ${{ steps.version.outputs.sha }}
       version: ${{ steps.version.outputs.version }}
       android: ${{ steps.version.outputs.android }}
+      windows: ${{ steps.version.outputs.windows }}
       previous: ${{ steps.version.outputs.previous }}
       release_tag: ${{ steps.version.outputs.release_tag }}
     steps:
@@ -53,6 +54,16 @@ jobs:
       version: ${{ needs.plan.outputs.version }}
     secrets:
       GOOGLE_CLIENT_SECRET: ${{ secrets.GOOGLE_CLIENT_SECRET }}
+
+  windows:
+    name: Build the Windows app
+    needs: plan
+    if: needs.plan.outputs.version != '' && needs.plan.outputs.windows == 'true'
+    uses: ./.github/workflows/windows.yml
+    with:
+      version: ${{ needs.plan.outputs.version }}
+      # As for the iPhone, pull requests must pass these tests before they merge.
+      skip-tests: true
 
   ios:
     name: Build the iPhone app
@@ -118,11 +129,12 @@ jobs:
 
   draft:
     name: Draft the release
-    needs: [plan, desktop, ios, android]
+    needs: [plan, desktop, windows, ios, android]
     if: >-
       always() && !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.version != '' &&
       needs.desktop.result == 'success' && needs.ios.result == 'success' &&
-      (needs.android.result == 'success' || needs.plan.outputs.android == 'false')
+      (needs.android.result == 'success' || needs.plan.outputs.android == 'false') &&
+      (needs.windows.result == 'success' || needs.plan.outputs.windows == 'false')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:
@@ -155,6 +167,13 @@ jobs:
           name: gooncave-android
           path: files
 
+      - name: Download the Windows installer
+        if: needs.plan.outputs.windows == 'true'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: gooncave-windows
+          path: files
+
       - name: Install Flatpak tools
         timeout-minutes: 10
         run: |
@@ -179,11 +198,16 @@ jobs:
       - name: Create the draft release
         env:
           ANDROID: ${{ needs.plan.outputs.android }}
+          WINDOWS: ${{ needs.plan.outputs.windows }}
         run: |
           extra=()
           if [[ "$ANDROID" == true ]]; then
             test -s files/GoonCave-android.apk
             extra+=(files/GoonCave-android.apk)
+          fi
+          if [[ "$WINDOWS" == true ]]; then
+            test -s files/GoonCave-windows-x64.exe
+            extra+=(files/GoonCave-windows-x64.exe)
           fi
           gh release create "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \

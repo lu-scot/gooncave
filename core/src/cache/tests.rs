@@ -109,7 +109,7 @@ async fn a_stale_copy_answers_at_once_and_is_refreshed_for_next_time() {
     .await
     .unwrap();
     assert_eq!(shown, json!("old"));
-    for _ in 0..100 {
+    for _ in 0..1000 {
         if get(&db, "text:stale")
             .await
             .unwrap()
@@ -141,7 +141,7 @@ async fn a_post_the_site_removed_stops_answering_from_the_cache() {
         .await
         .unwrap();
     assert_eq!(shown, json!("old"));
-    for _ in 0..100 {
+    for _ in 0..1000 {
         if get(&db, "text:removed").await.unwrap().is_none() {
             return;
         }

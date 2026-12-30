@@ -2,6 +2,8 @@
 //! menu and the row in Settings. Only the published releases count: drafts are not listed by
 //! GitHub's API. Where a shell registers an [`Updater`], the app installs the version itself.
 
+pub mod installer;
+
 use axum::{
     extract::State,
     routing::{get, post},

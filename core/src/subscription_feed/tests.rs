@@ -26,7 +26,9 @@ async fn booru(posts: Posts) -> (String, Arc<Mutex<Vec<String>>>, tokio::task::J
                 let any = terms.iter().filter_map(|t| t.strip_prefix('~')).collect::<Vec<_>>();
                 let all = terms.iter().filter(|t| !t.starts_with('~') && !t.contains(':')).collect::<Vec<_>>();
                 let limit: usize = params["limit"].parse().unwrap();
-                let mut rows = posts.lock().unwrap().iter()
+                // A test may hold the posts: waiting for them here would stop the runtime's timers.
+                let posts = tokio::task::spawn_blocking(move || posts.lock().unwrap().clone()).await.unwrap();
+                let mut rows = posts.iter()
                     .filter(|(_, tag, _)| all.iter().all(|t| *t == tag) && (any.is_empty() || any.contains(tag)))
                     .cloned()
                     .collect::<Vec<_>>();

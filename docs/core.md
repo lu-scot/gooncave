@@ -47,7 +47,7 @@ their API, the wrapped v1 and the bare v2 that e621 and e926 send since
 November 2026, with `mode=extended` so tags keep their categories. Subscriptions save followed searches and
 FurAffinity's watchlist in one feed, synced in the background. File source matching uses Fluffle
 and SauceNAO and refreshes tags from configured booru sites. Optional WD14
-tagging runs on Android, iPhone and Linux x86-64 computers with AVX2. The gallery stacks visual
+tagging runs on Android, iPhone, and Linux and Windows x86-64 computers with AVX2. The gallery stacks visual
 copies into one tile, and a confirmed duplicate policy resolves them. Device
 sync through Google Drive or a WebDAV folder shares tags, stars, favorites, read marks,
 sources and settings; media files are not copied yet.
@@ -59,7 +59,7 @@ The browser suite is `tests/`: `core-foundations`, `core-library` and
 
 The desktop stores its data in `app.gooncave.desktop` inside the user data
 directory (`$XDG_DATA_HOME`, which the Flatpak sandbox maps to
-`~/.var/app/app.gooncave.desktop/data`). The development command uses `storage/core/`.
+`~/.var/app/app.gooncave.desktop/data`; `%LOCALAPPDATA%` on Windows). The development command uses `storage/core/`.
 Each contains `library.sqlite`, the `thumbnails/` cache of library files and
 the `cache/` folder described in [Cache of site answers](#cache-of-site-answers).
 
@@ -83,7 +83,7 @@ booru account and is not a synchronization identity.
 
 The library is one folder: `library` inside the desktop's data directory
 (`~/.var/app/app.gooncave.desktop/data/app.gooncave.desktop/library` in the
-Flatpak), `storage/library/` for the development command. The core creates it
+Flatpak, `%LOCALAPPDATA%\app.gooncave.desktop\library` on Windows), `storage/library/` for the development command. The core creates it
 when missing and stores its path as the owner's `libraryRoot` on every start.
 Earlier desktop versions kept the library in `gooncave` inside the XDG Pictures
 folder. On the first start of this version, `Database::open_moving` moves those
@@ -112,7 +112,7 @@ changed, and removes rows of files that are gone. Symbolic links are skipped. Fi
 `mp4 mov avi mkv webm wmv flv m4v`.
 
 Media is read with `ffmpeg` and `ffprobe`, which must be on `PATH`. The GNOME
-51 runtime of the Flatpak includes both. Thumbnails fit a 400-pixel box;
+51 runtime of the Flatpak includes both, and the Windows package has them beside the core. Thumbnails fit a 400-pixel box;
 pictures narrower than 1:2 are cropped to 1:2 from the top. Local GIFs get
 a JPEG poster and a silent preview of up to 120 frames. Desktop encodes
 VP9 WebM and iPhone encodes H.264 MP4. Android streams decoded frames into
@@ -367,7 +367,7 @@ a 1 GiB limit. An oversized or malformed source fails the refresh.
 
 ## Automatic tagging
 
-Settings → Extra shows the download (388,733,784 bytes on Android and Linux, 388,966,594 on iPhone) before enabling WD14.
+Settings → Extra shows the download (388,733,784 bytes on Android, Linux and Windows, 388,966,594 on iPhone) before enabling WD14.
 It is off by default. The model and vocabulary come from
 `SmilingWolf/wd-v1-4-convnextv2-tagger-v2`, revision
 `dbd4dbe553ee51feb3bc745b614fb762080e3912`; both sizes and SHA-256 hashes
@@ -375,11 +375,11 @@ are verified before loading. Downloads stream into temporary files and
 replace cached files only after verification. Closing the app or stopping
 tagging removes incomplete downloads. Finished downloads are reused.
 
-Android packages Microsoft’s ONNX Runtime 1.30 for ARM64 and x86-64. The app loads it by library name and shares Linux’s CPU inference code. Only enabling tagging downloads the model.
+Android packages Microsoft’s ONNX Runtime 1.30 for ARM64 and x86-64. The app loads it by library name and shares the desktop’s CPU inference code. Only enabling tagging downloads the model.
 
-The first Linux x86-64 build fetches Microsoft's ONNX Runtime 1.30 NuGet
+The first Linux or Windows x86-64 build fetches Microsoft's ONNX Runtime 1.30 NuGet
 package (`Microsoft.ML.OnnxRuntime`) from nuget.org, checks the package and
-library hashes and embeds the Linux library and license notices. It unpacks
+library hashes and embeds the library of that system and license notices. It unpacks
 the bundled runtime when tagging is enabled. No Python service or separate runtime installation is needed.
 The published Rust binding uses its API-30 feature with this runtime;
 ONNX Runtime 1.31 changes scores on the reference images. Building needs the
@@ -415,7 +415,7 @@ device-only `meta` enable flag, runtime, model cache or local applied rows.
 Extra controls WD14. Only booru sites appear as preferred sites in File sources.
 The iPhone runs the same model through Core ML in 32-bit floats on the CPU, supplied by
 the shell (`wd14_inference`) and downloaded as a 389.0 MB GitHub release asset.
-Windows and other desktop targets do not have a supported tagging runtime yet.
+Other desktop targets, such as computers with ARM processors, do not have a supported tagging runtime yet.
 
 ## Verification
 
@@ -446,6 +446,36 @@ compilation is not a substitute for testing the native window on Linux.
 
 `tests/fixtures/core-search-reference.json` holds the expected search results
 for a synthetic library. The core integration suite reads it.
+
+## Windows installer
+
+`desktop/electron/electron-builder.yml` describes the package: the Electron window,
+and in `resources\core` the Rust process with what must sit beside it. Windows
+looks there first for the programs a process starts and for the libraries it
+loads, so the core runs the packaged FFmpeg, and the core and ONNX Runtime find the
+packaged Visual C++ runtime. The app installs in `%LOCALAPPDATA%\Programs\gooncave`.
+
+On Windows 11 with Node 24, Rust, the Visual Studio build tools and Git Bash,
+from the repository root:
+
+```sh
+npm ci --prefix frontend && npm run --prefix frontend build
+cargo build --release --locked -p gooncave-desktop
+npm ci --prefix desktop/electron
+bash desktop/windows/runtime.sh
+bash desktop/windows/package.sh
+```
+
+The installer is `target/windows-installer/GoonCave-windows-x64.exe`. Its test,
+`desktop/windows/install.spec.ts`, uses the real install and data folders, so it
+stops when GoonCave is already on the computer.
+
+Removing the app leaves `%LOCALAPPDATA%\app.gooncave.desktop`, with the library
+and the database. Delete that folder to remove them too.
+
+If Windows reserves the port saved for the local server, the core takes a new one
+and logs it. Pages kept in the window under the old address start afresh; the
+library and settings are in the database.
 
 ## Flatpak
 

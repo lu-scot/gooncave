@@ -36,7 +36,7 @@ module.exports = [
     extraIgnores: ['frontend/coverage/**']
   }),
   ...createTypeScriptConfig({
-    files: ['playwright.config.ts', 'tests/**/*.ts', 'desktop/electron/*.ts'],
+    files: ['playwright.config.ts', 'tests/**/*.ts', 'desktop/electron/*.ts', 'desktop/windows/*.ts'],
     node: true,
     tsconfigPath: './frontend/tsconfig.json'
   }),

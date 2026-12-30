@@ -797,8 +797,8 @@ async fn a_restart_keeps_the_pauses() {
     let _ = watching.await;
 }
 
-#[test]
-fn sauce_answers_pause_searches_when_its_quota_runs_out() {
+#[tokio::test(start_paused = true)]
+async fn sauce_answers_pause_searches_when_its_quota_runs_out() {
     let quota = |short, long| source_remote::Quota { short, long };
     assert_eq!(quota_wait(&quota(Some(3), Some(90))), None);
     assert_eq!(quota_wait(&quota(None, None)), None);
@@ -812,13 +812,11 @@ fn sauce_answers_pause_searches_when_its_quota_runs_out() {
     );
     // Searching files again stops near the end of the day, and only until SauceNAO's day is over.
     let now = tokio::time::Instant::now();
-    let day_ago = now
-        .checked_sub(Duration::from_secs(24 * 60 * 60 + 1))
-        .unwrap();
     assert!(keeps_reserve(Some((quota(Some(3), Some(20)), now))));
     assert!(!keeps_reserve(Some((quota(Some(3), Some(21)), now))));
-    assert!(!keeps_reserve(Some((quota(Some(3), Some(5)), day_ago))));
     assert!(!keeps_reserve(None));
+    tokio::time::advance(Duration::from_secs(24 * 60 * 60 + 1)).await;
+    assert!(!keeps_reserve(Some((quota(Some(3), Some(5)), now))));
 }
 
 #[tokio::test]

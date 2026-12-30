@@ -5,7 +5,8 @@
 //! - out `{"id": n, "fetch": {…}}`, `{"id": n, "file": {…}}` and `{"id": n, "signIn": {…}}` for the hidden browser,
 //!   answered in with `{"id": n, "ok": …}` or `{"id": n, "error": "unreachable" | "closed"}`;
 //! - out `{"failed": {"title", "detail"}}` before exiting when the core cannot run;
-//! - out `{"restart": true}` once an update is installed: the window closes and opens again in it;
+//! - out `{"restart": true}` once an update is installed: the window closes and opens again in it.
+//!   On Windows it carries `"installer": path`, which the window starts after this process ends;
 //! - in `{"log": "line"}` prints a line of the window process and adds it to the app log, unless
 //!   logs are off;
 //! - in `{"close": true}`, or the end of stdin, uploads the last sync changes and exits.
@@ -40,8 +41,11 @@ use tokio::{
 const APP_ID: &str = "app.gooncave.desktop";
 const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(30);
 const BLOCKING_WORK_TIMEOUT: Duration = Duration::from_secs(2);
-mod update;
+#[cfg(target_os = "linux")]
+mod flatpak;
 mod window;
+#[cfg(windows)]
+mod windows;
 use window::*;
 
 static FRONTEND: Dir = include_dir!("$CARGO_MANIFEST_DIR/../../frontend/dist");
@@ -69,7 +73,15 @@ fn fail(title: &str, detail: &str) {
     send(&json!({"failed": {"title": title, "detail": detail}}));
 }
 
+/// `%LOCALAPPDATA%\app.gooncave.desktop`: not the roaming folder, which a work network copies.
+#[cfg(windows)]
+fn data_directory() -> Option<PathBuf> {
+    let base = std::env::var_os("LOCALAPPDATA").filter(|path| !path.is_empty())?;
+    Some(PathBuf::from(base).join(APP_ID))
+}
+
 /// `$XDG_DATA_HOME/app.gooncave.desktop`, where earlier versions kept the library too.
+#[cfg(not(windows))]
 fn data_directory() -> Option<PathBuf> {
     let base = std::env::var_os("XDG_DATA_HOME")
         .filter(|path| !path.is_empty())
@@ -147,9 +159,12 @@ async fn run(pictures: Option<PathBuf>) -> Result<(), ()> {
     let remote = Arc::new(Remote::default());
     gooncave_core::browser::register(Box::new(Window(remote.clone())));
     // Only a Flatpak has this file, and only a Flatpak can ask the portal for its update.
+    #[cfg(target_os = "linux")]
     if std::path::Path::new("/.flatpak-info").exists() {
-        gooncave_core::app_update::register(Box::new(update::Portal));
+        gooncave_core::app_update::register(Box::new(flatpak::Portal));
     }
+    #[cfg(windows)]
+    gooncave_core::app_update::register(Box::new(windows::Installer::new(&directory)));
     send(&json!({
         "ready": server.origin,
         "scripts": {"fetch": FETCH, "file": FETCH_FILE, "challenged": CHALLENGED, "username": USERNAME},

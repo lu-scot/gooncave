@@ -142,7 +142,7 @@ it('offers another try and the releases page when the install fails', async () =
 
   core.afterStart = { state: 'notReadyYet' };
   await click('Try again');
-  expect(document.body.textContent).toContain('The Linux package is not out yet.');
+  expect(document.body.textContent).toContain('The new version is not ready for this computer yet.');
 });
 
 it('keeps the notice after Not now, and says so when the core refuses to start', async () => {

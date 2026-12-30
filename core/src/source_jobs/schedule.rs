@@ -215,7 +215,8 @@ pub(super) async fn usable_providers(db: &Database) -> Vec<(&'static str, Durati
 
 /// From when automatic searches can use each provider, for [`next_search`] and [`progress`].
 pub(crate) async fn ready(db: &Database) -> String {
-    let now = SystemTime::now();
+    // The queries compare this with SQLite's clock, which on Windows lags by up to one 16 ms tick.
+    let now = SystemTime::now() - Duration::from_millis(16);
     let from = usable_providers(db)
         .await
         .into_iter()

@@ -3,7 +3,7 @@ import { useInstallUpdate, useRestartIntoUpdate } from '@/hooks/appUpdate';
 
 const PROBLEMS = {
   failed: 'The update did not install.',
-  notReadyYet: 'The Linux package is not out yet. Try again in a while.'
+  notReadyYet: 'The new version is not ready for this computer yet. Try again in a while.'
 };
 
 /** How the install goes once it has started, with what the person can do next. */
@@ -24,7 +24,7 @@ export function UpdateStatus({ update, install }: {
   if (install.state === 'ready') {
     return (
       <div className="update-status" role="status">
-        <span>Restart to use the version installed by Flatpak.</span>
+        <span>Restart to use the new version.</span>
         <button className="btn btn-primary btn-sm" type="button"
           disabled={restart.isPending || restart.isSuccess} onClick={() => restart.mutate()}>
           Restart

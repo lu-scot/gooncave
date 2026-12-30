@@ -65,9 +65,10 @@ pub(crate) fn follow_container(c: &mut Connection, root: &Path, thumbnails: &Pat
         .components()
         .skip(root.components().count() - shared)
         .collect();
-    let marker = format!("/{}/", tail.to_string_lossy());
+    let separator = std::path::MAIN_SEPARATOR_STR;
+    let marker = format!("{separator}{}{separator}", tail.to_string_lossy());
     let head = &root_text[..root_text.len() + 1 - marker.len()];
-    let thumbnail_dir = format!("{}/", thumbnails.to_string_lossy());
+    let thumbnail_dir = format!("{}{separator}", thumbnails.to_string_lossy());
     // Set-based statements: this runs before the window opens, and iOS ends an app whose launch
     // takes too long, so one statement per row would never finish on a large library.
     let tx = c.transaction()?;
@@ -76,21 +77,21 @@ pub(crate) fn follow_container(c: &mut Connection, root: &Path, thumbnails: &Pat
         ("files", "path"),
         ("favorite_items", "file_path"),
     ] {
-        // `marker` ends in `/`, so the match is whole folders; the path gets one too, so a path
+        // `marker` ends in a separator, so the match is whole folders; the path gets one too, so a path
         // that is the old root itself matches.
         tx.execute(
             &format!(
-                "UPDATE {table} SET {column} = ?1 || substr({column}, instr({column} || '/', ?2))
-                 WHERE instr({column} || '/', ?2) > 0 AND substr({column}, 1, instr({column} || '/', ?2) - 1) <> ?1"
+                "UPDATE {table} SET {column} = ?1 || substr({column}, instr({column} || ?3, ?2))
+                 WHERE instr({column} || ?3, ?2) > 0 AND substr({column}, 1, instr({column} || ?3, ?2) - 1) <> ?1"
             ),
-            params![head, marker],
+            params![head, marker, separator],
         )?;
     }
     // A thumbnail keeps its name; `rtrim` with every other character leaves the folder part.
     tx.execute(
-        "UPDATE files SET thumb_path = ?1 || substr(thumb_path, length(rtrim(thumb_path, replace(thumb_path, '/', ''))) + 1)
-         WHERE thumb_path IS NOT NULL AND rtrim(thumb_path, replace(thumb_path, '/', '')) <> ?1",
-        [&thumbnail_dir],
+        "UPDATE files SET thumb_path = ?1 || substr(thumb_path, length(rtrim(thumb_path, replace(thumb_path, ?2, ''))) + 1)
+         WHERE thumb_path IS NOT NULL AND rtrim(thumb_path, replace(thumb_path, ?2, '')) <> ?1",
+        [thumbnail_dir.as_str(), separator],
     )?;
     // One folder row per path, then one file row per path: the oldest, which the person tagged
     // first. A row waiting for sync gives way to the copy on this device.
@@ -226,9 +227,9 @@ fn move_records(connection: &mut Connection, from: &Path, to: &Path) -> Result<(
         tx.execute(
             &format!(
                 "UPDATE {table} SET {column} = ?2 || substr({column}, length(?1) + 1)
-                 WHERE {column} = ?1 OR substr({column}, 1, length(?1) + 1) = ?1 || '/'"
+                 WHERE {column} = ?1 OR substr({column}, 1, length(?1) + 1) = ?1 || ?3"
             ),
-            params![old, new],
+            params![old, new, std::path::MAIN_SEPARATOR_STR],
         )?;
     }
     tx.execute(

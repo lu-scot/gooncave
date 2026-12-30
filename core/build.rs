@@ -23,16 +23,34 @@ fn main() {
         source,
     )
     .expect("embed migrations");
-    if env::var("TARGET").as_deref() == Ok("x86_64-unknown-linux-gnu") {
-        #[cfg(not(target_os = "linux"))]
-        panic!("the Linux app embeds ONNX Runtime, so it builds only on Linux");
-        #[cfg(target_os = "linux")]
-        embed_runtime().expect("download and verify Microsoft's ONNX Runtime 1.30 package; check the network and retry cargo build");
-    }
+    println!("cargo:rustc-check-cfg=cfg(embedded_onnx)");
+    // Its path in Microsoft's package, the name it is stored under, and its SHA-256.
+    let runtime = match env::var("TARGET").as_deref() {
+        Ok("x86_64-unknown-linux-gnu") => (
+            "runtimes/linux-x64/native/libonnxruntime.so",
+            "libonnxruntime.so.1.30.0",
+            "245a6f8c38127551057a1cd1ffd59f0a186a227ade4f3492dea2494eb565542e",
+        ),
+        Ok("x86_64-pc-windows-msvc") => (
+            "runtimes/win-x64/native/onnxruntime.dll",
+            "onnxruntime-1.30.0.dll",
+            "7e39e2bdbba836d98071ef28620735ba36a47c554cf794585269aecc50fab0da",
+        ),
+        _ => return,
+    };
+    println!("cargo:rustc-cfg=embedded_onnx");
+    println!("cargo:rustc-env=ONNX_LIBRARY={}", runtime.1);
+    println!("cargo:rustc-env=ONNX_SHA256={}", runtime.2);
+    #[cfg(not(any(target_os = "linux", target_os = "windows")))]
+    panic!("the desktop app embeds ONNX Runtime, so it builds only on Linux and Windows");
+    #[cfg(any(target_os = "linux", target_os = "windows"))]
+    embed_runtime(runtime).expect("download and verify Microsoft's ONNX Runtime 1.30 package; check the network and retry cargo build");
 }
 
-#[cfg(target_os = "linux")]
-fn embed_runtime() -> Result<(), Box<dyn std::error::Error>> {
+#[cfg(any(target_os = "linux", target_os = "windows"))]
+fn embed_runtime(
+    (source, name, library_hash): (&str, &str, &str),
+) -> Result<(), Box<dyn std::error::Error>> {
     use sha2::{Digest, Sha256};
     use std::io::Read;
     // Microsoft took the GitHub release down on 2026-11-17; the NuGet package ships the same library.
@@ -40,15 +58,14 @@ fn embed_runtime() -> Result<(), Box<dyn std::error::Error>> {
         "https://api.nuget.org/v3-flatcontainer/microsoft.ml.onnxruntime/1.30.0/microsoft.ml.onnxruntime.1.30.0.nupkg";
     const SIZE: u64 = 157_230_753;
     const HASH: &str = "30df119bd9164eaa187666d93147448fdd4a9a1a3caf83f1505daf7af2d1c5d2";
-    const LIB_HASH: &str = "245a6f8c38127551057a1cd1ffd59f0a186a227ade4f3492dea2494eb565542e";
     let output = PathBuf::from(env::var("OUT_DIR")?);
-    let library = output.join("libonnxruntime.so.1.30.0");
+    let library = output.join(name);
     if let Ok(bytes) = fs::read(&library) {
         let hash = Sha256::digest(&bytes)
             .iter()
             .map(|b| format!("{b:02x}"))
             .collect::<String>();
-        if hash == LIB_HASH
+        if hash == library_hash
             && output.join("onnxruntime-LICENSE").is_file()
             && output.join("onnxruntime-ThirdPartyNotices.txt").is_file()
         {
@@ -74,10 +91,7 @@ fn embed_runtime() -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
     for (entry, filename) in [
-        (
-            "runtimes/linux-x64/native/libonnxruntime.so",
-            "libonnxruntime.so.1.30.0",
-        ),
+        (source, name),
         ("LICENSE", "onnxruntime-LICENSE"),
         ("ThirdPartyNotices.txt", "onnxruntime-ThirdPartyNotices.txt"),
     ] {
@@ -87,12 +101,12 @@ fn embed_runtime() -> Result<(), Box<dyn std::error::Error>> {
         }
         let mut bytes = Vec::new();
         entry.read_to_end(&mut bytes)?;
-        if filename == "libonnxruntime.so.1.30.0" {
+        if filename == name {
             let hash = Sha256::digest(&bytes)
                 .iter()
                 .map(|b| format!("{b:02x}"))
                 .collect::<String>();
-            if hash != LIB_HASH {
+            if hash != library_hash {
                 return Err("ONNX Runtime library SHA-256 did not match the pinned release".into());
             }
         }

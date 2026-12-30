@@ -11,11 +11,10 @@ iPhone run the shared Rust core without a server
 | Linux | `GoonCave-linux-x86_64.flatpak` | Updates through the [Flatpak repository](https://lu-scot.github.io/gooncave/) |
 | iPhone | `GoonCave-iphone.ipa` | Unsigned IPA; the owner signs it with KravaSign |
 | Android | `GoonCave-android.apk` | Planned for 3.0.0. Google Play comes later ([#811](https://github.com/lu-scot/gooncave/issues/811)) |
-| Windows | Installer | Planned for 3.0.0 |
+| Windows 11 x64 | `GoonCave-windows-x64.exe` | Planned for 3.0.0. Not signed ([ADR 0019](../adr/0019-windows-installer.md)) |
 
-The weekly workflow includes Android from major version 3. Complete the
-[3.0 launch checklist](release-3.0.md), including Windows packaging, before
-requesting that version.
+The weekly workflow includes Android and Windows from major version 3. Complete the
+[3.0 launch checklist](release-3.0.md) before requesting that version.
 
 Every release rebuilds all supported platforms from the same commit, even if
 only one platform changed. Package filenames are stable and omit the version. The release and tag identify
@@ -91,7 +90,8 @@ The workflow:
 
 1. Chooses one version from merged changes or the explicit override.
 2. Builds Flatpak and IPA from the workflow's `main` commit with that version.
-   From 3.0 it also builds the APK from the same commit.
+   From 3.0 it also builds the APK and the Windows installer from the same commit.
+   It installs, opens and removes the Windows app on the runner.
 3. Waits for all required builds to succeed. It does not run the iPhone shell tests
    again: every pull request must pass them before it merges
    ([ADR 0011](../adr/0011-release-one-mac-runner.md)).
@@ -99,7 +99,7 @@ The workflow:
    (`.github/scripts/flatpak-bundle.sh`), so an install made from the file
    updates from that repository.
 5. Creates a draft titled `GoonCave <version>`, tagged `v<version>`, with the
-   IPA, Flatpak, applicable APK and empty notes, then pushes the tag at that same commit.
+   IPA, Flatpak, applicable APK and Windows installer, and empty notes, then pushes the tag at that same commit.
    It never carries old binaries into a new release.
 
 A build failure prevents the draft. No checksum or metadata files are attached.
@@ -126,6 +126,13 @@ opens the version installed by Flatpak. The next launch compares that version
 with GitHub again. If the portal has nothing to install, the app compares the
 running and installed Flatpak commits so an update from the software center
 also offers Restart. If the portal disconnects, the app offers another try.
+
+On Windows the app downloads `GoonCave-windows-x64.exe` from the latest release
+into the `update` folder of its data, shows the progress and offers Restart. It
+keeps the file only when its size and SHA-256 match GitHub's description. Restart
+closes the app and starts the installer, which replaces the app and opens it.
+The next start deletes the installer. A release without that file shows "The new version is not
+ready for this computer yet". Do not rename the file: installed copies look for that name.
 
 The agent that started the run writes `**New**` and `**Fixed**` lists; omit
 empty lists. Mention the platform when a change applies only there. Compare

@@ -1,10 +1,6 @@
-// The model runs on Android, x86_64 Linux and iOS; elsewhere `Model` is a stub and its helpers go unused.
+// The model runs on Android, iOS and, with the ONNX Runtime that build.rs embeds, x86_64 Linux and Windows; elsewhere `Model` is a stub and its helpers go unused.
 #![cfg_attr(
-    not(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        target_os = "android",
-        target_os = "ios"
-    )),
+    not(any(embedded_onnx, target_os = "android", target_os = "ios")),
     allow(dead_code)
 )]
 
@@ -89,7 +85,7 @@ pub(crate) const ARTIFACTS: &[Artifact] = &[
 ];
 
 pub(crate) const UNAVAILABLE: &str =
-    "Automatic tagging needs Android, iPhone or a Linux computer with AVX2. You can still add tags by hand.";
+    "Automatic tagging needs Android, iPhone or a computer with AVX2. You can still add tags by hand.";
 
 pub(crate) fn model_bytes() -> u64 {
     ARTIFACTS.iter().map(|a| a.size).sum()
@@ -100,7 +96,7 @@ pub(crate) fn available() -> bool {
     {
         true
     }
-    #[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+    #[cfg(embedded_onnx)]
     {
         std::is_x86_feature_detected!("avx2")
     }
@@ -108,11 +104,7 @@ pub(crate) fn available() -> bool {
     {
         crate::wd14_inference::get().is_some()
     }
-    #[cfg(not(any(
-        all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-        target_os = "android",
-        target_os = "ios"
-    )))]
+    #[cfg(not(any(embedded_onnx, target_os = "android", target_os = "ios")))]
     {
         false
     }
@@ -267,21 +259,18 @@ fn select(vocabulary: &[(String, &'static str)], scores: &[f32]) -> Result<Vec<T
     Ok(tags)
 }
 
-#[cfg(any(
-    target_os = "android",
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
+#[cfg(any(target_os = "android", embedded_onnx))]
 pub(crate) struct Model {
     session: ort::session::Session,
     vocabulary: Vec<(String, &'static str)>,
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(embedded_onnx)]
 fn install_runtime(directory: &Path) -> Result<std::path::PathBuf> {
     use std::io::Write;
-    const LIBRARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/libonnxruntime.so.1.30.0"));
-    const HASH: &str = "245a6f8c38127551057a1cd1ffd59f0a186a227ade4f3492dea2494eb565542e";
-    let path = directory.join("libonnxruntime.so.1.30.0");
+    const LIBRARY: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/", env!("ONNX_LIBRARY")));
+    const HASH: &str = env!("ONNX_SHA256");
+    let path = directory.join(env!("ONNX_LIBRARY"));
     if verify(&path, LIBRARY.len() as u64, HASH).is_err() {
         let mut temporary = tempfile::NamedTempFile::new_in(directory)?;
         temporary.write_all(LIBRARY)?;
@@ -310,10 +299,7 @@ fn install_runtime(directory: &Path) -> Result<std::path::PathBuf> {
     Ok(path)
 }
 
-#[cfg(any(
-    target_os = "android",
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu")
-))]
+#[cfg(any(target_os = "android", embedded_onnx))]
 impl Model {
     pub fn load(directory: &Path) -> Result<Self> {
         if !available() {
@@ -333,7 +319,7 @@ impl Model {
             .get_or_init(|| {
                 #[cfg(target_os = "android")]
                 let library = "libonnxruntime.so";
-                #[cfg(target_os = "linux")]
+                #[cfg(embedded_onnx)]
                 let library = install_runtime(directory).map_err(|e| e.to_string())?;
                 ort::init_from(library)
                     .map_err(|e| e.to_string())?
@@ -430,17 +416,9 @@ impl Drop for Model {
     }
 }
 
-#[cfg(not(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    target_os = "android",
-    target_os = "ios"
-)))]
+#[cfg(not(any(embedded_onnx, target_os = "android", target_os = "ios")))]
 pub(crate) struct Model;
-#[cfg(not(any(
-    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
-    target_os = "android",
-    target_os = "ios"
-)))]
+#[cfg(not(any(embedded_onnx, target_os = "android", target_os = "ios")))]
 impl Model {
     pub fn load(_: &Path) -> Result<Self> {
         Err(Error::Unavailable(UNAVAILABLE))

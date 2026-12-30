@@ -120,6 +120,38 @@ async fn the_local_port_is_saved_and_reused() {
         .unwrap();
     assert!(matches!(bind().await, Err(Error::Storage(message)) if message.contains("Invalid")));
 }
+
+// Linux refuses ports below 1024 like Windows refuses a range it reserved.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_saved_port_the_system_no_longer_allows_is_replaced() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    db.call(|c| {
+        Ok(c.execute(
+            "INSERT OR REPLACE INTO meta (key, value) VALUES ('core.http_port', '1')",
+            [],
+        )?)
+    })
+    .await
+    .unwrap();
+    let server = Server::bind(db.clone(), 0, Frontend::Directory(dir.path().into()))
+        .await
+        .unwrap();
+    let saved = db
+        .call(|c| {
+            Ok(c.query_row(
+                "SELECT value FROM meta WHERE key = 'core.http_port'",
+                [],
+                |r| r.get::<_, String>(0),
+            )?)
+        })
+        .await
+        .unwrap();
+    assert_ne!(saved, "1");
+    assert_eq!(server.origin, format!("http://127.0.0.1:{saved}"));
+}
+
 #[tokio::test]
 async fn the_app_pages_are_its_index_and_the_api_is_not_a_page() {
     let dir = tempfile::tempdir().unwrap();

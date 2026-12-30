@@ -100,9 +100,10 @@ class ReleaseTests(unittest.TestCase):
         self.pr(['ios/src-tauri/src/android_media.rs'], ['enhancement'])
         self.assertEqual(self.plan()['version'], '3.1.0')
 
-    def test_android_joins_at_three_and_stays_for_later_versions(self):
+    def test_android_and_windows_join_at_three_and_stay_for_later_versions(self):
         for version in ('2.99.0', '3.0.0', '3.0.1', '4.0.0'):
-            self.assertEqual(self.plan(version)['android'], 'false' if version.startswith('2.') else 'true')
+            for platform in ('android', 'windows'):
+                self.assertEqual(self.plan(version)[platform], 'false' if version.startswith('2.') else 'true')
 
     def test_fix_bumps_patch(self):
         self.git('tag', 'v1.2.1')

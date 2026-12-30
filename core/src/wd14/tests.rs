@@ -93,7 +93,7 @@ async fn cancelled_or_disabled_jobs_cannot_overwrite_tags() {
     .unwrap();
 }
 
-#[cfg(all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"))]
+#[cfg(embedded_onnx)]
 #[tokio::test]
 #[ignore = "Downloads 389 MB of pinned model weights; CI runs this integration test separately"]
 async fn matches_python_reference_images() {

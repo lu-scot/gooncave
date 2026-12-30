@@ -32,12 +32,12 @@ local apps matched it.
 - **Shell: one thin window per platform, with no Swift or Kotlin bridge.**
   Linux is Electron: it starts the Rust core as a process and shows the
   interface the core serves on loopback (see the shell test results). iPhone
-  is Tauri. Windows is Tauri on WebView2, which is Chromium and has no GTK,
-  when Windows is supported.
+  is Tauri. Windows uses the Electron window of Linux
+  ([ADR 0019](0019-windows-installer.md)).
 - **Desktop app:** Linux ships through a signed Flatpak repository on GitHub
   Pages, so installed copies update from the software center; releases attach
-  no `.flatpak` file. Flathub is not a target yet. Windows ships as a Tauri `.exe`
-  installer when it is supported.
+  no `.flatpak` file. Flathub is not a target yet. Windows ships as an
+  installer ([ADR 0019](0019-windows-installer.md)).
 - **iPhone app:** standalone only, on the Rust core. The server client is
   removed. iPhone builds run on hosted macOS in CI and produce an unsigned
   IPA; no Mac is needed.

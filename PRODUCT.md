@@ -28,7 +28,7 @@ GoonCave pulls a person's favourites from every booru onto their own disk and gi
 ## Operating Context
 
 - One Rust core runs on every device and serves the React interface's HTTP API on the device only.
-- Platforms: a desktop app (Linux `.flatpak` first, Windows `.exe` later) and the iPhone app (unsigned IPA). An Android app has no approved release target.
+- Platforms: a desktop app (Linux `.flatpak`, and a Windows `.exe` installer from 3.0) and the iPhone app (unsigned IPA). An Android app has no approved release target.
 - No app is downloadable until the core covers every desktop feature.
 - Sync: each app connects to Google Drive or a WebDAV folder, one at a time ([docs/sync.md](docs/sync.md)). Booru credentials never leave the device.
 - Used in long browsing sessions: scrolling a grid, opening a picture, swiping or stepping to the next one, going fullscreen.

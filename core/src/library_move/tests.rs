@@ -33,16 +33,17 @@ async fn the_library_follows_the_app_to_a_new_container() {
                      -- What builds that did not follow their container left: a newer row for
                      -- the same file, and a row waiting for sync that a favorite points at.
                      INSERT INTO folders (id, user_id, path, type, created_at, updated_at, status)
-                       SELECT 'older', user_id, replace(path, '/A/', '/Z/'), type, created_at, created_at, status FROM folders;
+                       SELECT 'older', user_id, replace(path, '{S}A{S}', '{S}Z{S}'), type, created_at, created_at, status FROM folders;
                      INSERT INTO files (id, folder_id, location_type, path, size_bytes, mtime, sha256, media_type, created_at, updated_at)
-                       SELECT 'later-copy', 'older', 'LOCAL', replace(path, '/A/', '/Z/'), size_bytes, mtime, sha256, media_type, '2999-01-01', '2999-01-01' FROM files;
+                       SELECT 'later-copy', 'older', 'LOCAL', replace(path, '{S}A{S}', '{S}Z{S}'), size_bytes, mtime, sha256, media_type, '2999-01-01', '2999-01-01' FROM files;
                      INSERT INTO files (id, folder_id, location_type, path, size_bytes, mtime, sha256, media_type, created_at, updated_at)
-                       SELECT 'waiting', 'older', 'REMOTE', replace(path, '/A/', '/Z/') || '.remote', size_bytes, mtime, sha256, media_type, created_at, created_at FROM files WHERE id <> 'later-copy';
+                       SELECT 'waiting', 'older', 'REMOTE', replace(path, '{S}A{S}', '{S}Z{S}') || '.remote', size_bytes, mtime, sha256, media_type, created_at, created_at FROM files WHERE id <> 'later-copy';
                      INSERT INTO favorite_items (user_id, provider, remote_id, file_path, created_at, updated_at)
                        SELECT '{OWNER_ID}', 'e621', '2', path, {NOW}, {NOW} FROM files WHERE id = 'waiting';
                      INSERT INTO sync_records (kind, record_key, data, changed_at, applied)
                        SELECT 'tag', json_array(sha256, 'only-on-the-later-copy', 'MANUAL'), '{{}}', {NOW}, 1 FROM files WHERE id = 'later-copy';",
-                    NOW = crate::library::NOW
+                    NOW = crate::library::NOW,
+                    S = std::path::MAIN_SEPARATOR
                 ))?;
                 Ok(())
             })
@@ -148,13 +149,15 @@ async fn a_library_moves_with_its_records() {
 }
 
 /// In a folder that cannot be written a rename fails, as it does across file systems, and the
-/// library is copied instead.
+/// library is copied instead. Only Linux had versions that kept the library in Pictures.
+#[cfg(unix)]
 fn writable(folder: &Path, yes: bool) {
     use std::os::unix::fs::PermissionsExt;
     let mode = if yes { 0o755 } else { 0o555 };
     std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn a_library_whose_records_cannot_move_stays_whole_where_it_was() {
     for renamed in [true, false] {
@@ -191,6 +194,7 @@ async fn a_library_whose_records_cannot_move_stays_whole_where_it_was() {
     }
 }
 
+#[cfg(unix)]
 #[test]
 fn a_library_that_cannot_be_renamed_is_copied_even_if_the_old_folder_stays() {
     let dir = tempfile::tempdir().unwrap();
