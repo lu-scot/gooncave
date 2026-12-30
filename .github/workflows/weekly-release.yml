@@ -66,7 +66,7 @@ jobs:
       skip-tests: true
 
   android:
-    name: Sign the GitHub APK and Play bundle
+    name: Build and sign the Android app
     needs: plan
     if: needs.plan.outputs.version != '' && needs.plan.outputs.android == 'true'
     runs-on: ubuntu-latest
@@ -85,7 +85,7 @@ jobs:
           node-version: 24
       - name: Prepare Android SDK and Rust
         run: bash ../.github/scripts/android-setup.sh
-      - name: Build both packages with one version code
+      - name: Build the APK
         env:
           ACTIVITY_URL: ${{ vars.GOONCAVE_ACTIVITY_URL }}
         run: |
@@ -99,29 +99,21 @@ jobs:
           fi
           code=$(($(date +%s) - 1577836800))
           config=$(jq -nc --arg version "$VERSION" --argjson code "$code" '{version:$version,bundle:{android:{versionCode:$code}}}')
-          npm run tauri -- android build --ci --apk --aab --target aarch64 --target x86_64 --config "$config"
+          npm run tauri -- android build --ci --apk --target aarch64 --target x86_64 --config "$config"
           apk=(src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk)
           python3 scripts/check-android.py "${apk[0]}"
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${apk[0]}" > "$RUNNER_TEMP/package.txt"
           grep -F "name='app.gooncave.android' versionCode='$code' versionName='$VERSION'" "$RUNNER_TEMP/package.txt"
-      - name: Sign and verify packages
+      - name: Sign and verify the APK
         env:
           APP_STORE_B64: ${{ secrets.ANDROID_APP_STORE_B64 }}
           APP_PASSWORD: ${{ secrets.ANDROID_APP_PASSWORD }}
-          UPLOAD_STORE_B64: ${{ secrets.ANDROID_UPLOAD_STORE_B64 }}
-          UPLOAD_PASSWORD: ${{ secrets.ANDROID_UPLOAD_PASSWORD }}
-          BUNDLE_PASSWORD: ${{ secrets.ANDROID_BUNDLE_PASSWORD }}
         run: |
-          bash scripts/sign-android.sh src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk src-tauri/gen/android/app/build/outputs/bundle/universalRelease/*.aab "$RUNNER_TEMP/android"
+          bash scripts/sign-android.sh src-tauri/gen/android/app/build/outputs/apk/universal/release/*.apk "$RUNNER_TEMP/android"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gooncave-android
           path: ${{ runner.temp }}/android/GoonCave-android.apk
-          if-no-files-found: error
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: gooncave-play-encrypted
-          path: ${{ runner.temp }}/android/GoonCave-android.aab.gpg
           if-no-files-found: error
 
   draft:
