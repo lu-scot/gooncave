@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
   keepListPlace,
+  listPlace,
   rememberListPlace,
   seedListPlace,
   takeListScrollY,
@@ -195,6 +196,23 @@ describe('useWindowScrollScreen', () => {
     runFrames(100);
 
     expect(scrollY).toBe(600);
+  });
+
+  it('says where the reader is by the top tile on screen, or where they left the list', () => {
+    const tops = { above: -500, first: 40, second: 300 };
+    for (const [id, top] of Object.entries(tops)) {
+      const tile = document.createElement('div');
+      tile.dataset.detailAnchor = id;
+      vi.spyOn(tile, 'getBoundingClientRect').mockReturnValue({ top, bottom: top + 200 } as DOMRect);
+      document.body.append(tile);
+    }
+    show({ kind: 'list', key: 'grid-place' });
+    scrollY = 900;
+    expect(listPlace('grid-place')).toEqual({ scrollY: 900, anchorId: 'first', viewportTop: 40 });
+    rememberListPlace('grid-place', 'second');
+    show({ kind: 'detail', key: 'post' });
+    scrollY = 0;
+    expect(listPlace('grid-place')).toEqual({ scrollY: 900, anchorId: 'second', viewportTop: 300 });
   });
 
   it('leaves the window alone for a list with no place', () => {

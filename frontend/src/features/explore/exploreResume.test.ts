@@ -1,12 +1,20 @@
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 
-import { listToSave, resumeExplore, savedList } from './exploreResume';
+import { explorePlace, listToSave, offerExploreResults, resumeExplore, savedList, saveExploreList } from './exploreResume';
 import { readExploreQuery, readExploreSnapshot, writeExploreSnapshot, type ExploreSnapshot } from './exploreSnapshot';
 
-import type { ExplorePost } from '@/api';
+import { api, type ExplorePost } from '@/api';
 import { RESUME_MAX_POSTS, type SavedPlace } from '@/lib/resume';
 
-afterEach(() => writeExploreSnapshot(null));
+vi.mock('@/lib/platform', async (original) => ({
+  ...(await original<object>()),
+  isIos: () => true
+}));
+
+afterEach(() => {
+  writeExploreSnapshot(null);
+  vi.restoreAllMocks();
+});
 
 const post = (remoteId: string) => ({ siteId: 's', remoteId, tags: [] }) as unknown as ExplorePost;
 const snapshot = (posts: ExplorePost[]): ExploreSnapshot => ({
@@ -69,4 +77,29 @@ it('opens only the search when the kept list answers another one or is damaged',
   resumeExplore(place('key'), { key: 'key', posts: 'broken' });
   expect(readExploreSnapshot('key')).toBeNull();
   expect(readExploreQuery()).toEqual(query);
+});
+
+it('hands each list to the core once, and again after one was not kept', async () => {
+  vi.spyOn(api, 'reportWindowError').mockResolvedValue(undefined);
+  const save = vi.spyOn(api, 'saveResumeList').mockRejectedValueOnce(new Error('down')).mockResolvedValue(undefined);
+  let shown = snapshot([post('1')]);
+  const stop = offerExploreResults(() => ({ snapshot: shown, query }));
+  saveExploreList();
+  await vi.waitFor(() => {
+    saveExploreList();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+  saveExploreList();
+  shown = snapshot([post('1'), post('2')]);
+  saveExploreList();
+  await vi.waitFor(() => expect(save).toHaveBeenCalledTimes(3));
+  expect(save).toHaveBeenLastCalledWith(listToSave(shown));
+  expect(explorePlace()).toEqual({ key: 'key', query });
+
+  stop();
+  shown = snapshot([post('3')]);
+  saveExploreList();
+  expect(explorePlace()).toBeNull();
+  await Promise.resolve();
+  expect(save).toHaveBeenCalledTimes(3);
 });

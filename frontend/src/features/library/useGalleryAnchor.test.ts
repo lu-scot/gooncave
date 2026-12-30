@@ -79,3 +79,31 @@ it('a reopened Library goes to its file only once the tiles have their final pla
   expect(resumedAnchor()).toBeNull();
   act(() => root.unmount());
 });
+
+it('a reader who scrolls on the way to the file stays where they are, but not by unlocking the app', () => {
+  const seed = vi.spyOn(windowScroll, 'seedListPlace').mockClear();
+  resumeGallery({ ...galleryPlace(), anchor: { after: ['c'], before: [], viewportTop: 20 } }, true);
+  const virtualizer = { measurementsCache: items, getVirtualItems: () => items, scrollOffset: 0 } as unknown as Virtualizer<Window, Element>;
+  const masonry = document.createElement('div');
+  vi.spyOn(masonry, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList);
+  function Grid({ laidOut }: { laidOut: boolean }) {
+    useGalleryAnchor({
+      virtualizer, stacks, scrollMargin: 100, openFileId: null, location: undefined, filesLocation: undefined,
+      hasMore: false, onLoadMore: undefined, laidOut, masonryElement: { current: masonry }
+    });
+    return null;
+  }
+  const root = createRoot(document.createElement('div'));
+  act(() => root.render(createElement(Grid, { laidOut: false })));
+  const lock = document.createElement('div');
+  lock.className = 'app-lock';
+  document.body.append(lock);
+  lock.dispatchEvent(new Event('touchstart', { bubbles: true }));
+  expect(resumedAnchor()?.after).toEqual(['c']);
+  document.body.dispatchEvent(new Event('touchstart', { bubbles: true }));
+  expect(resumedAnchor()).toBeNull();
+  act(() => root.render(createElement(Grid, { laidOut: true })));
+  expect(seed).not.toHaveBeenCalled();
+  act(() => root.unmount());
+  lock.remove();
+});
