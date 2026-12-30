@@ -60,6 +60,11 @@ pub(super) const COUNTS: &str =
 /// Whether file `f` already has tags from a target site. `?2` is [`automatic_targets`].
 pub(super) const FOUND: &str = "EXISTS(SELECT 1 FROM file_tags ft WHERE ft.file_id=f.id AND lower(ft.source) IN (SELECT lower(value) FROM json_each(?2)) AND ft.source_url IS NOT NULL)";
 
+/// Whether file `f` has a picture to search with: its original on this device, or a preview that
+/// shows the whole picture (one ending in `media::CROPPED_THUMB_SUFFIX` shows the top of a strip).
+pub(super) const SEARCHABLE: &str =
+    "(f.location_type='LOCAL' OR f.thumb_path NOT LIKE '%-crop.jpg')";
+
 const ISO: &str = "'%Y-%m-%dT%H:%M:%fZ'";
 
 /// Whether `provider` has no counted search of the file yet.
@@ -108,9 +113,10 @@ pub(crate) fn trim_history(c: &rusqlite::Connection, file: &str, run: &str) -> R
     Ok(())
 }
 
-/// The files on this device without a target source, each with `provider`'s next search, as
-/// columns `id`, `created`, `last` (its latest search), `phase` (0 in the first week, 1 when
-/// searched again) and `at` (`NULL` while SauceNAO waits for a Fluffle search or has no key, or when the provider is done).
+/// The files with a picture to search with ([`SEARCHABLE`]) and without a target source, each with
+/// `provider`'s next search, as columns `id`, `created`, `last` (its latest search), `phase` (0 in
+/// the first week, 1 when searched again) and `at` (`NULL` while SauceNAO waits for a Fluffle
+/// search or has no key, or when the provider is done).
 /// `filter` narrows the files. Parameters: `?1` owner, `?2` targets, `?3` [`ready`], `?4` [`limits`].
 pub(super) fn queue(provider: &str, filter: &str) -> String {
     debug_assert!(PROVIDERS.contains(&provider));
@@ -143,7 +149,7 @@ pub(super) fn queue(provider: &str, filter: &str) -> String {
             CASE WHEN {waits} THEN NULL ELSE max(coalesce(retry.requested_at,{next}),json_extract(?3,'$.{provider}')) END AS at
         FROM (SELECT f.id,f.created_at AS created,{first} AS first,{last} AS last
             FROM files f JOIN library_folders folders ON folders.id=f.folder_id
-            WHERE folders.user_id=?1 AND f.location_type='LOCAL' AND NOT {FOUND} {filter} LIMIT -1) q
+            WHERE folders.user_id=?1 AND {SEARCHABLE} AND NOT {FOUND} {filter} LIMIT -1) q
         LEFT JOIN source_retries retry ON retry.file_id=q.id AND retry.provider='{provider}' AND retry.requested_at>q.last"
     )
 }
@@ -275,7 +281,8 @@ pub(super) async fn restore_pauses(db: &Database) {
 }
 
 /// What automatic search does next with a file: `{"state":"scheduled","at":…}`, or a `state` of
-/// `running`, `off`, `stopped` (retry limit), `found` or `away` (the original is on another device).
+/// `running`, `off`, `stopped` (retry limit), `found` or `away` (the original is on another device and
+/// no preview shows the whole picture).
 /// With `ahead`, a file due now also gets `ahead`, the files its next provider searches first.
 /// `Null` when the file is not in the library.
 pub(crate) fn next_search(
@@ -288,13 +295,13 @@ pub(crate) fn next_search(
     let row = c
         .query_row(
             &format!("SELECT EXISTS(SELECT 1 FROM provider_runs r WHERE r.file_id=f.id AND r.status IN ('RUNNING','PENDING')),
-                {FOUND},f.location_type='LOCAL'
+                {FOUND},coalesce({SEARCHABLE},0)
                 FROM files f JOIN library_folders folders ON folders.id=f.folder_id WHERE f.id=?5 AND folders.user_id=?1"),
             rusqlite::params![OWNER_ID, targets.to_string(), ready, limits(), id],
             |r| Ok((r.get::<_, bool>(0)?, r.get::<_, bool>(1)?, r.get::<_, bool>(2)?)),
         )
         .optional()?;
-    let Some((running, found, here)) = row else {
+    let Some((running, found, searchable)) = row else {
         return Ok(Value::Null);
     };
     if running {
@@ -306,7 +313,7 @@ pub(crate) fn next_search(
     if found {
         return Ok(json!({"state":"found"}));
     }
-    if !here {
+    if !searchable {
         return Ok(json!({"state":"away"}));
     }
     let mut next: Option<(String, &str)> = None;
@@ -388,8 +395,10 @@ pub(crate) async fn retry_stopped(db: &Database, ready: String) -> Result<()> {
 pub(crate) fn progress(c: &rusqlite::Connection, ready: &str) -> Result<Value> {
     let (enabled, targets) = automatic_targets(c)?;
     let total: i64 = c.query_row(
-        "SELECT count(*) FROM files f JOIN library_folders folders ON folders.id=f.folder_id
-        WHERE folders.user_id=?1 AND f.location_type='LOCAL'",
+        &format!(
+            "SELECT count(*) FROM files f JOIN library_folders folders ON folders.id=f.folder_id
+        WHERE folders.user_id=?1 AND {SEARCHABLE}"
+        ),
         [OWNER_ID],
         |r| r.get(0),
     )?;

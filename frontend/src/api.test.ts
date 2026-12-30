@@ -251,6 +251,8 @@ test.each<[string, () => Promise<unknown>, string, string, unknown?]>([
   ['updateShortcuts', () => api.updateShortcuts({ next: 'd' }), 'PUT', '/settings/shortcuts', { bindings: { next: 'd' } }],
   ['newSubscriptionPosts', () => api.newSubscriptionPosts({ siteIds: ['a', 'b'], after: 5, unread: true }), 'GET', '/explore/subscriptions/new?sites=a%2Cb&after=5&unread=1'],
   ['newSubscriptionPosts with read posts', () => api.newSubscriptionPosts({ siteIds: ['a'], after: 0, unread: false }), 'GET', '/explore/subscriptions/new?sites=a&after=0'],
+  ['subscriptionsChanged', () => api.subscriptionsChanged({ siteIds: ['a'], posts: ['a:1'], signal: new AbortController().signal }), 'POST', '/explore/subscriptions/changed', { sites: ['a'], posts: ['a:1'] }],
+  ['catchUpSubscriptions', () => api.catchUpSubscriptions({ siteIds: ['a'], posts: ['a:1'], cursor: 'c', newestAt: 5, unread: true, signal: new AbortController().signal }), 'POST', '/explore/subscriptions/catch-up', { sites: ['a'], posts: ['a:1'], cursor: 'c', newestAt: 5, unread: true }],
   ['subscriptionProgress', () => api.subscriptionProgress(), 'GET', '/explore/subscriptions/progress'],
   ['exploreRelations of a child', () => api.exploreRelations({ siteId: 'a', remoteId: '1', parentId: '9', hasChildren: false }), 'GET', '/explore/post-relations?siteId=a&remoteId=1&hasChildren=false&parentId=9'],
   ['exploreRelations of a parent', () => api.exploreRelations({ siteId: 'a', remoteId: '1', parentId: null, hasChildren: true }), 'GET', '/explore/post-relations?siteId=a&remoteId=1&hasChildren=true'],

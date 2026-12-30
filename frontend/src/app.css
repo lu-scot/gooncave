@@ -2017,16 +2017,6 @@ html.panel-over-keyboard #root {
   outline-offset: 2px;
 }
 
-/* An Explore tile on a phone shares its row with the post's actions, which
-   leave no room for a player: the icon stays as the mark of a video and the
-   tap goes through to the tile, which opens the detail view. A Library tile
-   plays in place on a phone too. */
-@media (hover: none) and (pointer: coarse) {
-  .explore-video-play:not(.gallery-video-play) {
-    pointer-events: none;
-  }
-}
-
 .explore-source-icons {
   border: 0;
   padding: 0;
@@ -2506,23 +2496,36 @@ html.panel-over-keyboard #root {
 }
 
 .file-detail-loading-layer {
-  display: grid;
-  place-items: center;
+  position: relative;
   min-height: 100vh;
   background: hsl(var(--page-background));
 }
 
 .file-detail-frame.is-fullscreen .file-detail-loading-layer {
+  display: grid;
+  place-items: center;
   min-height: 0;
   height: 100%;
   background: #000;
 }
 
+/* LoadingLayer sets `top` to the middle of the screen. */
 .file-detail-loading-text {
+  position: absolute;
+  top: 50%;
+  left: 0;
+  right: 0;
+  transform: translateY(-50%);
   display: flex;
+  justify-content: center;
   align-items: center;
   gap: 0.5rem;
   color: hsl(var(--foreground) / 0.72);
+}
+
+.file-detail-frame.is-fullscreen .file-detail-loading-text {
+  position: static;
+  transform: none;
 }
 
 .file-detail-preview-shell {
@@ -2609,6 +2612,14 @@ html.panel-over-keyboard #root {
      carries no transform and stays on the compositor's simple path. */
   transform: var(--file-detail-zoom, none);
   transform-origin: center;
+}
+
+/* A mouse notch enlarges the picture by a quarter at once, which looks like a stutter: the picture
+   glides there. Pinches and drags already come in small steps, and a glide would trail behind them. */
+@media (prefers-reduced-motion: no-preference) {
+  .file-detail-frame.is-fullscreen .file-detail-media-wrap[data-zoom-notch] .file-detail-media {
+    transition: transform 200ms var(--ease-out-quint);
+  }
 }
 
 .file-detail-media-wrap.is-zoomed {

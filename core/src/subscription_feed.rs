@@ -11,8 +11,8 @@ use crate::{
     Error, Result,
 };
 use axum::{
-    extract::{Query, State},
-    routing::get,
+    extract::{DefaultBodyLimit, Query, State},
+    routing::{get, post},
     Json, Router,
 };
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -38,6 +38,11 @@ const RETENTION_DAYS: i64 = 365;
 const MAX_NEW_PAGES: usize = 25;
 /// Newest post IDs kept per search to recognise where the last sync stopped.
 const HEAD_IDS: usize = 40;
+/// Posts one answer to an open feed carries after a subscription was added, the most a feed page
+/// may have; the page asks again for the rest.
+const CAUGHT_UP_POSTS: usize = 100;
+/// An open feed sends the key of every post it was offered, about 60 bytes each: room for 17,000.
+const MAX_OPEN_FEED_BYTES: usize = 1024 * 1024;
 /// How long one feed page may spend reading older posts from the sites.
 const READ_BUDGET: Duration = Duration::from_secs(8);
 
@@ -45,6 +50,14 @@ pub(crate) fn routes() -> Router<Database> {
     Router::new()
         .route("/explore/subscriptions", get(feed))
         .route("/explore/subscriptions/new", get(new_posts))
+        .route(
+            "/explore/subscriptions/changed",
+            post(changed).layer(DefaultBodyLimit::max(MAX_OPEN_FEED_BYTES)),
+        )
+        .route(
+            "/explore/subscriptions/catch-up",
+            post(catch_up).layer(DefaultBodyLimit::max(MAX_OPEN_FEED_BYTES)),
+        )
         .route("/explore/subscriptions/progress", get(progress))
 }
 
@@ -130,30 +143,10 @@ async fn sync_sites(
     opening: bool,
 ) -> HashMap<usize, String> {
     let rows = match prepare(db, t, sites).await {
-        Ok(rows) => rows,
+        Ok((rows, _)) => rows,
         Err(e) => return (0..sites.len()).map(|i| (i, e.to_string())).collect(),
     };
-    let cutoff = now() - RETENTION_DAYS * 86_400;
-    if let Err(e) = db
-        .call(move |c| {
-            let tx = c.transaction()?;
-            tx.execute(
-                "DELETE FROM subscription_posts WHERE sort_at < ?1",
-                [cutoff],
-            )?;
-            // The feed ends where the kept posts end: reading on would show posts the next sync
-            // deletes, and leave a gap where it already did.
-            tx.execute(
-                "UPDATE subscription_searches SET done=1 WHERE tail_at < ?1",
-                [cutoff],
-            )?;
-            tx.commit()?;
-            Ok(())
-        })
-        .await
-    {
-        eprintln!("[developer] Old subscription posts were not deleted: {e}");
-    }
+    end_at_retention(db, false).await;
     let recent = now() - SYNCED_RECENTLY;
     let rows = rows
         .into_iter()
@@ -180,6 +173,34 @@ async fn sync_sites(
     drop(reported);
     hits(db, sites, &saved).await;
     failed
+}
+/// Ends the feed at [`RETENTION_DAYS`]. `delete` also removes the older posts: only when a feed
+/// loads from its first page, or a post an open feed shows would count as brought by no search
+/// (see [`reading::changed`]).
+async fn end_at_retention(db: &Database, delete: bool) {
+    let cutoff = now() - RETENTION_DAYS * 86_400;
+    let ended = db
+        .call(move |c| {
+            let tx = c.transaction()?;
+            if delete {
+                tx.execute(
+                    "DELETE FROM subscription_posts WHERE sort_at < ?1",
+                    [cutoff],
+                )?;
+            }
+            // Reading on would show posts the next opening deletes, and leave a gap where one
+            // already did.
+            tx.execute(
+                "UPDATE subscription_searches SET done=1 WHERE tail_at < ?1",
+                [cutoff],
+            )?;
+            tx.commit()?;
+            Ok(())
+        })
+        .await;
+    if let Err(e) = ended {
+        eprintln!("[developer] Old subscription posts were not deleted: {e}");
+    }
 }
 /// The names of the sites `rows` read, each once, as the progress shows them.
 fn site_names(sites: &[Site], rows: &[Row]) -> Vec<String> {

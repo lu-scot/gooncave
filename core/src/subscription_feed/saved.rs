@@ -81,22 +81,85 @@ pub(super) fn saved_page(
          ORDER BY sort_at DESC, site_id, remote_id LIMIT ?"
     ))?;
     let rows = s
-        .query_map(params_from_iter(args), |r| {
-            Ok((
-                Key {
-                    site: r.get(0)?,
-                    id: r.get(1)?,
-                    at: r.get(2)?,
-                },
-                r.get::<_, String>(3)?,
-            ))
-        })?
+        .query_map(params_from_iter(args), saved_row)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let posts = rows
         .into_iter()
         .map(|(key, post)| Ok((key, serde_json::from_str(&post).map_err(|_| damaged())?)))
         .collect::<Result<Vec<_>>>()?;
     Ok((posts, floor))
+}
+fn saved_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<(Key, String)> {
+    Ok((
+        Key {
+            site: r.get(0)?,
+            id: r.get(1)?,
+            at: r.get(2)?,
+        },
+        r.get(3)?,
+    ))
+}
+/// The lowest place among the `offered` posts (a JSON list of `siteId:remoteId`) still saved.
+pub(super) fn last_offered(c: &Connection, offered: &str) -> Result<Key> {
+    Ok(c.query_row(
+        "SELECT site_id,remote_id,sort_at,'' FROM subscription_posts
+         WHERE site_id||':'||remote_id IN (SELECT value FROM json_each(?1))
+         ORDER BY sort_at, site_id DESC, remote_id DESC LIMIT 1",
+        [offered],
+        saved_row,
+    )
+    .optional()?
+    .map_or_else(Key::top, |(key, _)| key))
+}
+/// The saved posts of `sites` (a JSON list of ids) that an open feed lacks between its newest post
+/// and `last`, newest first, at most one more than [`CAUGHT_UP_POSTS`].
+pub(super) fn missing_posts(
+    c: &Connection,
+    sites: &str,
+    open: &OpenFeed,
+    offered: &str,
+    last: &Key,
+) -> Result<Vec<(Key, Value)>> {
+    let mut s = c.prepare(
+        "SELECT site_id,remote_id,sort_at,post FROM subscription_posts p
+         WHERE site_id IN (SELECT value FROM json_each(?1))
+           AND sort_at<=?2 AND (sort_at>?3 OR (sort_at=?3 AND (site_id,remote_id)<(?4,?5)))
+           AND site_id||':'||remote_id NOT IN (SELECT value FROM json_each(?6))
+           AND NOT (?7 AND EXISTS(SELECT 1 FROM read_marks m WHERE m.scope='post'
+               AND m.user_id=?8 AND m.item_key=p.site_id||':'||p.remote_id))
+         ORDER BY sort_at DESC, site_id, remote_id LIMIT ?9",
+    )?;
+    let rows = s
+        .query_map(
+            params![
+                sites,
+                open.newest_at.unwrap_or(i64::MAX),
+                last.at,
+                last.site,
+                last.id,
+                offered,
+                open.unread,
+                OWNER_ID,
+                CAUGHT_UP_POSTS as i64 + 1
+            ],
+            saved_row,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    rows.into_iter()
+        .map(|(key, post)| Ok((key, serde_json::from_str(&post).map_err(|_| damaged())?)))
+        .collect()
+}
+/// Whether the feed of `sites` (a JSON list of ids) has posts after `last`, saved or on a site.
+pub(super) fn goes_on(c: &Connection, sites: &str, last: &Key) -> Result<bool> {
+    Ok(c.query_row(
+        "SELECT EXISTS(SELECT 1 FROM subscription_searches
+             WHERE site_id IN (SELECT value FROM json_each(?1)) AND done=0 AND tail_at IS NOT NULL)
+           OR EXISTS(SELECT 1 FROM subscription_posts
+             WHERE site_id IN (SELECT value FROM json_each(?1))
+               AND (sort_at<?2 OR (sort_at=?2 AND (site_id,remote_id)>(?3,?4))))",
+        params![sites, last.at, last.site, last.id],
+        |r| r.get(0),
+    )?)
 }
 /// The searches that may have older posts, highest oldest date first.
 pub(super) fn open_searches(c: &Connection, sites: &[Site]) -> Result<Vec<Row>> {

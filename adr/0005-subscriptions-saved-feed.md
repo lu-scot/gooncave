@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted on 2026-11-19. Replaces the live feed of #714.
+Accepted on 2026-11-19. Replaces the live feed of #714. The rule for a removed
+search was replaced on 2026-12-30 (see "A changed subscription keeps the
+feed").
 
 ## Date
 
@@ -41,6 +43,15 @@ Accepted on 2026-11-19. Replaces the live feed of #714.
 - **New posts wait above.** Posts the sync finds while the feed is open are
   not inserted above the reader; a label at the top says how many and
   reloads.
+- **A changed subscription keeps the feed** (2026-12-30). Removing a search
+  deletes the site's saved posts that show its tags and no tags of a search
+  still followed. The open feed drops those posts and keeps the others and the
+  reader's place. An added search is read in the background: those of its
+  posts that belong among the posts shown join them at their dates, without
+  moving what is on screen, and the older ones come with Load more. Only
+  counting them in the label for new posts was tried first: they stayed out of
+  the list until the reader loaded it again. While a post is open the list waits for it to
+  close.
 - **Danbooru** searches only the tags that have posts or are aliases there;
   the lookup is kept a day.
 - **Device only.** The saved feed is not synced and not in backups.
@@ -48,13 +59,20 @@ Accepted on 2026-11-19. Replaces the live feed of #714.
 ## Consequences
 
 - The first opening after installing reads one page per search (15 s
-  measured on the owner's library). Adding a search keeps the saved posts.
-  Removing one, or changing a site's address or engine, deletes that site's
-  saved posts and reads it again, because a saved post does not record which
-  search found it.
+  measured on the owner's library).
+- A saved post does not record which search found it, so a removed search is
+  recognized by its tags. A post that shows the tags of no followed search
+  stays: the site listed it for a reason its tags do not tell. Exclusions and
+  terms such as `score:>5` are ignored, so a post can stay although the search
+  left would not list it.
+- The site's saved posts are deleted and read again, and the open feed loads
+  from its first page, when tags cannot tell: a search removed or still
+  followed has only terms such as `score:>5`, only exclusions or a wildcard, has
+  letters other than plain Latin ones, or is a pool on a site other than e621.
+  The same happens when a site's address or engine changes.
 - The database grows by about 8 MB a month on the owner's subscriptions
   (about 58 posts a day, about 4 KB each). Posts older than 365 days are
-  deleted.
+  deleted when the feed loads from its first page.
 - Saved posts can be read offline.
 
 ## Rejected alternatives
@@ -65,6 +83,12 @@ Accepted on 2026-11-19. Replaces the live feed of #714.
   top instead of reading them in time.
 - **Caching the live feed's site pages:** helps only a reopening within the
   cache time.
+
+- **Recording per post which search found it:** needs a migration, and
+  Danbooru answers two tags per request without saying which one matched.
+- **Deleting a site's posts on every removed search** (the rule until
+  2026-12-30): one Unfollow emptied the feed and sent the reader back to the
+  top.
 
 ## Before changing this
 

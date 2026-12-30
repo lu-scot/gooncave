@@ -104,6 +104,24 @@ export const collectSubscriptionPosts = async (options: {
   return { posts, nextCursor, newestAt, hasMore, siteErrors };
 };
 
+/**
+ * Puts `added` among `shown`, both newest first, each at its date and after the shown posts of the
+ * same moment. The core gives every feed post the date it sorts by; the shown ones keep their order.
+ */
+export const insertByDate = <T extends Pick<ExplorePost, 'createdAt'>>(
+  shown: readonly T[],
+  added: readonly T[]
+): T[] => {
+  const at = (post: T) => Date.parse(post.createdAt ?? '');
+  const merged: T[] = [];
+  let next = 0;
+  for (const post of shown) {
+    while (next < added.length && at(added[next]) > at(post)) merged.push(added[next++]);
+    merged.push(post);
+  }
+  return [...merged, ...added.slice(next)];
+};
+
 type FeedDay<T> = {
   /** Local calendar day, `YYYY-MM-DD`, or null before the first dated post. */
   key: string | null;

@@ -104,7 +104,7 @@ export function OriginalsSettings() {
           <span className="block text-muted-foreground text-xs">
             {value.folderConnected
               ? `Uploads your files, about ${formatBytes(value.localBytes)}, so every device can open them. Booru favorites and settings sync even when this is off.`
-              : 'Connect Google Drive or a WebDAV folder above first: the files go there.'}
+              : 'Connect a sync folder above first: the files go there.'}
           </span>
         </span>
         <Switch className="shrink-0" id="originals-upload" name="originals-upload"

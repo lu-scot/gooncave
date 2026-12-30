@@ -128,7 +128,7 @@ object Vault {
                     else -> error("Unknown lock action")
                 }
                 check(edit.commit())
-                Device.activity.get()?.let { host -> host.runOnUiThread { host.secureWindow() } }
+                Device.activity.get()?.let { host -> host.runOnUiThread { host.hideInRecents() } }
             }
         }
     }

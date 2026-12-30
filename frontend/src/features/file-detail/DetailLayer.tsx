@@ -1,5 +1,5 @@
 import { Loader2 } from 'lucide-react';
-import React from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { layerClass, type LayerMedia, mediaWrapClass, mediaWrapStyle } from './layerMedia';
 import { PhoneActions } from './PhoneActions';
@@ -90,9 +90,27 @@ export function EmptyLayer({ direction }: { direction: Direction }): React.React
  * waits here, so the reader sees why the picture has not changed.
  */
 export function LoadingLayer({ direction }: { direction: Direction }): React.ReactElement {
+  const layerRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLParagraphElement>(null);
+  // The layer is as tall as the open post, so its middle can lie below the screen. The text is
+  // placed on the screen's middle instead. The layer also moves when the detail opens, without a
+  // scroll, so every render measures it again: a swipe re-renders the panel on each touch.
+  const centre = useCallback(() => {
+    if (!layerRef.current || !textRef.current) return;
+    textRef.current.style.top = `${window.innerHeight / 2 - layerRef.current.getBoundingClientRect().top}px`;
+  }, []);
+  useLayoutEffect(() => centre());
+  useEffect(() => {
+    window.addEventListener('scroll', centre, { capture: true, passive: true });
+    window.addEventListener('resize', centre);
+    return () => {
+      window.removeEventListener('scroll', centre, { capture: true });
+      window.removeEventListener('resize', centre);
+    };
+  }, [centre]);
   return (
-    <div className={`file-detail-panel file-detail-panel-preview file-detail-panel-${direction} file-detail-loading-layer`}>
-      <p role="status" className="file-detail-loading-text">
+    <div ref={layerRef} className={`file-detail-panel file-detail-panel-preview file-detail-panel-${direction} file-detail-loading-layer`}>
+      <p ref={textRef} role="status" className="file-detail-loading-text">
         <Loader2 className="size-5 animate-spin" aria-hidden="true" />
         Loading more posts…
       </p>

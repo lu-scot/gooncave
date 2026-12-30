@@ -83,6 +83,102 @@ async fn saved_fluffle_results_are_trusted_by_match_class_and_checked_first() {
     );
 }
 
+/// A file searched before its original left the device kept its match and never got the tags.
+#[tokio::test]
+async fn a_thumbnail_confirms_a_match_when_the_original_is_on_another_device() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(
+        &directory.path().join("data"),
+        &directory.path().join("library"),
+    )
+    .unwrap();
+    let drawing = |mirrored: bool| {
+        image::RgbImage::from_fn(200, 160, |x, y| {
+            let x = if mirrored { 199 - x } else { x };
+            image::Rgb([
+                (x + 20) as u8,
+                (y + 40) as u8,
+                if x < 60 { 220 } else { 30 },
+            ])
+        })
+    };
+    let thumb = directory.path().join("thumb.png");
+    drawing(false).save(&thumb).unwrap();
+    let serve = |mirrored: bool| {
+        let path = directory.path().join(format!("{mirrored}.png"));
+        drawing(mirrored).save(&path).unwrap();
+        let bytes = std::fs::read(path).unwrap();
+        axum::routing::get(move || async move { ([("content-type", "image/png")], bytes) })
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let app = Router::new()
+        .route("/same.png", serve(false))
+        .route("/other.png", serve(true));
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let (site, thumb) = (base.clone(), thumb.to_string_lossy().into_owned());
+    let root = directory
+        .path()
+        .join("library")
+        .to_string_lossy()
+        .into_owned();
+    db.call(move |c| {
+        c.execute("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,enabled,sort_order,created_at,updated_at)
+            VALUES ('fixture',?1,'Fixture','e621',?2,0,1,0,'now','now')", rusqlite::params![OWNER_ID, site])?;
+        c.execute("INSERT INTO folders (id,user_id,path,type,created_at,updated_at,status) VALUES ('folder',?1,?2,'LOCAL','now','now','IDLE')",
+            rusqlite::params![OWNER_ID, root])?;
+        c.execute("INSERT INTO active_library_folders (id) VALUES ('folder')", [])?;
+        c.execute("INSERT INTO files (id,folder_id,location_type,path,size_bytes,mtime,sha256,media_type,width,height,thumb_path,created_at,updated_at)
+            VALUES ('file','folder','REMOTE','a.png',1,'now','hash','IMAGE',800,640,?1,'2026','now')", [thumb])?;
+        let results = json!([{"sourceUrl": format!("{site}/posts/1"), "score": 100.0}]).to_string();
+        c.execute("INSERT INTO provider_runs (id,file_id,provider,status,cached_hit,results,created_at)
+            VALUES ('run','file','FLUFFLE','COMPLETED',0,?1,'now')", [results])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let next = next_restorable(&db, String::new(), String::new())
+        .await
+        .unwrap();
+    assert_eq!(next.map(|(_, id)| id).as_deref(), Some("file"));
+    let file = db
+        .call(|c| source_store::any_file(c, "file"))
+        .await
+        .unwrap()
+        .unwrap();
+    let transport = Transport {
+        allow_loopback: true,
+    };
+    let site = boorus::site(&db, "fixture".into()).await.unwrap().unwrap();
+    let post = |preview: &str| json!({"width": 800, "height": 640, "fileExt": "png", "previewUrl": format!("{base}/{preview}")});
+    let url = format!("{base}/posts/1");
+    let same = shows_file(&db, &transport, &site, &file, &post("same.png"), &url).await;
+    assert!(same.unwrap());
+    let other = shows_file(&db, &transport, &site, &file, &post("other.png"), &url).await;
+    let refused = other.unwrap_err().to_string();
+    assert!(refused.contains("Keep on device"), "{refused}");
+    let next = next_restorable(&db, String::new(), String::new()).await;
+    assert!(next.unwrap().is_some(), "the match waits for the original");
+
+    // With the original on this device, a match on another picture is removed.
+    drawing(false)
+        .save(directory.path().join("library/a.png"))
+        .unwrap();
+    db.call(|c| Ok(c.execute("UPDATE files SET location_type='LOCAL'", [])?))
+        .await
+        .unwrap();
+    let file = db
+        .call(|c| source_store::any_file(c, "file"))
+        .await
+        .unwrap()
+        .unwrap();
+    let other = shows_file(&db, &transport, &site, &file, &post("other.png"), &url).await;
+    assert!(!other.unwrap());
+    let next = next_restorable(&db, String::new(), String::new()).await;
+    assert!(next.unwrap().is_none(), "the match is gone");
+    server.abort();
+}
+
 #[test]
 fn selects_the_most_confident_source_per_site() {
     assert_eq!(
@@ -870,4 +966,74 @@ async fn the_search_queue_never_holds_the_connection_of_the_gallery() {
     db.assert_reads_in_background(crate::boorus::adopt_foreign_site_keys_in_background(&db))
         .await
         .unwrap();
+}
+
+/// An online reference was never searched, so a file saved only as a preview had no sources.
+#[tokio::test]
+async fn a_file_without_its_original_is_searched_with_a_preview_that_shows_it_whole() {
+    let directory = tempfile::tempdir().unwrap();
+    let db = Database::open(
+        &directory.path().join("data"),
+        &directory.path().join("library"),
+    )
+    .unwrap();
+    let whole = directory.path().join("thumb.jpg");
+    let top = directory
+        .path()
+        .join(format!("thumb{}", crate::media::CROPPED_THUMB_SUFFIX));
+    for path in [&whole, &top] {
+        image::RgbImage::from_pixel(64, 32, image::Rgb([0, 0, 255]))
+            .save(path)
+            .unwrap();
+    }
+    let (whole, top) = [whole, top]
+        .map(|p| p.to_string_lossy().into_owned())
+        .into();
+    db.call(move |c| {
+        c.execute("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,is_preset,preset_key,enabled,sort_order,created_at,updated_at)
+            VALUES ('site',?1,'e621','e621','https://e621.net',1,'E621',1,0,'now','now')", [OWNER_ID])?;
+        crate::db::write_setting(c, "source_automatic", &json!(true))?;
+        c.execute("INSERT INTO folders (id,user_id,path,type,status,created_at,updated_at) VALUES ('folder',?1,'/fixture','LOCAL','IDLE','now','now')", [OWNER_ID])?;
+        c.execute("INSERT INTO active_library_folders (id) VALUES ('folder')", [])?;
+        for (id, thumb) in [("whole", Some(whole)), ("top", Some(top)), ("none", None)] {
+            c.execute("INSERT INTO files (id,folder_id,location_type,path,size_bytes,mtime,sha256,media_type,thumb_path,created_at,updated_at)
+                VALUES (?1,'folder','REMOTE',?1,1,'now',?1,'IMAGE',?2,'now','now')", rusqlite::params![id, thumb])?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let ready = ready(&db).await;
+    let (queued, counts, cropped) = db
+        .read(move |c| {
+            Ok((
+                due_files(c, "FLUFFLE", &ready, false, -1)?,
+                progress(c, &ready)?,
+                next_search(c, "top", &ready, false)?,
+            ))
+        })
+        .await
+        .unwrap();
+    assert_eq!(queued, ["whole"]);
+    assert_eq!(counts["total"], 1);
+    assert_eq!(cropped, json!({"state":"away"}));
+
+    let app = Router::new().route(
+        "/search",
+        post(|| async { Json(json!({"results":[{"url":"https://example.test/posts/7","platform":"e621","match":"exact","distance":0.05}]})) }),
+    );
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let endpoint = format!("http://{}/search", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let transport = Transport {
+        allow_loopback: true,
+    };
+    let search = |id: &'static str| run_with(&db, id, "FLUFFLE", &transport, Some(&endpoint));
+    assert_eq!(
+        search("whole").await.unwrap().unwrap()["status"],
+        "COMPLETED"
+    );
+    let refused = search("top").await.unwrap_err().to_string();
+    assert!(refused.contains("Keep on device"), "{refused}");
+    server.abort();
 }

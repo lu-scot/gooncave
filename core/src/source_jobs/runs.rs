@@ -6,6 +6,42 @@ pub(crate) async fn run(db: &Database, id: &str, provider: &str) -> Result<Optio
     run_with(db, id, provider, &Transport::default(), None).await
 }
 
+const NO_PICTURE: &str = "The original is on another device and its preview does not show the whole picture. Download it with Keep on device, then search again.";
+
+/// The picture a search sends: a frame of the original, or of its preview while the original is on
+/// another device.
+async fn picture(db: &Database, file: &source_store::File, first: bool) -> Result<Vec<u8>> {
+    if let Some(thumb) = file.preview() {
+        return media::source_image(std::path::Path::new(thumb), MediaKind::Image, None, true)
+            .await;
+    }
+    let path = db.library().resolve_file(
+        std::path::Path::new(&file.folder),
+        std::path::Path::new(&file.path),
+    )?;
+    let kind = match file.kind.as_str() {
+        "IMAGE" => MediaKind::Image,
+        "VIDEO" => MediaKind::Video,
+        _ => return Err(Error::Invalid("This media type cannot be searched.".into())),
+    };
+    let before = tokio::fs::metadata(&path).await?;
+    if i64::try_from(before.len()).ok() != Some(file.size)
+        || crate::library::iso_millis(before.modified()?) != file.mtime
+    {
+        return Err(Error::Remote(
+            "This file changed. Wait for the library scan, then retry image search.".into(),
+        ));
+    }
+    let image = media::source_image(&path, kind, file.duration_ms, first).await?;
+    let after = tokio::fs::metadata(&path).await?;
+    if after.len() != before.len() || after.modified()? != before.modified()? {
+        return Err(Error::Remote(
+            "This file changed while preparing image search. Refresh the library and retry.".into(),
+        ));
+    }
+    Ok(image)
+}
+
 pub(super) async fn run_with(
     db: &Database,
     id: &str,
@@ -28,9 +64,12 @@ pub(super) async fn run_with(
         _=cancellation.wait_for(|current|*current!=generation)=>return Err(Error::Remote("Image search was cancelled. You can retry it.".into())),
     };
     let lookup = id.to_owned();
-    let Some(file) = db.call(move |c| source_store::file(c, &lookup)).await? else {
+    let Some(file) = db.call(move |c| source_store::any_file(c, &lookup)).await? else {
         return Ok(None);
     };
+    if !file.local && file.preview().is_none() {
+        return Err(Error::Invalid(NO_PICTURE.into()));
+    }
     let credential = key(db).await?;
     if provider == "SAUCENAO" && credential.as_deref().is_none_or(str::is_empty) {
         return Err(Error::Unavailable(
@@ -46,31 +85,7 @@ pub(super) async fn run_with(
         .call(move |c| source_store::begin(c, &snapshot.id, &name))
         .await?;
     let work = async {
-        let path = db.library().resolve_file(
-            std::path::Path::new(&file.folder),
-            std::path::Path::new(&file.path),
-        )?;
-        let kind = match file.kind.as_str() {
-            "IMAGE" => MediaKind::Image,
-            "VIDEO" => MediaKind::Video,
-            _ => return Err(Error::Invalid("This media type cannot be searched.".into())),
-        };
-        let before = tokio::fs::metadata(&path).await?;
-        if i64::try_from(before.len()).ok() != Some(file.size)
-            || crate::library::iso_millis(before.modified()?) != file.mtime
-        {
-            return Err(Error::Remote(
-                "This file changed. Wait for the library scan, then retry image search.".into(),
-            ));
-        }
-        let image = media::source_image(&path, kind, file.duration_ms, first).await?;
-        let after = tokio::fs::metadata(&path).await?;
-        if after.len() != before.len() || after.modified()? != before.modified()? {
-            return Err(Error::Remote(
-                "This file changed while preparing image search. Refresh the library and retry."
-                    .into(),
-            ));
-        }
+        let image = picture(db, &file, first).await?;
         match endpoint {
             Some(endpoint) => {
                 source_remote::upload(

@@ -4,6 +4,7 @@ import { useState } from 'react';
 
 import { api } from '@/api';
 import { useConfirm } from '@/components/confirm-dialog';
+import type { TagCategory } from '@/features/file-detail/TagCategorySelect';
 import { runBulk } from '@/features/selection/runBulk';
 import type { SelectionAction } from '@/features/selection/SelectionBar';
 import { queryKeys } from '@/lib/query-keys';
@@ -29,11 +30,11 @@ export function useGallerySelectionActions({
   const queryClient = useQueryClient();
   const [tagPrompt, setTagPrompt] = useState<TagMode | null>(null);
 
-  const applyTags = async (mode: TagMode, tags: string[]) => {
+  const applyTags = async (mode: TagMode, tags: string[], category: TagCategory) => {
     setTagPrompt(null);
     await runBulk(mode === 'add' ? 'Tagged' : 'Untagged', selectedIds, async (id) => {
       if (mode === 'add') {
-        for (const tag of tags) await api.addManualTag(id, tag, 'general');
+        for (const tag of tags) await api.addManualTag(id, tag, category);
       } else {
         await api.suppressFileTags(id, tags);
       }

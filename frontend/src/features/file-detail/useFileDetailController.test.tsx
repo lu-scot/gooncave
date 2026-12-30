@@ -295,7 +295,7 @@ it('says when the core will search for the sources next, or why it will not', as
     [{ state: 'stopped' }, 'retry limit reached. Search again manually'],
     [{ state: 'found' }, 'stopped (source found)'],
     [{ state: 'off' }, 'off. Check automatic search in Settings → File sources'],
-    [{ state: 'away' }, 'off until the original is on this device']
+    [{ state: 'away' }, 'off: the original is on another device and its preview does not show the whole picture. Use Keep on device in the file menu to scan it.']
   ];
   for (const [index, [next, text]] of cases.entries()) {
     nextSearch = next;

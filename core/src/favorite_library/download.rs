@@ -109,8 +109,11 @@ pub(crate) async fn plan(
     id: &str,
     post: Option<Value>,
 ) -> Result<Plan> {
+    let fileless = post.is_some();
     let post = match post.filter(|p| p["fileUrl"].is_string()) {
         Some(p) => p,
+        // e621 lists its favorites whole, deleted posts included: asking again says the same.
+        None if fileless && site.engine == "e621" => return Err(Error::Remote(NO_FILE.into())),
         None => engines::single(t, site, id)
             .await?
             .ok_or_else(|| Error::Remote(UNAVAILABLE.into()))?,
@@ -160,7 +163,7 @@ pub(crate) async fn adopt(
         tokio::fs::rename(part, &target).await?;
     }
     let download = fetch(db, t, site, id, None).await?;
-    save(db, site, id, download, true).await
+    save(db, site, id, download, Some(library::now())).await
 }
 
 /// What [`fetch`] got from the site, for [`save`]. Dropping it removes the downloaded file.

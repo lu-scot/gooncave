@@ -6,6 +6,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { ExploreVideo } from './ExploreVideo';
 
+import { api } from '@/api';
+
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot> | null = null;
 afterEach(() => {
@@ -36,4 +38,31 @@ it('a video that cannot load says why, logs the site without the address, and tr
   act(() => retry.click());
   expect(container.querySelector('[role="alert"]')).toBeNull();
   expect(container.querySelector('video')).not.toBe(video);
+});
+
+it('says the post was removed, not that the format failed, when the site no longer has it', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 204 })));
+  const ask = vi
+    .spyOn(api, 'explorePost')
+    .mockRejectedValue(Object.assign(new Error('Post not found (404)'), { status: 404 }));
+  const container = document.createElement('div');
+  root = createRoot(container);
+  act(() =>
+    root?.render(
+      <ExploreVideo
+        siteName="e621"
+        postRef={{ siteId: 'e621', remoteId: '4242' }}
+        src="https://cdn.example.test/videos/clip.webm"
+        playsInline
+      />
+    )
+  );
+  const video = container.querySelector('video')!;
+  Object.defineProperty(video, 'error', { value: { code: 4 } });
+  await act(async () => video.dispatchEvent(new Event('error')));
+  await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+  expect(ask).toHaveBeenCalledWith('e621', '4242');
+  expect(container.querySelector('[role="alert"]')?.textContent).toBe('This post was removed from e621.');
+  ask.mockRestore();
 });

@@ -22,30 +22,32 @@ public func signIn(_ request: UnsafePointer<CChar>, _ done: Done, _ context: Uns
         guard let url = fields["url"].flatMap({ URL(string: $0) }), let scheme = fields["scheme"] else {
             return reply(done, context, ["error": "The sign-in page has no address."])
         }
-        let window = UIApplication.shared.connectedScenes
-            .compactMap { $0 as? UIWindowScene }
-            .first { $0.activationState == .foregroundActive }?
-            .windows.first(where: \.isKeyWindow)
-        guard let window else {
-            return reply(done, context, ["error": "GoonCave has no window to show the sign-in in."])
-        }
-        let anchor = Anchor(window: window)
-        let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { answer, error in
-            DispatchQueue.main.async { shown = nil }
-            if let answer {
-                reply(done, context, ["url": answer.absoluteString])
-            } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
-                reply(done, context, ["closed": true])
-            } else {
-                reply(done, context, ["error": error?.localizedDescription ?? "The sign-in did not finish."])
+        whenWindowIsReady { window in
+            guard let window else {
+                return reply(done, context, ["error": "GoonCave has no window to show the sign-in in."])
             }
+            startSignIn(url: url, scheme: scheme, window: window, done: done, context: context)
         }
-        session.presentationContextProvider = anchor
-        shown = (session, anchor)
-        // When it cannot start, the system does not call the handler above.
-        if !session.start() {
-            shown = nil
-            reply(done, context, ["error": "The sign-in page could not open."])
+    }
+}
+
+private func startSignIn(url: URL, scheme: String, window: UIWindow, done: Done, context: UnsafeMutableRawPointer?) {
+    let anchor = Anchor(window: window)
+    let session = ASWebAuthenticationSession(url: url, callbackURLScheme: scheme) { answer, error in
+        DispatchQueue.main.async { shown = nil }
+        if let answer {
+            reply(done, context, ["url": answer.absoluteString])
+        } else if (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin {
+            reply(done, context, ["closed": true])
+        } else {
+            reply(done, context, ["error": error?.localizedDescription ?? "The sign-in did not finish."])
         }
+    }
+    session.presentationContextProvider = anchor
+    shown = (session, anchor)
+    // When it cannot start, the system does not call the handler above.
+    if !session.start() {
+        shown = nil
+        reply(done, context, ["error": "The sign-in page could not open."])
     }
 }

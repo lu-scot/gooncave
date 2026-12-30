@@ -74,6 +74,8 @@ pub(crate) fn last_page(site: &Site, posts: &[Value], next: Option<&Url>) -> boo
         _ => posts.len() < PAGE_SIZE && next.is_none(),
     }
 }
+/// A page of the account's favorites, the last added first. Szurubooru sorts by when anyone last
+/// added the post, the closest it offers.
 pub(crate) async fn page(
     t: &Transport,
     site: &Site,
@@ -81,13 +83,25 @@ pub(crate) async fn page(
     cursor: Option<Url>,
 ) -> Result<(Vec<Value>, Option<Url>)> {
     require(site, false)?;
-    if matches!(site.engine.as_str(), "e621" | "danbooru" | "szurubooru") {
+    if site.engine == "e621" {
+        return Ok((
+            engines::e621_favorites(t, site, page, PAGE_SIZE).await?,
+            None,
+        ));
+    }
+    if matches!(site.engine.as_str(), "danbooru" | "szurubooru") {
+        let user = site.username.as_ref().unwrap();
+        let tags = if site.engine == "danbooru" {
+            vec![format!("ordfav:{user}")]
+        } else {
+            vec![format!("fav:{user}"), "sort:fav-date".into()]
+        };
         return Ok((
             engines::search(
                 t,
                 site,
                 &Search {
-                    tags: vec![format!("fav:{}", site.username.as_ref().unwrap())],
+                    tags,
                     page,
                     limit: PAGE_SIZE,
                     ..Default::default()

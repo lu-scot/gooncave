@@ -1,6 +1,7 @@
 import { useNavigate, useRouter } from '@tanstack/react-router';
 import { useCallback, useEffect, useRef } from 'react';
 
+import { resumedEntry } from '@/lib/resume';
 import { useExploreUiStore } from '@/stores/exploreUiStore';
 
 /**
@@ -20,7 +21,7 @@ export function useDetailHistory({
 }) {
   const navigate = useNavigate();
   const router = useRouter();
-  const detailEntryPushedRef = useRef(false);
+  const detailEntryPushedRef = useRef(resumedEntry(urlFileId));
   const fullscreenEntryPushedRef = useRef(false);
 
   // Only react to the URL *losing* the state (back button, or a replace that

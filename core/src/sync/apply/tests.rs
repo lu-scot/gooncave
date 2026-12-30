@@ -442,3 +442,30 @@ async fn invalid_activity_seed_is_rejected() {
         .await;
     assert_eq!(remote(result), "A sync record has an invalid value.");
 }
+
+#[tokio::test]
+async fn an_invalid_first_report_date_is_ignored() {
+    let here = device(false).await;
+    let week = &["activity.week"];
+    assert!(here
+        .apply("setting", week, Some(json!({"value": "2026-12-28"})))
+        .await
+        .unwrap());
+    for bad in [
+        json!("2026-1-5"),
+        json!("2026-02-30"),
+        json!(20261228),
+        Value::Null,
+    ] {
+        let result = here
+            .apply("setting", week, Some(json!({"value": bad})))
+            .await;
+        assert_eq!(remote(result), "A sync record has an invalid value.");
+    }
+    assert_eq!(
+        here.value("SELECT value FROM user_settings WHERE key = 'activity.week'")
+            .await
+            .as_deref(),
+        Some("\"2026-12-28\"")
+    );
+}

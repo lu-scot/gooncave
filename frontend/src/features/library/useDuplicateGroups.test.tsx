@@ -65,3 +65,14 @@ it('shows why the status could not be read', async () => {
   expect(current?.error).toBe('offline');
   expect(current?.groups).toBeNull();
 });
+
+it('is settled once the stacks loaded, failed, or are not offered', async () => {
+  const get = vi.spyOn(api, 'getDuplicateScanStatus').mockReturnValue(new Promise(() => undefined));
+  await render({ userId: 'u', onGallery: true, hasFiles: true });
+  expect(current?.settled).toBe(false);
+  await render({ userId: undefined, onGallery: true, hasFiles: true });
+  expect(current?.settled).toBe(true);
+  get.mockRejectedValue(new Error('down'));
+  await render({ userId: 'v', onGallery: true, hasFiles: true });
+  expect(current?.settled).toBe(true);
+});

@@ -11,7 +11,12 @@ use axum::{extract::State, Json, Router};
 use rusqlite::OptionalExtension;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeSet, future::Future, path::PathBuf, sync::Mutex};
+use std::{
+    collections::{BTreeSet, HashMap},
+    future::Future,
+    path::PathBuf,
+    sync::Mutex,
+};
 
 pub(crate) const HOUR: i64 = 60 * 60;
 pub(crate) const DAY: i64 = 24 * HOUR;
@@ -121,6 +126,47 @@ pub(crate) async fn get(db: &Database, key: &str) -> Result<Option<Entry>> {
         }
         Err(error) => Err(error.into()),
     }
+}
+
+/// The saved copies among `keys`, by key. It waits for no other work on the database: a copy's
+/// file is named after its key, and that it was used is noted afterwards.
+pub(crate) async fn get_all(db: &Database, keys: Vec<String>) -> Result<HashMap<String, Vec<u8>>> {
+    let folder = db.library().cache.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let mut found = HashMap::new();
+        for key in keys {
+            match std::fs::read(folder.join(id(&key))) {
+                Ok(bytes) => {
+                    found.insert(key, bytes);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error),
+            }
+        }
+        Ok(found)
+    })
+    .await
+    .map_err(|error| crate::Error::Storage(error.to_string()))??;
+    let used: Vec<String> = found.keys().map(|key| id(key)).collect();
+    if !used.is_empty() {
+        let db = db.clone();
+        tokio::spawn(async move {
+            let noted = db
+                .call(move |c| {
+                    c.execute(
+                        "UPDATE cache_entries SET used_at = ?2
+                         WHERE id IN (SELECT value FROM json_each(?1)) AND used_at < ?3",
+                        rusqlite::params![json!(used).to_string(), now(), now() - TOUCH_AFTER],
+                    )?;
+                    Ok(())
+                })
+                .await;
+            if let Err(error) = noted {
+                eprintln!("[developer] Cannot note which cached files were used: {error}");
+            }
+        });
+    }
+    Ok(found)
 }
 
 /// Saves `bytes` as the copy of `key`, then frees space if the cache is over its limit.

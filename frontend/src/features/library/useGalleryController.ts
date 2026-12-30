@@ -228,6 +228,8 @@ export function useGalleryController(
     // state
     galleryFiles,
     duplicateGroups: duplicates.groups,
+    // Until the device profile answers, nobody knows whether stacks will come.
+    stacksSettled: authUser !== null && authUser !== undefined && duplicates.settled,
     duplicateScanError: duplicates.error,
     sourceSites,
     galleryHasMore,

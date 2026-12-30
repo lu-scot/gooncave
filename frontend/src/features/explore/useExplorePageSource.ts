@@ -221,8 +221,13 @@ export function useExplorePageSource({
     []
   );
 
+  /** Gives a feed that had ended a next page: a subscription just added goes on below it. */
+  const continueFrom = useCallback((cursor: string) => {
+    subscriptionCursorRef.current = cursor;
+  }, []);
+
   /** Whether the search dropped any post as read so far. */
   const hidRead = useCallback(() => readHiddenCountRef.current > 0, []);
 
-  return { fetchPage, reset, restore, progress, hidRead, subscriptionNewestAt, slowSites };
+  return { fetchPage, preparePosts, keepPost, continueFrom, reset, restore, progress, hidRead, subscriptionNewestAt, slowSites };
 }

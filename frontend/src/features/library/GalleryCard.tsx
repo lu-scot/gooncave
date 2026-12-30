@@ -73,8 +73,38 @@ function StarChip({ file, busy, onGive }: { file: FileItem; busy: boolean; onGiv
   );
 }
 
-/** The thumbnail, or why there is none. */
+/** Waits before each new request for a thumbnail that failed to load, then the broken picture stays. */
+const THUMB_RETRY_WAITS_MS = [1000, 2000, 4000, 8000, 16000];
+
+/**
+ * The thumbnail, or why there is none. A thumbnail that failed is requested again after each wait
+ * in `THUMB_RETRY_WAITS_MS`, and once more when the app comes back to the screen: iOS takes the
+ * local server's socket while the app is in the background and serves again on the same port.
+ */
 function CardPicture({ file, playing }: { file: FileItem; playing: boolean }) {
+  const [attempt, setAttempt] = useState(0);
+  const image = useRef<HTMLImageElement>(null);
+  const failures = useRef(0);
+  const timer = useRef<number | undefined>(undefined);
+
+  const askAgain = (wait: number) => {
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setAttempt((current) => current + 1), wait);
+  };
+  useEffect(() => {
+    const back = () => {
+      const img = image.current;
+      if (document.visibilityState !== 'visible' || !img?.complete || img.naturalWidth > 0) return;
+      failures.current = 0;
+      askAgain(0);
+    };
+    document.addEventListener('visibilitychange', back);
+    return () => {
+      document.removeEventListener('visibilitychange', back);
+      window.clearTimeout(timer.current);
+    };
+  }, []);
+
   if (!file.thumbUrl) {
     return (
       <div className="rounded flex items-center justify-center bg-background h-full">
@@ -87,7 +117,8 @@ function CardPicture({ file, playing }: { file: FileItem; playing: boolean }) {
   return (
     <>
       <img
-        src={`${API_BASE}${file.thumbUrl}`}
+        ref={image}
+        src={`${API_BASE}${file.thumbUrl}${attempt > 0 ? `?retry=${attempt}` : ''}`}
         alt={file.path}
         width={file.width ?? THUMB_SIZE}
         height={file.height ?? THUMB_SIZE}
@@ -96,9 +127,18 @@ function CardPicture({ file, playing }: { file: FileItem; playing: boolean }) {
         // screen itself, so a fast scroll showed them filling in.
         decoding="async"
         fetchPriority="low"
-        onLoad={(event) => event.currentTarget.classList.add('is-loaded')}
-        // A broken picture still shows its name, so it stays visible too.
-        onError={(event) => event.currentTarget.classList.add('is-loaded')}
+        onLoad={(event) => {
+          failures.current = 0;
+          event.currentTarget.classList.add('is-loaded');
+        }}
+        // A broken picture still shows its name, so it stays visible too, also between retries.
+        onError={(event) => {
+          event.currentTarget.classList.add('is-loaded');
+          const waited = failures.current;
+          if (waited >= THUMB_RETRY_WAITS_MS.length) return;
+          failures.current = waited + 1;
+          askAgain(THUMB_RETRY_WAITS_MS[waited]);
+        }}
       />
       {!playing ? <ThumbnailMotion poster={file.thumbUrl} knownGif={file.providerGif || file.path.toLowerCase().endsWith('.gif')} /> : null}
     </>
@@ -231,7 +271,7 @@ export const GalleryCard = memo(function GalleryCard({
       {file.mediaType === 'VIDEO' && file.thumbUrl && !playing ? (
         <button
           type="button"
-          className="explore-video-play gallery-video-play"
+          className="explore-video-play"
           data-test-id="gallery-video-play"
           aria-label={`Play video ${file.path}`}
           onClick={() => {

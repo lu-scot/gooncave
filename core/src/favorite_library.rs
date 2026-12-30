@@ -104,13 +104,14 @@ pub(crate) struct Imported<'a> {
 /// Saves the favorite's file unless the library has it. Takes `favorites.writes` itself, but not
 /// while the file downloads: that can take minutes, and every other change would wait. So
 /// `wanted` says, before and after the download, whether the favorite is still one. `None` when
-/// it no longer is.
+/// it no longer is. `made` is when it was made a favorite, for the Library date.
 pub(crate) async fn import<'a, F: Future<Output = Result<bool>>>(
     db: &'a Database,
     t: &Transport,
     site: &Site,
     id: &str,
     post: Option<Value>,
+    made: String,
     wanted: impl Fn() -> F,
 ) -> Result<Option<Imported<'a>>> {
     let mut downloaded = None;
@@ -120,7 +121,10 @@ pub(crate) async fn import<'a, F: Future<Output = Result<bool>>>(
             Some(file_id) => (file_id, false),
             None if !wanted().await? => return Ok(None),
             None => match downloaded.take() {
-                Some(download) => (save(db, site, id, download, true).await?, true),
+                Some(download) => (
+                    save(db, site, id, download, Some(made.clone())).await?,
+                    true,
+                ),
                 None => {
                     drop(writes);
                     downloaded = Some(fetch(db, t, site, id, post.clone()).await?);
@@ -192,7 +196,7 @@ pub(crate) async fn save(
     site: &Site,
     id: &str,
     download: Download,
-    favorite: bool,
+    favorite: Option<String>,
 ) -> Result<String> {
     let Download { plan, tagged, part } = download;
     let Plan {
@@ -265,8 +269,8 @@ pub(crate) async fn save(
         // file, with nothing that names the removed site.
         let site_exists:bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM user_booru_sites WHERE id=?1 AND user_id=?2)",params![site_id,OWNER_ID],|r|r.get(0))?;
         if !site_exists {tx.commit()?;return Ok(file_id);}
-        if favorite {
-        tx.execute(&format!("INSERT INTO favorite_items (user_id,provider,remote_id,file_path,source_url,file_url,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,{NOW},{NOW}) ON CONFLICT(user_id,provider,remote_id) DO UPDATE SET file_path=excluded.file_path,source_url=excluded.source_url,file_url=excluded.file_url,updated_at=excluded.updated_at"),params![OWNER_ID,provider,id,path,source,raw])?;
+        if let Some(made)=favorite {
+        tx.execute(&format!("INSERT INTO favorite_items (user_id,provider,remote_id,file_path,source_url,file_url,created_at,updated_at) VALUES (?1,?2,?3,?4,?5,?6,?7,{NOW}) ON CONFLICT(user_id,provider,remote_id) DO UPDATE SET file_path=excluded.file_path,source_url=excluded.source_url,file_url=excluded.file_url,updated_at=excluded.updated_at"),params![OWNER_ID,provider,id,path,source,raw,made])?;
         tx.execute("UPDATE favorite_items SET site_info=?4 WHERE user_id=?1 AND provider=?2 AND remote_id=?3",params![OWNER_ID,provider,id,info])?;
         }
         crate::files::save_relations(&tx,&file_id,&provider,&id,&post)?;

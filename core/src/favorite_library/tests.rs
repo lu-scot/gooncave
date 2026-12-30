@@ -59,7 +59,10 @@ async fn import(
     id: &str,
     post: Option<Value>,
 ) -> Result<(String, bool)> {
-    let imported = super::import(db, t, site, id, post, || async { Ok(true) }).await?;
+    let imported = super::import(db, t, site, id, post, crate::library::now(), || async {
+        Ok(true)
+    })
+    .await?;
     let imported = imported.expect("the favorite is wanted");
     Ok((imported.file_id, imported.added))
 }
