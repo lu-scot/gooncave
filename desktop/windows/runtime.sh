@@ -10,7 +10,8 @@ work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 curl --fail --silent --show-error --location --retry 3 --output "$work/ffmpeg.zip" "$url"
 echo "$hash  $work/ffmpeg.zip" | sha256sum --check --quiet
-unzip -q "$work/ffmpeg.zip" -d "$work"
+# Windows's own tar reads zip files. Git Bash has no unzip on every computer, and its tar cannot.
+/c/Windows/System32/tar.exe -xf "$work/ffmpeg.zip" -C "$work"
 
 runtime=target/windows-runtime
 rm -rf "$runtime"
