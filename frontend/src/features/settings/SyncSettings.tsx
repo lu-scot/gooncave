@@ -99,8 +99,6 @@ export function SyncSettings() {
 
 type Choice = 'choose' | 'webdav';
 
-const RELEASES = 'https://github.com/lu-scot/gooncave/releases/latest';
-
 const syncedAt = (iso: string) => {
   const date = new Date(iso);
   return date.toDateString() === new Date().toDateString()
@@ -274,16 +272,7 @@ function DeviceSync() {
         {saved.googleAvailable ? (
           <TargetRow icon={Cloud} name="Google Drive" hint="Sign in with your Google account" disabled={google.busy}
             onClick={() => void mayReplaceFolder().then((yes) => { if (yes) google.start(); })} />
-        ) : (
-          <div className="list-group-item flex flex-wrap items-center gap-3">
-            <Cloud className="size-5 shrink-0 text-muted-foreground" aria-hidden="true" />
-            <span className="flex-1 min-w-0">
-              <span className="block font-medium">Google Drive</span>
-              <span className="block text-muted-foreground text-xs">This build of GoonCave cannot sign in to Google. The released app can.</span>
-            </span>
-            <a className="btn btn-outline-light btn-sm" href={RELEASES} target="_blank" rel="noreferrer">Get the released app</a>
-          </div>
-        )}
+        ) : null}
         <TargetRow icon={FolderSync} name="WebDAV folder" hint="Nextcloud or your own server"
           onClick={() => setChoice('webdav')} />
         {connected ? (

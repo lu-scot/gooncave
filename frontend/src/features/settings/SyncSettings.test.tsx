@@ -143,8 +143,9 @@ it('disconnects back to the choice', async () => {
   await shows('Choose where your devices meet');
 });
 
-it('explains a build without Google and still offers WebDAV', async () => {
-  await render({ ...none, googleAvailable: false }, 'cannot sign in to Google');
+it('offers only WebDAV while Google sign-in is not available', async () => {
+  await render({ ...none, googleAvailable: false }, 'Choose where your devices meet');
+  expect(document.body.textContent).not.toContain('Google');
   await press('WebDAV folder');
   await shows('Folder address');
   await press('Cancel');
