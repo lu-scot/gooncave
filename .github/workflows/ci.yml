@@ -516,7 +516,7 @@ jobs:
           mkdir -p .cargo
           printf '[env]\nGOONCAVE_VERSION = "%s"\nGOONCAVE_COMMIT = "%s"\n' "$VERSION" "$COMMIT" > .cargo/config.toml
           npm run tauri -- android build --ci --debug --apk --target aarch64 --target x86_64
-          python3 scripts/check-android.py src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk
+          python3 scripts/check-android.py src-tauri/gen/android/app/build/outputs/apk/universal/debug/*.apk arm64-v8a x86_64
       - name: Sign trusted test builds with the dedicated debug identity when configured
         if: github.event.pull_request.head.repo.full_name == github.repository
         env:

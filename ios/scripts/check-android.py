@@ -1,11 +1,14 @@
-"""Verify the packaged ABIs and guard against desktop credentials in Android builds."""
+"""Verify the packaged ABIs and guard against desktop credentials in Android builds.
+
+Usage: check-android.py APK ABI...
+"""
 
 import os
 import re
 from pathlib import Path
 import subprocess
 import sys
-from zipfile import ZipFile
+from zipfile import ZIP_STORED, ZipFile
 
 secret = os.environ["GOONCAVE_GOOGLE_CLIENT_SECRET"].encode()
 if not secret:
@@ -34,7 +37,15 @@ for host in ("127.0.0.1", "tauri.localhost", "c.pki.goog"):
         sys.exit(f"Missing local or certificate revocation host in Android policy: {host}")
 
 with ZipFile(sys.argv[1]) as apk:
-    for abi in ("arm64-v8a", "x86_64"):
+    expected = set(sys.argv[2:])
+    libraries = [entry for entry in apk.infolist() if entry.filename.startswith("lib/")]
+    packaged = {entry.filename.split("/")[1] for entry in libraries}
+    if not expected or packaged != expected:
+        sys.exit(f"Expected libraries for {sorted(expected)}, found {sorted(packaged)}")
+    for entry in libraries:
+        if entry.compress_type == ZIP_STORED:
+            sys.exit(f"Compress {entry.filename} to keep the download small")
+    for abi in sorted(expected):
         if f"lib/{abi}/libonnxruntime.so" not in apk.namelist():
             sys.exit(f"Missing WD14 runtime in {abi}")
         library = apk.read(f"lib/{abi}/libgooncave_ios_lib.so")
