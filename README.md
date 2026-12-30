@@ -31,8 +31,8 @@ devices and stays in step with every site.
 - **Explore without leaving.** Search your sites from the same screen, follow
   artists and get a feed of their posts, and hide the tags on your blacklist.
   Pools open page by page, and a post shows its parents and children.
-- **Computer and phone.** Linux and iPhone, sharing one library through a
-  WebDAV folder you choose.
+- **Computer and phone.** Windows, Linux, Android and iPhone, sharing one
+  library through a WebDAV folder you choose.
 - **Made to be tuned.** Light or dark, with your accent colour. Remap the
   keyboard shortcuts, choose the quick button on each page, and act on many
   pictures at once. There is also a history of what you have seen, an offline
@@ -53,13 +53,15 @@ devices and stays in step with every site.
 
 ## Download
 
-From the [latest release](https://github.com/lu-scot/gooncave/releases/latest):
+Get your file from the [latest release](https://github.com/lu-scot/gooncave/releases/latest).
+GoonCave tells you when a new version is out.
 
-- **Linux.** Download `GoonCave-linux-x86_64.flatpak` and open it, or run
-  `flatpak install --user GoonCave-linux-x86_64.flatpak`. Updates arrive with
-  your other Flatpak apps.
-- **iPhone.** Download `GoonCave-iphone.ipa`, then sign and install it with a
-  sideloading tool.
+- **Windows.** `GoonCave-windows-x64.exe`. The installer is not signed, so
+  Windows may show a warning.
+- **Linux.** `GoonCave-linux-x86_64.flatpak`
+- **Android.** `GoonCave-android.apk`
+- **iPhone.** `GoonCave-iphone.ipa`, to sign and install with a sideloading
+  tool.
 
 ## Learn more
 

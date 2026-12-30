@@ -10,8 +10,8 @@ iPhone run the shared Rust core without a server
 | --- | --- | --- |
 | Linux | `GoonCave-linux-x86_64.flatpak` | Updates through the [Flatpak repository](https://lu-scot.github.io/gooncave/) |
 | iPhone | `GoonCave-iphone.ipa` | Unsigned IPA; the owner signs it with KravaSign |
-| Android | `GoonCave-android.apk` | Planned for 3.0.0. Google Play comes later ([#811](https://github.com/lu-scot/gooncave/issues/811)) |
-| Windows 11 x64 | `GoonCave-windows-x64.exe` | Planned for 3.0.0. Not signed ([ADR 0019](../adr/0019-windows-installer.md)) |
+| Android | `GoonCave-android.apk` | Since 3.0.0. Google Play comes later ([#811](https://github.com/lu-scot/gooncave/issues/811)) |
+| Windows 11 x64 | `GoonCave-windows-x64.exe` | Since 3.0.0. Not signed ([ADR 0019](../adr/0019-windows-installer.md)) |
 
 The weekly workflow includes Android and Windows from major version 3. Complete the
 [3.0 launch checklist](release-3.0.md) before requesting that version.
