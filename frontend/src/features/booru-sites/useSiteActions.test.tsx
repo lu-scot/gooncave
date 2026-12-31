@@ -19,7 +19,7 @@ const m = vi.hoisted(() => ({
   capabilities: {} as Record<string, boolean>
 }));
 vi.mock('@/api', () => ({ api: { signInBooruSite: m.signIn, getBooruSiteRemoval: m.removal } }));
-vi.mock('@/components/confirm-dialog', () => ({ useChoose: () => m.choose, useConfirm: () => m.confirm }));
+vi.mock('lus-design/components/confirm-dialog', () => ({ useChoose: () => m.choose, useConfirm: () => m.confirm }));
 vi.mock('@/hooks/device', () => ({ useDeviceProfile: () => ({ data: { capabilities: m.capabilities } }) }));
 vi.mock('@/hooks/booru-sites', () => ({
   useUpdateBooruSite: () => ({ mutateAsync: m.update, isPending: false }),

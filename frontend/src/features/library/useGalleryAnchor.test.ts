@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
+import type { GalleryStack } from 'lus-design/helpers/features/library/galleryDuplicateStacks';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
-import type { GalleryStack } from './galleryDuplicateStacks';
 import { galleryPlace, resumedAnchor, resumeGallery } from './galleryResume';
 import { findAnchorTile, takeGalleryAnchor, useGalleryAnchor } from './useGalleryAnchor';
 

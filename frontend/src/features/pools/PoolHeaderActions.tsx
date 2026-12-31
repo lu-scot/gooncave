@@ -1,5 +1,6 @@
 import { Link } from '@tanstack/react-router';
 import { ChevronLeft, Rss } from 'lucide-react';
+import { isAndroidApp } from 'lus-design/helpers/lib/platform';
 import React from 'react';
 import { toast } from 'sonner';
 
@@ -7,7 +8,6 @@ import {
   usePoolSubscriptionMutation,
   useSubscriptionPools
 } from '@/hooks/settings';
-import { isAndroidApp } from '@/lib/platform';
 import { type PoolOrigin, useExploreUiStore } from '@/stores/exploreUiStore';
 
 /** Where a pool's back leads and what it says. Explore is the fallback for a pool opened cold. */

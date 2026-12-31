@@ -1,9 +1,8 @@
+import { byName } from 'lus-design/features/settings/EditableList';
+import type { FilterChip } from 'lus-design/features/shell/SearchPanel';
 import { useState } from 'react';
 
-import { byName } from './EditableList';
-
 import type { BooruSite, PoolSubscription } from '@/api';
-import type { FilterChip } from '@/features/shell/SearchPanel';
 
 type Followed = {
   tags: string[];

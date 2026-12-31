@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
+import '@/design';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SettingsLoadGate } from 'lus-design/features/settings/SettingsLoadGate';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { SettingsLoadGate } from './SettingsLoadGate';
 
 import { queryKeys } from '@/lib/query-keys';
 

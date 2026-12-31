@@ -17,18 +17,18 @@ import {
   Trash2
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
-import type { CSSProperties, ReactNode } from 'react';
-
-import { api } from '@/api';
-import { PanelMultiChoice } from '@/features/shell/SearchPanel';
-import { useExtraSettings } from '@/hooks/settings';
+import { PanelMultiChoice } from 'lus-design/features/shell/SearchPanel';
 import {
   ACCENT_IDS,
   accentLabel,
   accentSwatch
-} from '@/lib/accents';
+} from 'lus-design/helpers/lib/accents';
+import { scrollSidewaysOnWheel } from 'lus-design/helpers/lib/scrollSidewaysOnWheel';
+import type { CSSProperties, ReactNode } from 'react';
+
+import { api } from '@/api';
+import { useExtraSettings } from '@/hooks/settings';
 import { queryKeys } from '@/lib/query-keys';
-import { scrollSidewaysOnWheel } from '@/lib/scrollSidewaysOnWheel';
 import {
   type AppearanceMode,
   DETAIL_SECTIONS,

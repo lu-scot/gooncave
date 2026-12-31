@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
+import { scrollSidewaysOnWheel } from 'lus-design/helpers/lib/scrollSidewaysOnWheel';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { scrollSidewaysOnWheel } from './scrollSidewaysOnWheel';
 
 let now = 0;
 vi.spyOn(performance, 'now').mockImplementation(() => now);

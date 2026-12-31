@@ -1,9 +1,9 @@
+import { TAG_SEARCH_DELAY_MS } from 'lus-design/helpers/features/library/tagInputTokens';
 import { useCallback, useEffect } from 'react';
 
 import { useOpenPostLink } from './useOpenPostLink';
 
 import type { ExplorePost } from '@/api';
-import { TAG_SEARCH_DELAY_MS } from '@/features/library/tagInputTokens';
 
 /**
  * A tag search box shared by the Gallery and Explore. The typed text (`input`) is applied as

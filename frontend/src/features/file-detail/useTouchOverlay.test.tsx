@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
+import { DOUBLE_TAP_MS } from 'lus-design/helpers/features/file-detail/useDoubleTapFullscreen';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { DOUBLE_TAP_MS } from './useDoubleTapFullscreen';
 import { OVERLAY_SHOW_MS, useTouchOverlay } from './useTouchOverlay';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

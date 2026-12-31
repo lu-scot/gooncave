@@ -1,4 +1,5 @@
 import { useQueryClient } from '@tanstack/react-query';
+import type { SourceFavoritesSettingsProps } from 'lus-design/features/favorites-source/SourceFavoritesSettings';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
 import {
@@ -12,7 +13,6 @@ import {
   tracked,
   type FetchState
 } from './sourceFavorites';
-import type { SourceFavoritesSettingsProps } from './SourceFavoritesSettings';
 
 import type {
   DeviceProfile,

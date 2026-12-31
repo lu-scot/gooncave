@@ -10,7 +10,7 @@ import { galleryPlace } from '@/features/library/galleryResume';
 import { RESUME_WITHIN_MS, resumedEntry } from '@/lib/resume';
 
 const platform = vi.hoisted(() => ({ phone: true }));
-vi.mock('@/lib/platform', async (original) => ({
+vi.mock('lus-design/helpers/lib/platform', async (original) => ({
   ...(await original<object>()),
   isIos: () => platform.phone,
   isAndroidApp: () => false

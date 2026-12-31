@@ -39,6 +39,30 @@ GOONCAVE_GOOGLE_CLIENT_SECRET = "…"
 The first Linux or Windows x86-64 build downloads Microsoft's ONNX Runtime (157.2 MB),
 used for WD14 tagging, and checks its SHA-256.
 
+## Updating Lu's Design
+
+The [shared interface](styles.md#shared-components) builds from a public
+GitHub archive. A fresh install needs access to codeload.github.com.
+No sibling checkout or GitHub credentials are required.
+
+After reviewing the library changes, set `revision` to the full commit ID
+of the reviewed release and run these commands from the root.
+
+```bash
+npm --prefix frontend install --save-exact "https://codeload.github.com/lu-scot/lus-design/tar.gz/${revision:?set revision first}"
+npm ci --prefix frontend
+npm --prefix frontend run typecheck
+npm --prefix frontend test
+npm --prefix frontend run build
+```
+
+Commit both frontend manifests together. Check the same sample library before
+and after on desktop and phone, in both modes. Compare search, selection,
+media playback, shortcuts, dialogs, Back, lock and update prompts. Check
+loading, empty and error states and reduced motion. The frontend unit job
+checks for local copies at imported module paths. Restore the previous pair
+of manifests and reinstall to roll back. See [ADR 0020](../adr/0020-shared-interface.md).
+
 ## Android debug APK
 
 The mobile shell lives in `ios/src-tauri`. Android reuses the React build,

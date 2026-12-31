@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
+import { fittedRect, freezePictures } from 'lus-design/helpers/lib/freezePictures';
 import { describe, expect, it, vi } from 'vitest';
 
-import { fittedRect, freezePictures } from './freezePictures';
 
 describe('fittedRect', () => {
   const box = { width: 100, height: 100 };

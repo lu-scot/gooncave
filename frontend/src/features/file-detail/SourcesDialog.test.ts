@@ -1,6 +1,6 @@
+import { sourceCards } from 'lus-design/features/file-detail/SourcesDialog';
 import { expect, it } from 'vitest';
 
-import { sourceCards } from './SourcesDialog';
 
 const favorite = {
   siteName: 'Rule34',

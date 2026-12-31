@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
+import { useEdgeSwipeBack } from 'lus-design/helpers/lib/edgeSwipeBack';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { useEdgeSwipeBack } from './edgeSwipeBack';
 
 const back = vi.fn();
 vi.mock('@tanstack/react-router', () => ({

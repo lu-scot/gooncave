@@ -1,11 +1,11 @@
 import { useNavigate, useRouter } from '@tanstack/react-router';
+import { useEdgeSwipeBack } from 'lus-design/helpers/lib/edgeSwipeBack';
 import { useRef, type MutableRefObject } from 'react';
 
 import { detailBack } from './detailBack';
 import { explorePostKey } from './navSequence';
 
 import type { ExploreFeed, ExplorePost } from '@/api';
-import { useEdgeSwipeBack } from '@/lib/edgeSwipeBack';
 import { type GalleryExcursionNav, useExploreUiStore } from '@/stores/exploreUiStore';
 
 type PoolContext = ReturnType<typeof useExploreUiStore.getState>['poolContext'];

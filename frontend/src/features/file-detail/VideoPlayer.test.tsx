@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
+import { VideoPlayer } from 'lus-design/features/file-detail/VideoPlayer';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { VideoPlayer } from './VideoPlayer';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot> | null = null;

@@ -1,6 +1,5 @@
+import { needsDuplicateRescan, stackGalleryFiles } from 'lus-design/helpers/features/library/galleryDuplicateStacks';
 import { expect, it } from 'vitest';
-
-import { needsDuplicateRescan, stackGalleryFiles } from './galleryDuplicateStacks';
 
 import type { DuplicateFile, FileItem } from '@/api';
 

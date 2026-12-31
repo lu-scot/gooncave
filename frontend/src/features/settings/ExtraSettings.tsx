@@ -16,12 +16,15 @@ import {
   ThumbsUp
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useConfirm } from 'lus-design/components/confirm-dialog';
+import { HelpPopover } from 'lus-design/components/HelpPopover';
+import { Switch } from 'lus-design/components/ui/switch';
+import { BestQualityProgress } from 'lus-design/features/settings/BestQualityProgress';
+import { TrashToggle } from 'lus-design/features/settings/TrashSettings';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { AutomaticTagging } from './AutomaticTagging';
-import { BestQualityProgress } from './BestQualityProgress';
-import { TrashToggle } from './TrashSettings';
 
 
 
@@ -31,9 +34,6 @@ import {
   type DoubleTapAction,
   type ExtraSettings as ExtraSettingsValue
 } from '@/api';
-import { useConfirm } from '@/components/confirm-dialog';
-import { HelpPopover } from '@/components/HelpPopover';
-import { Switch } from '@/components/ui/switch';
 import { lockAvailable } from '@/features/app-lock/appLock';
 import { AppLockSetting } from '@/features/app-lock/AppLockSetting';
 import { flushReadQueue } from '@/features/read-marks/readQueue';

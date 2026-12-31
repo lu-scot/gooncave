@@ -1,15 +1,15 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Eye, Heart, KeyRound, LogIn, Plus } from 'lucide-react';
+import { SiteSuggestions } from 'lus-design/features/booru-sites/SiteSuggestions';
+import { SiteLogo } from 'lus-design/features/file-detail/SourcesDialog';
 import { useState, type ReactNode } from 'react';
 
 import { SUGGESTION_PRESETS, type SuggestionPreset } from './BooruSitesPanelText';
 import { ENGINE_LABELS, credentialFieldsForSchema, engineFeatures, host, matchesPreset } from './shared';
-import { SiteSuggestions } from './SiteSuggestions';
 import { useEngineDetection } from './useEngineDetection';
 import { useSiteActions, useSiteFeatures } from './useSiteActions';
 
 import type { BooruEngineCatalog, BooruEngineType, BooruSite } from '@/api';
-import { SiteLogo } from '@/features/file-detail/SourcesDialog';
 import { useBooruEngineCatalog, useBooruSites, useCreateBooruSite, useDetectBooruEngine } from '@/hooks/booru-sites';
 import { ensureHttps } from '@/urlUtils';
 

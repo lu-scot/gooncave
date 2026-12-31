@@ -1,13 +1,13 @@
 import { Link } from '@tanstack/react-router';
 import { ArrowUp, History, Rss } from 'lucide-react';
+import { WavyProgress } from 'lus-design/components/WavyProgress';
+import { CollectionLogos } from 'lus-design/features/library/EmptyGallery';
+import { OfflineNotice } from 'lus-design/features/shell/OfflineNotice';
 import type { ReactNode } from 'react';
 
 import type { ExploreController } from './useExploreController';
 import { syncProgressText, type useSubscriptionProgress } from './useSubscriptionProgress';
 
-import { WavyProgress } from '@/components/WavyProgress';
-import { CollectionLogos } from '@/features/library/EmptyGallery';
-import { OfflineNotice } from '@/features/shell/OfflineNotice';
 import { scrollViewToTop } from '@/features/shell/viewReselect';
 
 export function showsSubscriptionSetup(ctl: ExploreController, online: boolean) {

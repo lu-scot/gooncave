@@ -1,6 +1,6 @@
+import { MIN_COLUMNS, THUMB_SIZE } from 'lus-design/helpers/features/library/masonry';
 import { useCallback, useState } from 'react';
 
-import { MIN_COLUMNS, THUMB_SIZE } from '@/features/library/masonry';
 
 /** Same measurement the gallery uses, so both grids break at the same widths. */
 export function useColumnCount(maxGridColumns: number) {

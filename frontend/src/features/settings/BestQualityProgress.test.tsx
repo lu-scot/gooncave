@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 
+import '@/design';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { BestQualityProgress } from 'lus-design/features/settings/BestQualityProgress';
 import { act } from 'react';
 import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { BestQualityProgress } from './BestQualityProgress';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, search }: { children: ReactNode; search: { fileId: string } }) => (

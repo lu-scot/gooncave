@@ -6,7 +6,7 @@ import { readExploreQuery, readExploreSnapshot, writeExploreSnapshot, type Explo
 import { api, type ExplorePost } from '@/api';
 import { RESUME_MAX_POSTS, type SavedPlace } from '@/lib/resume';
 
-vi.mock('@/lib/platform', async (original) => ({
+vi.mock('lus-design/helpers/lib/platform', async (original) => ({
   ...(await original<object>()),
   isIos: () => true
 }));

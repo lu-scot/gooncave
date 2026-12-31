@@ -1,11 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
-
 import {
   activeTagTerm,
   appendTagTerm,
   replaceActiveTagTerm,
   tagFilters
-} from './tagInputTokens';
+} from 'lus-design/helpers/features/library/tagInputTokens';
+import { describe, expect, it, vi } from 'vitest';
+
 
 describe('activeTagTerm', () => {
   it('reads the term the caret is inside', () => {

@@ -1,11 +1,10 @@
 import { PanelLeft } from 'lucide-react';
+import { OfflineChip } from 'lus-design/features/shell/OfflineChip';
+import { useAppMenuStore } from 'lus-design/helpers/stores/appMenuStore';
 import { useEffect, useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { OfflineChip } from './OfflineChip';
-
 import { useAppUpdate } from '@/hooks/appUpdate';
-import { useAppMenuStore } from '@/stores/appMenuStore';
 
 /** Near the top of the page the heading always shows. */
 const ALWAYS_SHOWN_ABOVE_PX = 24;

@@ -17,11 +17,11 @@ import {
   UsersRound
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { isIos } from 'lus-design/helpers/lib/platform';
 
 import { useUpdateNoticeStore } from '@/features/app-update/updateNoticeStore';
 import { PageTitle } from '@/features/shell/PageTitle';
 import { useAppUpdate, versionName } from '@/hooks/appUpdate';
-import { isIos } from '@/lib/platform';
 
 
 const SETTINGS_ITEMS: {

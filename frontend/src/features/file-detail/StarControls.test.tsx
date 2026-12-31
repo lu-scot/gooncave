@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 
+import { NavArrows, StarOverlay, StarUndo } from 'lus-design/features/file-detail/StarControls';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-
-import { NavArrows, StarOverlay, StarUndo } from './StarControls';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

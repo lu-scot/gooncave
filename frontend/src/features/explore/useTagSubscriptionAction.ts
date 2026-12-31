@@ -1,10 +1,10 @@
+import { useChoose, type ChoiceAction } from 'lus-design/components/confirm-dialog';
 import { useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
 
 import { subscriptionActionState } from './subscriptionFeed';
 
 import { api } from '@/api';
-import { useChoose, type ChoiceAction } from '@/components/confirm-dialog';
 import { normalizeTag } from '@/features/settings/blacklist';
 import { useDeviceProfile } from '@/hooks/device';
 import {

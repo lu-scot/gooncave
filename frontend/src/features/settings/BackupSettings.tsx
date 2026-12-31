@@ -1,10 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { isAndroidApp } from 'lus-design/helpers/lib/platform';
 import { useRef } from 'react';
 
 import { api } from '@/api';
 import { useDeviceProfile } from '@/hooks/device';
 import { localDayKey } from '@/lib/format';
-import { isAndroidApp } from '@/lib/platform';
 import { useErrorToast } from '@/lib/useErrorToast';
 
 const PROGRESS_KEY = ['library', 'progress'] as const;

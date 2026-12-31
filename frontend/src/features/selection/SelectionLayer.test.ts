@@ -1,6 +1,5 @@
+import { cornerRoom, fillOrigin, joins } from 'lus-design/features/selection/SelectionLayer';
 import { describe, expect, it } from 'vitest';
-
-import { cornerRoom, fillOrigin, joins } from './SelectionLayer';
 
 const box = (left: number, top: number, width = 100, height = 100) =>
   ({ left, top, right: left + width, bottom: top + height });

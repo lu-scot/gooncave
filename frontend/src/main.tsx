@@ -1,16 +1,15 @@
-// Self-hosted: the page titles' face.
-import '@fontsource-variable/bricolage-grotesque/wdth.css';
 import './index.css';
-import './app.css';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { ReactQueryDevtools } from '@tanstack/react-query-devtools';
 import { isTauri } from '@tauri-apps/api/core';
+import { Toaster } from 'lus-design/components/ui/sonner';
+import { applyScreenCorner, isAndroidApp, isIos } from 'lus-design/helpers/lib/platform';
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 
+import './design';
 import App from './App';
-import { ConfirmProvider } from './components/confirm-dialog';
-import { Toaster } from './components/ui/sonner';
+import { AppConfirmProvider } from './components/AppConfirmProvider';
 import { installAppLock } from './features/app-lock/appLock';
 import { AppLockScreen } from './features/app-lock/AppLockScreen';
 import { keepPlace, resumeApp } from './features/shell/resumeApp';
@@ -18,7 +17,6 @@ import { installAndroidBack } from './lib/androidBack';
 import { applyAppearance } from './lib/appearanceTheme';
 import { installExternalLinks } from './lib/externalLinks';
 import { listenForHaptics } from './lib/haptics';
-import { applyScreenCorner, isAndroidApp, isIos } from './lib/platform';
 import { createQueryClient } from './lib/query-client';
 import { resumesPlace } from './lib/resume';
 import { installResumeLog } from './lib/resumeLog';
@@ -71,10 +69,10 @@ const root = createRoot(container);
 const render = () => root.render(
   <React.StrictMode>
     <QueryClientProvider client={queryClient}>
-      <ConfirmProvider>
+      <AppConfirmProvider>
         <App />
-      </ConfirmProvider>
-      {/* No richColors: it replaces the token mapping in components/ui/sonner
+      </AppConfirmProvider>
+      {/* No richColors: it replaces the token mapping in lus-design/components/ui/sonner
           with sonner's own palette, and the toasts stopped looking like the
           app. The type still reads from the per-type icon declared there.
           No closeButton either: a toast is the same capsule as the star-undo

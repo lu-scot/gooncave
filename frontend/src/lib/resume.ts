@@ -1,6 +1,6 @@
+import { isAndroidApp, isIos } from 'lus-design/helpers/lib/platform';
 import { z } from 'zod';
 
-import { isAndroidApp, isIos } from './platform';
 
 /**
  * How long a place is worth reopening. The longest the owner's phone kept the app closed within a

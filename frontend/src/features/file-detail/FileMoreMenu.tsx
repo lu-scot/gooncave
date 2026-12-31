@@ -1,11 +1,10 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { CloudDownload, HardDrive, Share2, Trash2 } from 'lucide-react';
+import { OverlayButton } from 'lus-design/features/file-detail/DetailSections';
+import { ClosesPanel, MoreActionsPanel } from 'lus-design/features/file-detail/MoreActionsPanel';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 import { toast } from 'sonner';
-
-import { OverlayButton } from './DetailSections';
-import { ClosesPanel, MoreActionsPanel } from './MoreActionsPanel';
 
 import { api } from '@/api';
 import type { FileItem } from '@/api';

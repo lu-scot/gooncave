@@ -1,5 +1,6 @@
+import { useDoubleTapFullscreen } from 'lus-design/helpers/features/file-detail/useDoubleTapFullscreen';
+
 import { useFullscreenFlip } from './fullscreenFlip';
-import { useDoubleTapFullscreen } from './useDoubleTapFullscreen';
 import { useFullscreenPull } from './useFullscreenPull';
 import { useLoadedMediaShape } from './useLoadedMediaShape';
 import { useMediaZoom } from './useMediaZoom';

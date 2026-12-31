@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 
+import '@/design';
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SourceTextSection, useExplorePostText, useFileSourceText } from 'lus-design/features/file-detail/SourceTextSection';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { SourceTextSection, useExplorePostText, useFileSourceText } from './SourceTextSection';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // Query results reach the component on a later timer by default, after act() has returned.

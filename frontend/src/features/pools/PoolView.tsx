@@ -1,15 +1,15 @@
 import { useSearch } from '@tanstack/react-router';
+import { MarqueeText } from 'lus-design/components/MarqueeText';
+import { WavyProgress } from 'lus-design/components/WavyProgress';
+import { PoolTile } from 'lus-design/features/pools/PoolTile';
+import { OfflineNotice } from 'lus-design/features/shell/OfflineNotice';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { PoolBackButton, PoolHeaderActions } from './PoolHeaderActions';
 import { readPoolSnapshot, writePoolSnapshot } from './poolSnapshot';
-import { PoolTile } from './PoolTile';
 
 import { api, type PoolPage, type PoolPagePost } from '@/api';
-import { MarqueeText } from '@/components/MarqueeText';
-import { WavyProgress } from '@/components/WavyProgress';
 import { useOpenPoolPage } from '@/features/explore/useOpenBooruPost';
-import { OfflineNotice } from '@/features/shell/OfflineNotice';
 import {
   poolScrollKey,
   rememberListPlace,

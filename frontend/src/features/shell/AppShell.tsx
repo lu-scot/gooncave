@@ -5,6 +5,8 @@ import {
   useNavigate,
   useSearch
 } from '@tanstack/react-router';
+import { LibraryRepairNotice } from 'lus-design/features/shell/LibraryRepairNotice';
+import { galleryTileImage, transitionView } from 'lus-design/helpers/lib/viewTransitions';
 import {
   createContext,
   useCallback,
@@ -15,7 +17,6 @@ import {
 } from 'react';
 
 import { AppMenu } from './AppMenu';
-import { LibraryRepairNotice } from './LibraryRepairNotice';
 import { listenForPresses } from './pressShape';
 import { noteFileImport } from './SetupTip';
 import { listenForToastFloor } from './toastFloor';
@@ -39,7 +40,6 @@ import { useFoldersController } from '@/features/folders/useFoldersController';
 import { useGalleryController } from '@/features/library/useGalleryController';
 import { useDeviceProfile } from '@/hooks/device';
 import { useLibraryVersion } from '@/hooks/files';
-import { galleryTileImage, transitionView } from '@/lib/viewTransitions';
 import { useExploreUiStore } from '@/stores/exploreUiStore';
 
 type AppShellContextValue = {

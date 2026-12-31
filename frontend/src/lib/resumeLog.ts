@@ -1,4 +1,5 @@
-import { isIos } from './platform';
+import { isIos } from 'lus-design/helpers/lib/platform';
+
 import { logDeveloper } from './windowErrorLog';
 
 /** A return after this long away is logged even when the page looks fine. */

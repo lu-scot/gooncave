@@ -1,11 +1,10 @@
 // @vitest-environment happy-dom
 
+import { MarkdownText } from 'lus-design/features/file-detail/MarkdownText';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
-
-import { MarkdownText } from './MarkdownText';
 
 const html = (text: string) => renderToStaticMarkup(<MarkdownText text={text} />);
 

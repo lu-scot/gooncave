@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 
+import '@/design';
 import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { LibraryRepairNotice } from 'lus-design/features/shell/LibraryRepairNotice';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { LibraryRepairNotice } from './LibraryRepairNotice';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 notifyManager.setScheduler((notify) => notify());

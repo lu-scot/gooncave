@@ -1,10 +1,10 @@
-import { describe, expect, it, vi } from 'vitest';
-
 import {
   restartVideoLoop,
   rewindVideoBeforeEnd,
   togglePlayback
-} from './videoLoop';
+} from 'lus-design/helpers/features/file-detail/videoLoop';
+import { describe, expect, it, vi } from 'vitest';
+
 
 /** Only the two members the helper touches. */
 const fakeVideo = (play: () => Promise<void>) =>

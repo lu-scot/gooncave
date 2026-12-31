@@ -1,12 +1,13 @@
 // @vitest-environment happy-dom
 
+import { CodeSheet } from 'lus-design/features/app-lock/CodeSheet';
+import { ControlledUnlockForm } from 'lus-design/features/app-lock/ControlledUnlockForm';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { useAppLockStore } from './appLock';
-import { CodeSheet } from './CodeSheet';
-import { UnlockForm } from './UnlockForm';
+import { lockControls, useAppLockStore } from './appLock';
+import { AppLockScreen } from './AppLockScreen';
 
 import { logDeveloper } from '@/lib/windowErrorLog';
 
@@ -27,7 +28,12 @@ const render = async (askAtOnce = false) => {
   await act(async () => {
     root?.render(
       <CodeSheet title="GoonCave is locked">
-        <UnlockForm submitLabel="Unlock" askAtOnce={askAtOnce} onUnlocked={onUnlocked} />
+        <ControlledUnlockForm
+          controls={lockControls(useAppLockStore.getState())}
+          submitLabel="Unlock"
+          askAtOnce={askAtOnce}
+          onUnlocked={onUnlocked}
+        />
       </CodeSheet>
     );
   });
@@ -65,6 +71,33 @@ afterEach(async () => {
   root = null;
   document.body.innerHTML = '';
   vi.useRealTimers();
+});
+
+it('keeps the Android cover until the host reads the lock and accepts the code', async () => {
+  vi.stubGlobal('gooncaveAndroid', true);
+  const initial = useAppLockStore.getState();
+  const hint = localStorage.getItem('gooncave.appLock');
+  try {
+    useAppLockStore.setState({ known: false, locked: true, pendingChecks: 1 });
+    root = createRoot(document.body.appendChild(document.createElement('div')));
+    await act(async () => root?.render(<AppLockScreen />));
+    expect(document.body.textContent).toContain('Opening your library');
+    expect(document.querySelector('.app-lock-keys')).toBeNull();
+    await act(async () => useAppLockStore.setState({ pendingChecks: 0 }));
+    invoke.mockResolvedValueOnce({ code: true, face: false, biometry: 'none', wait: 0 });
+    await click('Try again');
+    expect(invoke).toHaveBeenCalledWith('app_lock', { action: 'state', code: undefined });
+    invoke.mockResolvedValueOnce({ ok: true, wait: 0 });
+    await type('1234');
+    await click('Unlock');
+    expect(useAppLockStore.getState().locked).toBe(false);
+    expect(document.querySelector('.app-lock')).toBeNull();
+  } finally {
+    vi.unstubAllGlobals();
+    await act(async () => useAppLockStore.setState(initial, true));
+    if (hint === null) localStorage.removeItem('gooncave.appLock');
+    else localStorage.setItem('gooncave.appLock', hint);
+  }
 });
 
 describe('UnlockForm with the code on', () => {

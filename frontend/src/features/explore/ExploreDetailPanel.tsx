@@ -1,23 +1,23 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { ChevronLeft, Heart } from 'lucide-react';
+import { favoriteHint } from 'lus-design/features/explore/ExploreCardActions';
+import { ExploreComments } from 'lus-design/features/explore/ExploreComments';
+import { FullscreenButton, OverlayButton, WindowBarBack } from 'lus-design/features/file-detail/DetailSections';
+import { useExplorePostText } from 'lus-design/features/file-detail/SourceTextSection';
+import { NavArrows } from 'lus-design/features/file-detail/StarControls';
+import { displayUrlFor, isVideoUrl } from 'lus-design/helpers/features/explore/exploreMedia';
+import { preloadAdjacentFurAffinityImages } from 'lus-design/helpers/features/explore/explorePostDetails';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
-import { favoriteHint } from './ExploreCardActions';
-import { ExploreComments } from './ExploreComments';
 import { FullMediaStatus, groupPostTags, PostInfoSection, PostMedia, PostTagsSection, useCopiedPostLink, usePostDetails } from './ExploreDetailParts';
-import { displayUrlFor, isVideoUrl } from './exploreMedia';
-import { preloadAdjacentFurAffinityImages } from './explorePostDetails';
 import { layerTags, NeighbourThumb, postLayerMedia } from './postLayer';
 import { PostMoreMenu } from './PostMoreMenu';
 import { prefetchNeighbors } from './prefetchNeighbors';
 
 import type { ExplorePost } from '@/api';
 import { DetailFrame, DetailLayer, EmptyLayer, LoadingLayer, OpenItemSections } from '@/features/file-detail/DetailLayer';
-import { FullscreenButton, OverlayButton, WindowBarBack } from '@/features/file-detail/DetailSections';
 import { shareLink } from '@/features/file-detail/share';
-import { useExplorePostText } from '@/features/file-detail/SourceTextSection';
-import { NavArrows } from '@/features/file-detail/StarControls';
 import { useDetailKeyboard } from '@/features/file-detail/useDetailKeyboard';
 import { useDetailMedia } from '@/features/file-detail/useDetailMedia';
 import { useBodyScrollLock, useDetailSwipe } from '@/features/file-detail/useDetailSwipe';

@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 
+import { GallerySourceIconList } from 'lus-design/features/library/GallerySourceIcon';
+import type { GallerySourceIcon } from 'lus-design/helpers/features/library/gallerySourceIcons';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it } from 'vitest';
 
-import { GallerySourceIconList } from './GallerySourceIcon';
-import type { GallerySourceIcon } from './gallerySourceIcons';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

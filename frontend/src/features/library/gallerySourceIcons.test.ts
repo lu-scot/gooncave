@@ -1,6 +1,6 @@
+import { gallerySourceIconForSite, gallerySourceIcons } from 'lus-design/helpers/features/library/gallerySourceIcons';
 import { expect, it } from 'vitest';
 
-import { gallerySourceIconForSite, gallerySourceIcons } from './gallerySourceIcons';
 
 import type { BooruSite, DuplicateFile } from '@/api';
 

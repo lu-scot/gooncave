@@ -1,10 +1,10 @@
 import { Loader2 } from 'lucide-react';
+import { PhoneActions } from 'lus-design/features/file-detail/PhoneActions';
+import { RelatedPostsSection } from 'lus-design/features/file-detail/RelatedPostsSection';
+import { SourceTextSection } from 'lus-design/features/file-detail/SourceTextSection';
 import React, { useCallback, useEffect, useLayoutEffect, useRef } from 'react';
 
 import { layerClass, type LayerMedia, mediaWrapClass, mediaWrapStyle } from './layerMedia';
-import { PhoneActions } from './PhoneActions';
-import { RelatedPostsSection } from './RelatedPostsSection';
-import { SourceTextSection } from './SourceTextSection';
 import type { useDetailMedia } from './useDetailMedia';
 import type { DetailSwipe } from './useDetailSwipe';
 

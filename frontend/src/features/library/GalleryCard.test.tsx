@@ -1,12 +1,14 @@
 // @vitest-environment happy-dom
 
+import '@/design';
+import { cardLabel, GalleryCard } from 'lus-design/features/library/GalleryCard';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { cardLabel, GalleryCard } from './GalleryCard';
 
-import { api, type FileItem } from '@/api';
+import type { FileItem } from '@/api';
+import { api } from '@/api';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

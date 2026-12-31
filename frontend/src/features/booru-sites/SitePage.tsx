@@ -1,8 +1,12 @@
 import { Link, useNavigate } from '@tanstack/react-router';
 import { Check, Minus, RefreshCw } from 'lucide-react';
+import { HelpPopover } from 'lus-design/components/HelpPopover';
+import { Switch } from 'lus-design/components/ui/switch';
+import { BooruSiteCredentialForm } from 'lus-design/features/booru-sites/BooruSiteCredentialForm';
+import { AccessIcon } from 'lus-design/features/booru-sites/SiteAccessBadges';
+import { SiteLogo } from 'lus-design/features/file-detail/SourcesDialog';
 import { useEffect, useState } from 'react';
 
-import { BooruSiteCredentialForm } from './BooruSiteCredentialForm';
 import { SITE_SETTING_HELP_TEXT, SITE_SETTING_LABELS, SUGGESTION_PRESETS, type SiteSettingKey } from './BooruSitesPanelText';
 import { ENGINE_LABELS, credentialFieldsForSchema, engineSupport, matchesPreset } from './shared';
 import {
@@ -15,12 +19,8 @@ import {
   keyPage,
   siteAccess
 } from './siteAccess';
-import { AccessIcon } from './SiteAccessBadges';
 import { useSiteActions, useSiteFeatures, type SiteFeatures } from './useSiteActions';
 
-import { HelpPopover } from '@/components/HelpPopover';
-import { Switch } from '@/components/ui/switch';
-import { SiteLogo } from '@/features/file-detail/SourcesDialog';
 import { useBooruEngineCatalog, useBooruSites, useSiteAccessCheck } from '@/hooks/booru-sites';
 
 const SETTINGS: SiteSettingKey[] = ['siteAutoSyncMidnight', 'siteReverseSyncEnabled', 'siteAutoFavEnabled'];

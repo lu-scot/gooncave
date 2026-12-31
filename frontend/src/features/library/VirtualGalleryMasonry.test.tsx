@@ -1,14 +1,17 @@
 // @vitest-environment happy-dom
 
+import { configureViews } from 'lus-design/api';
+import * as sourceIcons from 'lus-design/helpers/features/library/gallerySourceIcons';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import * as sourceIcons from './gallerySourceIcons';
 import { VirtualGalleryMasonry } from './VirtualGalleryMasonry';
 
 import type { BooruSite, DuplicateFile, FileItem } from '@/api';
+import { api, API_BASE } from '@/api';
 
+configureViews({ mediaBase: API_BASE, actions: { getFileContentUrl: api.getFileContentUrl, reportWindowError: vi.fn().mockResolvedValue(undefined) } });
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const rect = (width: number, height: number, top = 0): DOMRect =>

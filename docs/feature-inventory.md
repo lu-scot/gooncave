@@ -9,6 +9,13 @@ The source is the React routes in `frontend/src/router.tsx` and the core's
 HTTP routes in `core/src/`. A feature added to the product after this list must be added
 here in the same change.
 
+## Shared interface
+
+All platforms bundle the same [Lu's Design components](styles.md#shared-components).
+An installed app keeps its bundled interface until the app is updated.
+Appearance preferences stay on the device. Changing the component source adds
+no sync fields, remote assets at startup or background update checks.
+
 ## Android development build
 
 The [debug APK](development.md#android-debug-apk) shares the local library,

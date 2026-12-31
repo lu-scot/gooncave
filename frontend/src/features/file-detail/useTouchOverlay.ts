@@ -1,7 +1,7 @@
+import { DOUBLE_TAP_MS } from 'lus-design/helpers/features/file-detail/useDoubleTapFullscreen';
 import { useCallback, useEffect, useRef, useState, type MouseEvent, type PointerEvent } from 'react';
 
 import { swipeAxis } from './useDetailSwipe';
-import { DOUBLE_TAP_MS } from './useDoubleTapFullscreen';
 
 /** How long media controls stay visible after the latest pointer activity. */
 export const OVERLAY_SHOW_MS = 4000;

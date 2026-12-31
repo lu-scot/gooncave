@@ -1,12 +1,12 @@
 import { Link } from '@tanstack/react-router';
 import { ChevronRight } from 'lucide-react';
+import { SiteAccessBadges } from 'lus-design/features/booru-sites/SiteAccessBadges';
+import { SiteLogo } from 'lus-design/features/file-detail/SourcesDialog';
 import { useEffect } from 'react';
 
 import { firstProblem } from './siteAccess';
-import { SiteAccessBadges } from './SiteAccessBadges';
 
 import type { BooruSite } from '@/api';
-import { SiteLogo } from '@/features/file-detail/SourcesDialog';
 import { useSiteAccessCheck } from '@/hooks/booru-sites';
 
 /**

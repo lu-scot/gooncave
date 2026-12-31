@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 
+import type { ChoiceAction } from 'lus-design/components/confirm-dialog';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { useTagChoice } from './useTagSubscriptionAction';
 
-import type { ChoiceAction } from '@/components/confirm-dialog';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -15,7 +15,7 @@ const mocks = vi.hoisted(() => ({
   saveBlacklist: vi.fn(async () => undefined),
   addTag: vi.fn(async () => undefined)
 }));
-vi.mock('@/components/confirm-dialog', () => ({ useChoose: () => mocks.choose }));
+vi.mock('lus-design/components/confirm-dialog', () => ({ useChoose: () => mocks.choose }));
 vi.mock('@/hooks/device', () => ({ useDeviceProfile: () => ({ data: { capabilities: {} } }) }));
 vi.mock('@/hooks/settings', () => ({
   useSubscriptionTags: () => ({ data: { tags: [], artists: [] } }),

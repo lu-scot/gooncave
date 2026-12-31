@@ -1,13 +1,13 @@
 import { useNavigate } from '@tanstack/react-router';
+import { useConfirm } from 'lus-design/components/confirm-dialog';
+import { appendTagTerm } from 'lus-design/helpers/features/library/tagInputTokens';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 
 import type { TagEntry } from './fileDetailTypes';
 
 import type { FileTagRefreshStatus } from '@/api';
-import { useConfirm } from '@/components/confirm-dialog';
 import { notifyActionError } from '@/features/explore/actionToast';
 import { useTagChoice } from '@/features/explore/useTagSubscriptionAction';
-import { appendTagTerm } from '@/features/library/tagInputTokens';
 import { useAddManualTag, useRefreshFileTags, useSuppressFileTags } from '@/hooks/tags';
 import { useExploreUiStore } from '@/stores/exploreUiStore';
 import { useGalleryUiStore } from '@/stores/galleryUiStore';

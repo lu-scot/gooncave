@@ -1,12 +1,12 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Star, Tag, Tags as TagsIcon, Trash2 } from 'lucide-react';
+import { useConfirm } from 'lus-design/components/confirm-dialog';
+import type { TagCategory } from 'lus-design/features/file-detail/TagCategorySelect';
+import type { SelectionAction } from 'lus-design/features/selection/SelectionBar';
 import { useState } from 'react';
 
 import { api } from '@/api';
-import { useConfirm } from '@/components/confirm-dialog';
-import type { TagCategory } from '@/features/file-detail/TagCategorySelect';
 import { runBulk } from '@/features/selection/runBulk';
-import type { SelectionAction } from '@/features/selection/SelectionBar';
 import { queryKeys } from '@/lib/query-keys';
 
 type TagMode = 'add' | 'remove';

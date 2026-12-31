@@ -16,7 +16,7 @@ import {
 } from './useFileDetailController';
 
 import type { FileItem } from '@/api';
-import { ConfirmProvider } from '@/components/confirm-dialog';
+import { AppConfirmProvider } from '@/components/AppConfirmProvider';
 import { queryKeys } from '@/lib/query-keys';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -63,9 +63,9 @@ const renderController = (overrides: Partial<Parameters<typeof useFileDetailCont
   act(() =>
     root!.render(
       <QueryClientProvider client={queryClient}>
-        <ConfirmProvider>
+        <AppConfirmProvider>
           <Harness />
-        </ConfirmProvider>
+        </AppConfirmProvider>
       </QueryClientProvider>
     )
   );
@@ -182,9 +182,9 @@ it('subscribes to and blacklists a tag picked from a gallery tag pill', async ()
   act(() =>
     root!.render(
       <QueryClientProvider client={queryClient}>
-        <ConfirmProvider>
+        <AppConfirmProvider>
           <Harness />
-        </ConfirmProvider>
+        </AppConfirmProvider>
       </QueryClientProvider>
     )
   );
@@ -244,9 +244,9 @@ it('subscribes to a tag picked from an artist pill as an artist', async () => {
   act(() =>
     root!.render(
       <QueryClientProvider client={queryClient}>
-        <ConfirmProvider>
+        <AppConfirmProvider>
           <Harness />
-        </ConfirmProvider>
+        </AppConfirmProvider>
       </QueryClientProvider>
     )
   );
@@ -476,9 +476,9 @@ it.each([
   act(() =>
     root!.render(
       <QueryClientProvider client={queryClient}>
-        <ConfirmProvider>
+        <AppConfirmProvider>
           <Harness />
-        </ConfirmProvider>
+        </AppConfirmProvider>
       </QueryClientProvider>
     )
   );

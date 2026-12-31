@@ -1,6 +1,6 @@
+import { ACCENT_IDS, DEFAULT_ACCENT, accentLabel } from 'lus-design/helpers/lib/accents';
 import { expect, it } from 'vitest';
 
-import { ACCENT_IDS, DEFAULT_ACCENT, accentLabel } from './accents';
 
 it('goes round the colour wheel from the default, with blue among the tints', () => {
   expect(ACCENT_IDS[0]).toBe(DEFAULT_ACCENT);

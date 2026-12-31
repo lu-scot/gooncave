@@ -1,5 +1,4 @@
-import { describe, expect, it } from 'vitest';
-
+import '@/design';
 import {
   cssImageUrl,
   displayUrlFor,
@@ -7,7 +6,9 @@ import {
   isGifUrl,
   isVideoUrl,
   mediaSrc
-} from './exploreMedia';
+} from 'lus-design/helpers/features/explore/exploreMedia';
+import { describe, expect, it } from 'vitest';
+
 
 import { API_BASE } from '@/api';
 import type { BooruEngineType } from '@/api';

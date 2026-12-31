@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 
+import { Switch } from 'lus-design/components/ui/switch';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-
-import { Switch } from './switch';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

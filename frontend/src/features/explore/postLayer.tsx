@@ -1,8 +1,8 @@
+import { RemoteImage } from 'lus-design/features/explore/RemoteImage';
+import { cssImageUrl, isVideoUrl } from 'lus-design/helpers/features/explore/exploreMedia';
 import React from 'react';
 
 import { groupPostTags } from './ExploreDetailParts';
-import { cssImageUrl, isVideoUrl } from './exploreMedia';
-import { RemoteImage } from './RemoteImage';
 
 import type { ExplorePost } from '@/api';
 import type { LayerMedia } from '@/features/file-detail/layerMedia';

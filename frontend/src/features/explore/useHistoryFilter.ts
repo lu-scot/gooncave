@@ -1,9 +1,9 @@
+import { TAG_SEARCH_DELAY_MS } from 'lus-design/helpers/features/library/tagInputTokens';
 import { useCallback, useEffect, useState } from 'react';
 
 import type { ExploreQuery } from './exploreSnapshot';
 
 import type { ExploreWindow } from '@/api';
-import { TAG_SEARCH_DELAY_MS } from '@/features/library/tagInputTokens';
 
 /**
  * History's own tag box and period. An Explore search left in the main box must not narrow

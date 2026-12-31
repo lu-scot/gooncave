@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
+import { SourceFavoritesSettings, type SourceFavoritesSettingsProps } from 'lus-design/features/favorites-source/SourceFavoritesSettings';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { SourceFavoritesSettings, type SourceFavoritesSettingsProps } from './SourceFavoritesSettings';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

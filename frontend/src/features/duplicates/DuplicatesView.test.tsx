@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 
+import { DuplicatesView, type DuplicatesViewProps } from 'lus-design/features/duplicates/DuplicatesView';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { DuplicatesView, type DuplicatesViewProps } from './DuplicatesView';
 
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ to, children }: { to: string; children: ReactNode }) => <a href={to}>{children}</a>

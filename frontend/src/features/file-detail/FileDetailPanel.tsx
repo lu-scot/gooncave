@@ -1,21 +1,22 @@
 import { ChevronLeft } from 'lucide-react';
-import React, { useState } from 'react';
-import { createPortal } from 'react-dom';
-
-import { DetailFrame, type DetailFrameSwipe, DetailLayer, EmptyLayer, FileInfoSection, OpenItemSections } from './DetailLayer';
+import { FileComments } from 'lus-design/features/explore/ExploreComments';
 import {
   FileInfoList,
   FullscreenButton,
   OverlayButton,
   WindowBarBack
-} from './DetailSections';
+} from 'lus-design/features/file-detail/DetailSections';
+import { SourcesDialog } from 'lus-design/features/file-detail/SourcesDialog';
+import { useFileSourceText } from 'lus-design/features/file-detail/SourceTextSection';
+import { NavArrows, StarOverlay, StarUndo } from 'lus-design/features/file-detail/StarControls';
+import React, { useState } from 'react';
+import { createPortal } from 'react-dom';
+
+import { DetailFrame, type DetailFrameSwipe, DetailLayer, EmptyLayer, FileInfoSection, OpenItemSections } from './DetailLayer';
 import type { FetchState, PreviewSections, ProviderHighlight, ProviderMeta, TagEntry, TagGroup } from './fileDetailTypes';
 import { FileMoreMenu } from './FileMoreMenu';
 import { FileTagsSection } from './FileTagsSection';
 import { fileLayerMedia } from './layerMedia';
-import { SourcesDialog } from './SourcesDialog';
-import { useFileSourceText } from './SourceTextSection';
-import { NavArrows, StarOverlay, StarUndo } from './StarControls';
 import { useDetailMedia } from './useDetailMedia';
 import { useFileSiteInfo } from './useFileSiteInfo';
 import { useRelatedPosts } from './useRelatedPosts';
@@ -26,7 +27,6 @@ import {
   type FileItem,
   type FileTagRefreshStatus
 } from '@/api';
-import { FileComments } from '@/features/explore/ExploreComments';
 import { useOpenNearbyPost } from '@/features/explore/useOpenBooruPost';
 import { usePoolNavigators } from '@/features/pools/usePoolNavigators';
 import { withShortcutHint } from '@/features/shortcuts/shortcuts';

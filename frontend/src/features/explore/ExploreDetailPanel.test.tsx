@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import '@/design';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, useLayoutEffect } from 'react';
 import { createRoot } from 'react-dom/client';

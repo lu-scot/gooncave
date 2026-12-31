@@ -1,9 +1,9 @@
 import { useNavigate, useRouter } from '@tanstack/react-router';
+import { useEdgeSwipeBack } from 'lus-design/helpers/lib/edgeSwipeBack';
 import type { MutableRefObject } from 'react';
 
 import type { FileItem } from '@/api';
 import { poolBack } from '@/features/pools/PoolHeaderActions';
-import { useEdgeSwipeBack } from '@/lib/edgeSwipeBack';
 import { useExploreUiStore } from '@/stores/exploreUiStore';
 
 /**

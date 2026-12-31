@@ -23,7 +23,7 @@ vi.mock('./VirtualGalleryMasonry', () => ({
 import { GalleryView, type GalleryViewProps } from './GalleryView';
 
 import { api, type FileItem } from '@/api';
-import { ConfirmProvider } from '@/components/confirm-dialog';
+import { AppConfirmProvider } from '@/components/AppConfirmProvider';
 import { DEFAULT_APPEARANCE, useAppearanceStore } from '@/stores/appearanceStore';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -71,9 +71,9 @@ const renderGallery = (overrides: Partial<GalleryViewProps>) => {
   act(() =>
     root?.render(
       <QueryClientProvider client={new QueryClient()}>
-        <ConfirmProvider>
+        <AppConfirmProvider>
           <GalleryView {...props} />
-        </ConfirmProvider>
+        </AppConfirmProvider>
       </QueryClientProvider>
     )
   );

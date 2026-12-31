@@ -1,8 +1,8 @@
+import { OriginalMedia } from 'lus-design/features/file-detail/OriginalMedia';
+import { VideoPlayer } from 'lus-design/features/file-detail/VideoPlayer';
+import { restartVideoLoop, rewindVideoBeforeEnd } from 'lus-design/helpers/features/file-detail/videoLoop';
 import { createElement, useCallback, type MutableRefObject, type ReactNode, type SyntheticEvent } from 'react';
 
-import { OriginalMedia } from './OriginalMedia';
-import { restartVideoLoop, rewindVideoBeforeEnd } from './videoLoop';
-import { VideoPlayer } from './VideoPlayer';
 import { readVideoSound, writeVideoSound } from './videoVolume';
 
 import { API_BASE, type FileItem } from '@/api';

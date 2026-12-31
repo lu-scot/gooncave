@@ -1,6 +1,7 @@
+import '@/design';
+import { cardLabel, gridMedia, gridMotion } from 'lus-design/helpers/features/explore/exploreCardMedia';
 import { expect, it } from 'vitest';
 
-import { cardLabel, gridMedia, gridMotion } from './exploreCardMedia';
 
 import { LIBRARY_SITE_ID, type ExplorePost } from '@/api';
 

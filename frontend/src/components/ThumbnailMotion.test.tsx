@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 
+import '@/design';
+import { MAX_PLAYING_TILES, MAX_PREVIEW_DOWNLOADS, ThumbnailMotion } from 'lus-design/components/ThumbnailMotion';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { MAX_PLAYING_TILES, MAX_PREVIEW_DOWNLOADS, ThumbnailMotion } from './ThumbnailMotion';
+
+
 
 import { API_BASE } from '@/api';
 

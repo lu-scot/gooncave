@@ -1,12 +1,12 @@
 import { useNavigate } from '@tanstack/react-router';
 import { ChartNoAxesColumn, Check, Compass, Palette } from 'lucide-react';
+import { HelpPopover } from 'lus-design/components/HelpPopover';
 import { type ReactNode, useRef, useState } from 'react';
 
 import appIcon from '../../../../desktop/icons/app-icon-512.png';
 
 import { STATISTICS_HELP, STATISTICS_SAVE_ERROR, useActivity, useStatistics } from './activity';
 
-import { HelpPopover } from '@/components/HelpPopover';
 import { AppearanceColours } from '@/features/settings/AppearanceSettings';
 
 function Statistics({ choice, choose }: { choice: boolean | null; choose: (value: boolean) => void }) {

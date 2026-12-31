@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { toast } from 'sonner';
 
 import { api } from '@/api';
+import { useUpdateNoticeStore } from '@/features/app-update/updateNoticeStore';
 import { queryKeys } from '@/lib/query-keys';
 
 /** The core asks GitHub at most once a day; asking the core again finds its answer in an app left open. */
@@ -9,8 +10,7 @@ const ASK_CORE_MS = 60 * 60 * 1000;
 /** Often enough for the progress bar to move steadily. */
 const INSTALL_POLL_MS = 500;
 
-/** "2.12.0" for the release tag "v2.12.0". */
-export const versionName = (tag: string): string => tag.replace(/^v/, '');
+export { versionName } from 'lus-design/helpers/features/app-update/versionName';
 
 export function useAppUpdate() {
   return useQuery({
@@ -47,4 +47,14 @@ export function useRestartIntoUpdate() {
     mutationFn: api.restartIntoUpdate,
     onError: (error) => toast.error(error.message)
   });
+}
+
+export function useUpdateControls() {
+  return {
+    ...useUpdateNoticeStore(),
+    update: useAppUpdate().data,
+    install: useUpdateInstall().data,
+    start: useInstallUpdate(),
+    restart: useRestartIntoUpdate()
+  };
 }
