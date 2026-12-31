@@ -1,0 +1,8 @@
+{
+  "modules": [
+    "releases",
+    "feature-inventory",
+    "web-coverage"
+  ],
+  "digest": "adc083c761aa016992b79a02d599ca9131d2914e6605b51555075c7bd9d3ce27"
+}
