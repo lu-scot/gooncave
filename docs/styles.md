@@ -12,6 +12,11 @@ Look up components in its [inventory](https://github.com/lu-scot/lus-design/blob
 Make new controls and changes there. For example, a switch size change belongs
 in Lu's Design and reaches GoonCave through a reviewed [dependency update](development.md#updating-lus-design).
 
+The active route renders inside one `main` landmark so screen readers can
+jump past the menu to the page, including comments and file information.
+Settings groups donation, privacy and credit links in a navigation landmark
+named “Support and credits”, separate from “Main menu”.
+
 GoonCave composes routes and screens, owns preferences and authentication,
 and passes data, actions and platform capabilities to the shared views.
 `frontend/src/design.ts` connects the views to the existing API at startup.
