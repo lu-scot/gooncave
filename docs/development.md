@@ -112,7 +112,13 @@ without the secret use a fresh runner key. Use disposable profiles for them. Che
 loss of consent and reconnection with a dedicated Google account. WebDAV
 works without Google registration.
 
-On Android the opening page requests native navigation once its script runs.
+On Android the bundled opening page waits for the native WebView to finish
+loading it. During parsing, the native bridge can still identify the page as
+`about:blank` and reject the first request. The page consumes the ready signal
+once and requests navigation. If WebView drops the signal, the page tries
+once after five seconds, the shell's usual response window. It ignores late
+signals. A failed request still allows manual retry. The fallback interval
+is an agent choice pending owner confirmation.
 This keeps WebView's queued initial load from replacing a fast library load.
 The opening page has another origin, so WebView marks this load `cross-site`.
 The local server accepts it only for `GET /` as a whole document and refuses

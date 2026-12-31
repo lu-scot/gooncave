@@ -21,11 +21,11 @@ module.exports = [
     languageOptions: { globals: globals.worker }
   },
   {
-    files: ['activity/*.test.mjs'],
+    files: ['activity/*.test.mjs', 'ios/scripts/*.test.mjs'],
     languageOptions: { globals: globals.node }
   },
   {
-    files: ['website/*.js'],
+    files: ['website/*.js', 'ios/src-tauri/src/*.js'],
     languageOptions: { sourceType: 'script', globals: globals.browser }
   },
   ...createTypeScriptConfig({

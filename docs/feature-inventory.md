@@ -18,6 +18,10 @@ no sync fields, remote assets at startup or background update checks.
 
 ## Android development build
 
+The Android opening screen requests the library when the WebView confirms
+that the bundled page has loaded. If the library fails to open, the screen
+shows the reason and offers a retry without clearing data.
+
 The [debug APK](development.md#android-debug-apk) shares the local library,
 Accounts and Explore routes. Android handles Back gestures and buttons. A dialog closes first, then fullscreen media, then the open detail. Settings and pool pages use their Back link destinations. Unhandled actions fall through to WebView history and Android.
 Settings → Extra offers on-device WD14 tagging with the same model and download as Linux and Windows.

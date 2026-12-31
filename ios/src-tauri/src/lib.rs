@@ -519,6 +519,18 @@ fn screen_corner_radius() -> Option<f64> {
     }
 }
 
+#[cfg(target_os = "android")]
+fn notify_opening_page(window: &tauri::WebviewWindow, url: &Url) {
+    if !is_bundled(url) || url.query() != Some("opening") {
+        return;
+    }
+    if let Err(error) = window.eval(include_str!("opening-ready.js")) {
+        if let Err(err) = window.navigate(error_page(&error.to_string())) {
+            eprintln!("Cannot show the opening error: {err}");
+        }
+    }
+}
+
 /// Opens the window on the bundled "opening" page and the library on another thread: opening
 /// can repair the database after an update, and iOS ends an app whose launch blocks too long.
 fn open_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
@@ -548,6 +560,10 @@ fn open_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             false
         })
         .on_page_load(|window, payload| {
+            #[cfg(target_os = "android")]
+            if matches!(payload.event(), PageLoadEvent::Finished) {
+                notify_opening_page(&window, payload.url());
+            }
             // Only the library's own page is checked; the bundled pages have no library to check,
             // and must not be reloaded on each return from the background.
             let page = match (payload.url().scheme(), payload.event()) {
