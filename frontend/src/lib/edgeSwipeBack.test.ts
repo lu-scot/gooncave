@@ -1,6 +1,6 @@
+import { commitsSwipe } from 'lus-design/helpers/lib/edgeSwipeBack';
 import { describe, expect, it } from 'vitest';
 
-import { commitsSwipe } from './edgeSwipeBack';
 
 describe('commitsSwipe', () => {
   it('commits past a third of the width however slowly', () => {

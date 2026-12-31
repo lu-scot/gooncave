@@ -1,16 +1,8 @@
 import { Link } from '@tanstack/react-router';
 import { ChevronLeft, ChevronRight, Rss } from 'lucide-react';
-
-import { isCurrentPeriod, periodLabel } from './popularPeriod';
-import { useRecentSearches } from './recentSearches';
-import { normalizeSubscriptionSearch } from './subscriptionFeed';
-import type { ExploreController } from './useExploreController';
-
-import type { ExploreSort, ExploreWindow } from '@/api';
-import { EyeToggleIcon } from '@/components/icons/EyeToggleIcon';
-import { SiteLogo } from '@/features/file-detail/SourcesDialog';
-import { tagFilters } from '@/features/library/tagInputTokens';
-import { TagSearchInput } from '@/features/library/TagSearchInput';
+import { EyeToggleIcon } from 'lus-design/components/icons/EyeToggleIcon';
+import { SiteLogo } from 'lus-design/features/file-detail/SourcesDialog';
+import { TagSearchInput } from 'lus-design/features/library/TagSearchInput';
 import {
   PanelChoice,
   PanelSection,
@@ -18,7 +10,15 @@ import {
   SearchPanel,
   type ActiveFilter,
   type FilterChip
-} from '@/features/shell/SearchPanel';
+} from 'lus-design/features/shell/SearchPanel';
+import { tagFilters } from 'lus-design/helpers/features/library/tagInputTokens';
+
+import { isCurrentPeriod, periodLabel } from './popularPeriod';
+import { useRecentSearches } from './recentSearches';
+import { normalizeSubscriptionSearch } from './subscriptionFeed';
+import type { ExploreController } from './useExploreController';
+
+import type { ExploreSort, ExploreWindow } from '@/api';
 import { SetupTip } from '@/features/shell/SetupTip';
 import { useDeviceProfile } from '@/hooks/device';
 import { useSubscriptionTags, useUpdateSubscriptionTags } from '@/hooks/settings';

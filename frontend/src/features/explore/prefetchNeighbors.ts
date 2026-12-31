@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query';
+import { loadExplorePostDetails } from 'lus-design/helpers/features/explore/explorePostDetails';
 
 import { api, type ExplorePost } from '@/api';
-import { loadExplorePostDetails } from '@/features/explore/explorePostDetails';
 import { queryKeys } from '@/lib/query-keys';
 
 /**

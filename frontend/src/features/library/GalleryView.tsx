@@ -1,25 +1,25 @@
 import { useNavigate } from '@tanstack/react-router';
-import { useEffect, useRef } from 'react';
-
-import { EmptyGallery } from './EmptyGallery';
-import { SORT_LABELS, galleryFilterChips } from './galleryFilters';
-import { galleryFloatingAction, galleryPanelActions } from './GalleryQuickActions';
-import { TagSearchInput } from './TagSearchInput';
-import { useGallerySelectionActions } from './useGallerySelectionActions';
-import { VirtualGalleryMasonry } from './VirtualGalleryMasonry';
-
-import type { BooruSite, DuplicateGroup, FileItem } from '@/api';
-import { WavyProgress } from '@/components/WavyProgress';
-import { SelectionBar } from '@/features/selection/SelectionBar';
-import { TagPromptDialog } from '@/features/selection/TagPromptDialog';
-import { useGridSelection } from '@/features/selection/useGridSelection';
-import { FeatureUnavailable } from '@/features/shell/FeatureUnavailable';
+import { WavyProgress } from 'lus-design/components/WavyProgress';
+import { EmptyGallery } from 'lus-design/features/library/EmptyGallery';
+import { galleryFloatingAction, galleryPanelActions } from 'lus-design/features/library/GalleryQuickActions';
+import { TagSearchInput } from 'lus-design/features/library/TagSearchInput';
+import { SelectionBar } from 'lus-design/features/selection/SelectionBar';
+import { TagPromptDialog } from 'lus-design/features/selection/TagPromptDialog';
+import { FeatureUnavailable } from 'lus-design/features/shell/FeatureUnavailable';
 import {
   PanelChoice,
   PanelMultiChoice,
   PanelSection,
   SearchPanel
-} from '@/features/shell/SearchPanel';
+} from 'lus-design/features/shell/SearchPanel';
+import { useEffect, useRef } from 'react';
+
+import { SORT_LABELS, galleryFilterChips } from './galleryFilters';
+import { useGallerySelectionActions } from './useGallerySelectionActions';
+import { VirtualGalleryMasonry } from './VirtualGalleryMasonry';
+
+import type { BooruSite, DuplicateGroup, FileItem } from '@/api';
+import { useGridSelection } from '@/features/selection/useGridSelection';
 import { useOnline } from '@/lib/online';
 import { useErrorToast } from '@/lib/useErrorToast';
 import { useAppearanceStore } from '@/stores/appearanceStore';

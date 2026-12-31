@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import '@/design';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -8,7 +9,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { ExtraSettings } from './ExtraSettings';
 
 import { EXTRA_SETTINGS_DEFAULTS } from '@/api';
-import { ConfirmProvider } from '@/components/confirm-dialog';
+import { AppConfirmProvider } from '@/components/AppConfirmProvider';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot> | null = null;
@@ -35,7 +36,7 @@ it('deletes the history only after turning History off is confirmed', async () =
   document.body.append(container);
   root = createRoot(container);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  await act(async () => root?.render(<QueryClientProvider client={client}><ConfirmProvider><ExtraSettings /></ConfirmProvider></QueryClientProvider>));
+  await act(async () => root?.render(<QueryClientProvider client={client}><AppConfirmProvider><ExtraSettings /></AppConfirmProvider></QueryClientProvider>));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const toggle = () => container.querySelector<HTMLInputElement>('#extra-readTrackingEnabled');
   expect(toggle()?.checked).toBe(true);
@@ -72,7 +73,7 @@ it('saves the cache size where the slider is let go, not at each size passed on 
   document.body.append(container);
   root = createRoot(container);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  await act(async () => root?.render(<QueryClientProvider client={client}><ConfirmProvider><ExtraSettings /></ConfirmProvider></QueryClientProvider>));
+  await act(async () => root?.render(<QueryClientProvider client={client}><AppConfirmProvider><ExtraSettings /></AppConfirmProvider></QueryClientProvider>));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   const slider = container.querySelector<HTMLInputElement>('#extra-cacheLimitGb');
   if (!slider) throw new Error('no cache slider');
@@ -110,7 +111,7 @@ it('shows the cache space and the best quality progress only with Debug info on'
   document.body.append(container);
   root = createRoot(container);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  await act(async () => root?.render(<QueryClientProvider client={client}><ConfirmProvider><ExtraSettings /></ConfirmProvider></QueryClientProvider>));
+  await act(async () => root?.render(<QueryClientProvider client={client}><AppConfirmProvider><ExtraSettings /></AppConfirmProvider></QueryClientProvider>));
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(container.textContent).toContain('Debug info');
   expect(container.textContent).not.toContain('used.');

@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
 import { Hct } from '@material/material-color-utilities';
+import { ACCENT_IDS } from 'lus-design/helpers/lib/accents';
+import { ACCENT_TOKEN_ROLES, accentScheme } from 'lus-design/helpers/lib/theme';
 import { describe, expect, it } from 'vitest';
 
-import { ACCENT_IDS } from './accents';
-import { ACCENT_TOKEN_ROLES, accentScheme, applyAppearance } from './appearanceTheme';
+import { applyAppearance } from './appearanceTheme';
 
 import { useAppearanceStore } from '@/stores/appearanceStore';
 

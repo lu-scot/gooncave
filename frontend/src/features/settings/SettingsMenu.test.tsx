@@ -9,7 +9,7 @@ import { useUpdateNoticeStore } from '../app-update/updateNoticeStore';
 import { SettingsMenu } from './SettingsMenu';
 
 const platform = vi.hoisted(() => ({ ios: false, newer: false }));
-vi.mock('@/lib/platform', () => ({ isIos: () => platform.ios }));
+vi.mock('lus-design/helpers/lib/platform', () => ({ isIos: () => platform.ios }));
 vi.mock('@/hooks/appUpdate', () => ({ useAppUpdate: () => ({ data: platform.newer ? { newer: true, latest: '2.12.0', current: '2.11.1' } : undefined }), versionName: (tag: string) => tag }));
 vi.mock('@/features/shell/PageTitle', () => ({ PageTitle: () => null }));
 vi.mock('@tanstack/react-router', () => ({
@@ -68,7 +68,9 @@ it.each([false, true])('links to support and credits from Settings (iOS %s)', (i
     'https://www.instagram.com/laskystar/',
     'https://github.com/clynamic/e1547'
   ]);
-  const donate = document.querySelector('footer a:first-child');
+  const linksInMenu = document.querySelectorAll('nav[aria-label="Support and credits"] a');
+  expect([...linksInMenu].map(link => link.getAttribute('href'))).toEqual(shown.slice(-4));
+  const donate = linksInMenu[0];
   expect(donate?.textContent).toContain('Donate');
   expect(donate?.getAttribute('rel')).toContain('noreferrer');
 });

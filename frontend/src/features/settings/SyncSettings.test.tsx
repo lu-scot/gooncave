@@ -9,9 +9,9 @@ import { SyncSettings } from './SyncSettings';
 
 const confirm = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
-vi.mock('@/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
+vi.mock('lus-design/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
 vi.mock('sonner', () => ({ toast: { error: toastError } }));
-vi.mock('./OriginalsSettings', () => ({ OriginalsSettings: () => null }));
+vi.mock('lus-design/features/settings/OriginalsSettings', () => ({ OriginalsSettings: () => null }));
 vi.mock('./BackupSettings', () => ({ BackupFile: () => null }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

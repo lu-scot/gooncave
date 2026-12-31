@@ -1,9 +1,9 @@
 import { ChevronDown, ChevronUp, Share2 } from 'lucide-react';
+import { OverlayButton } from 'lus-design/features/file-detail/DetailSections';
+import { ClosesPanel, MoreActionsPanel } from 'lus-design/features/file-detail/MoreActionsPanel';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
-import { OverlayButton } from '@/features/file-detail/DetailSections';
-import { ClosesPanel, MoreActionsPanel } from '@/features/file-detail/MoreActionsPanel';
 import { useAppearanceStore } from '@/stores/appearanceStore';
 
 /**

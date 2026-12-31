@@ -1,5 +1,6 @@
+import { WavyProgress } from 'lus-design/components/WavyProgress';
+
 import type { ExplorePost } from '@/api';
-import { WavyProgress } from '@/components/WavyProgress';
 import { queueLoadedReads } from '@/features/read-marks/readQueue';
 
 /** Load more at work, with what a long load is doing when the core says. */

@@ -1,21 +1,21 @@
 import { Link, useNavigate } from '@tanstack/react-router';
-import { useState } from 'react';
-import { toast } from 'sonner';
-
-import { byName, ListGroup, ListItem, ListTextEditor, offerUndo, PILL_ROWS, useRemoveWithUndo } from './EditableList';
-import { useSubscriptionFilter } from './useSubscriptionFilter';
-
-import type { BooruSite, PoolSubscription } from '@/api';
-import { HelpPopover } from '@/components/HelpPopover';
-import { RemoteImage } from '@/features/explore/RemoteImage';
-import { normalizeSubscriptionSearch } from '@/features/explore/subscriptionFeed';
-import { SiteLogo } from '@/features/file-detail/SourcesDialog';
-import { TagSearchInput } from '@/features/library/TagSearchInput';
+import { HelpPopover } from 'lus-design/components/HelpPopover';
+import { RemoteImage } from 'lus-design/features/explore/RemoteImage';
+import { SiteLogo } from 'lus-design/features/file-detail/SourcesDialog';
+import { TagSearchInput } from 'lus-design/features/library/TagSearchInput';
+import { byName, ListGroup, ListItem, ListTextEditor, offerUndo, PILL_ROWS, useRemoveWithUndo } from 'lus-design/features/settings/EditableList';
 import {
   PanelSection,
   PanelToggle,
   SearchPanel
-} from '@/features/shell/SearchPanel';
+} from 'lus-design/features/shell/SearchPanel';
+import { useState } from 'react';
+import { toast } from 'sonner';
+
+import { useSubscriptionFilter } from './useSubscriptionFilter';
+
+import type { BooruSite, PoolSubscription } from '@/api';
+import { normalizeSubscriptionSearch } from '@/features/explore/subscriptionFeed';
 import { useBooruSites } from '@/hooks/booru-sites';
 import {
   useAddSubscriptionTag,

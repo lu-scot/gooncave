@@ -1,7 +1,7 @@
 import type { VirtualItem, Virtualizer } from '@tanstack/react-virtual';
+import type { GalleryStack } from 'lus-design/helpers/features/library/galleryDuplicateStacks';
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
-import type { GalleryStack } from './galleryDuplicateStacks';
 import { forgetResumedAnchor, offerGalleryAnchor, resumedAnchor } from './galleryResume';
 
 import { GALLERY_SCROLL_KEY, seedListPlace } from '@/features/shell/windowScroll';

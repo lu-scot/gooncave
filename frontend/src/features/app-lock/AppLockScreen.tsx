@@ -1,32 +1,18 @@
+import { ControlledAppLockScreen } from 'lus-design/features/app-lock/ControlledAppLockScreen';
+import { isAndroidApp } from 'lus-design/helpers/lib/platform';
 
-import { readLocks, useAppLockStore } from './appLock';
-import { CodeSheet } from './CodeSheet';
-import { UnlockForm } from './UnlockForm';
+import { lockControls, readLocks, useAppLockStore } from './appLock';
 
-import { isAndroidApp } from '@/lib/platform';
-
-/** Covers the whole app while it is locked. */
 export function AppLockScreen() {
-  const locked = useAppLockStore((state) => state.locked);
-  const setLocked = useAppLockStore((state) => state.setLocked);
-  const known = useAppLockStore((state) => state.known);
-  const checking = useAppLockStore((state) => state.pendingChecks > 0);
-  if (!locked) return null;
-  if (!known && isAndroidApp()) {
-    return (
-      <CodeSheet title={checking ? 'Opening your library' : 'GoonCave is locked'}>
-        {!checking && (
-          <>
-            <p className="app-lock-message" role="alert">Could not read the lock settings.</p>
-            <button type="button" className="btn btn-primary" onClick={readLocks}>Try again</button>
-          </>
-        )}
-      </CodeSheet>
-    );
-  }
+  const state = useAppLockStore();
   return (
-    <CodeSheet title="GoonCave is locked">
-      <UnlockForm submitLabel="Unlock" askAtOnce onUnlocked={() => setLocked(false)} />
-    </CodeSheet>
+    <ControlledAppLockScreen
+      controls={lockControls(state)}
+      locked={state.locked}
+      android={isAndroidApp()}
+      checking={state.pendingChecks > 0}
+      readLocks={readLocks}
+      onUnlocked={() => state.setLocked(false)}
+    />
   );
 }

@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import type { SwipeAway } from 'lus-design/helpers/lib/edgeSwipeBack';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useExploreEdgeSwipeBack } from './useExploreEdgeSwipeBack';
 
 import type { ExplorePost } from '@/api';
-import type { SwipeAway } from '@/lib/edgeSwipeBack';
 import type { GalleryExcursionNav } from '@/stores/exploreUiStore';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
@@ -21,7 +21,7 @@ const swipe = vi.hoisted(() => ({
   decide: null as null | (() => boolean | SwipeAway),
   cancelled: null as null | (() => void)
 }));
-vi.mock('@/lib/edgeSwipeBack', () => ({
+vi.mock('lus-design/helpers/lib/edgeSwipeBack', () => ({
   useEdgeSwipeBack: (decide: () => boolean | SwipeAway, cancelled: () => void) => {
     swipe.decide = decide;
     swipe.cancelled = cancelled;

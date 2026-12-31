@@ -1,8 +1,8 @@
+import { useDialogOpen } from 'lus-design/components/confirm-dialog';
+import { togglePlayback } from 'lus-design/helpers/features/file-detail/videoLoop';
 import { useEffect, type RefObject } from 'react';
 
-import { togglePlayback } from './videoLoop';
 
-import { useDialogOpen } from '@/components/confirm-dialog';
 import { actionForKey, isBindableEvent, targetOwnsKey } from '@/features/shortcuts/shortcuts';
 import { dialogOwnsKey, useShortcuts } from '@/features/shortcuts/useShortcuts';
 

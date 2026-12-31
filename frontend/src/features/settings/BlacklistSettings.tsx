@@ -1,11 +1,11 @@
+import { HelpPopover } from 'lus-design/components/HelpPopover';
+import { TagSearchInput } from 'lus-design/features/library/TagSearchInput';
+import { byName, ListGroup, ListItem, ListTextEditor, PILL_ROWS, useRemoveWithUndo } from 'lus-design/features/settings/EditableList';
+import { PanelMultiChoice } from 'lus-design/features/shell/SearchPanel';
 import { useState } from 'react';
 
 import { parseBlacklistInput } from './blacklist';
-import { byName, ListGroup, ListItem, ListTextEditor, PILL_ROWS, useRemoveWithUndo } from './EditableList';
 
-import { HelpPopover } from '@/components/HelpPopover';
-import { TagSearchInput } from '@/features/library/TagSearchInput';
-import { PanelMultiChoice } from '@/features/shell/SearchPanel';
 import {
   useBlacklistSettings,
   useUpdateBlacklistSettings

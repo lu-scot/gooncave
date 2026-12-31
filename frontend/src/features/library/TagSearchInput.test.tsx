@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
 
+import { configureViews } from 'lus-design/api';
+import { TagSearchInput } from 'lus-design/features/library/TagSearchInput';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-vi.mock('@/api', () => ({ api: { suggestTags: vi.fn() } }));
-
-import { TagSearchInput } from './TagSearchInput';
+configureViews({ actions: { suggestTags: async () => ({ suggestions: [{ tag: 'catfish', files: 2 }] }) } });
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot> | null = null;
@@ -100,4 +100,17 @@ it('submits an empty box on Enter instead of running a recent search', () => {
 it('hides recent searches once the box holds a search', () => {
   render('cat', vi.fn());
   expect(document.querySelector('[aria-label="Recent searches"]')).toBeNull();
+});
+
+it('shows suggestions returned by the host after typing', async () => {
+  vi.useFakeTimers();
+  try {
+    const input = render('cat', vi.fn());
+    input.setSelectionRange(3, 3);
+    act(() => input.click());
+    await act(async () => { await vi.runOnlyPendingTimersAsync(); });
+    expect(document.querySelector('[role="option"]')?.textContent).toContain('catfish');
+  } finally {
+    vi.useRealTimers();
+  }
 });

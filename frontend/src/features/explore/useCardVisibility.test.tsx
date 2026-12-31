@@ -1,15 +1,15 @@
 // @vitest-environment happy-dom
 
+import { useFullPreview } from 'lus-design/helpers/features/explore/useCardVisibility';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { useFullPreview } from './useCardVisibility';
 
 import type { ExplorePost } from '@/api';
 
 const load = vi.fn();
-vi.mock('./explorePostDetails', () => ({ loadFurAffinityGridPreview: (...args: unknown[]) => load(...args) }));
+vi.mock('lus-design/helpers/features/explore/explorePostDetails', () => ({ loadFurAffinityGridPreview: (...args: unknown[]) => load(...args) }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

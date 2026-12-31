@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 
+import { SiteSuggestions } from 'lus-design/features/booru-sites/SiteSuggestions';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { SUGGESTION_PRESETS } from './BooruSitesPanelText';
-import { SiteSuggestions } from './SiteSuggestions';
 
 import type { BooruEngineCatalog } from '@/api';
 

@@ -1,19 +1,19 @@
 import { Check, Copy } from 'lucide-react';
+import { ExploreVideo } from 'lus-design/features/explore/ExploreVideo';
+import { RemoteImage } from 'lus-design/features/explore/RemoteImage';
+import { mediaSrc } from 'lus-design/helpers/features/explore/exploreMedia';
+import { loadExplorePostDetails } from 'lus-design/helpers/features/explore/explorePostDetails';
+import { rewindVideoBeforeEnd, restartVideoLoop } from 'lus-design/helpers/features/file-detail/videoLoop';
 import React, { useEffect, useState } from 'react';
 import { toast } from 'sonner';
 
-import { mediaSrc } from './exploreMedia';
-import { loadExplorePostDetails } from './explorePostDetails';
-import { ExploreVideo } from './ExploreVideo';
 import { needsDetailTags } from './prefetchNeighbors';
 import { ratingLabel } from './rating';
-import { RemoteImage } from './RemoteImage';
 
 import { LIBRARY_SITE_ID, type ExplorePost } from '@/api';
 import { FileInfoSection } from '@/features/file-detail/DetailLayer';
 import type { TagEntry, TagGroup } from '@/features/file-detail/fileDetailTypes';
 import { TagPills } from '@/features/file-detail/TagPills';
-import { rewindVideoBeforeEnd, restartVideoLoop } from '@/features/file-detail/videoLoop';
 import { readVideoSound, writeVideoSound } from '@/features/file-detail/videoVolume';
 import { formatDateTime } from '@/lib/format';
 

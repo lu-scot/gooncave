@@ -15,7 +15,7 @@ import {
   type ExploreFeed,
   type ExplorePost
 } from '@/api';
-import { ConfirmProvider } from '@/components/confirm-dialog';
+import { AppConfirmProvider } from '@/components/AppConfirmProvider';
 import { queueRead } from '@/features/read-marks/readQueue';
 import { writeUnreadOnly } from '@/features/read-marks/unreadOnly';
 
@@ -126,7 +126,7 @@ const open = async (feed?: ExploreFeed) => {
     act(async () =>
       root?.render(
         <QueryClientProvider client={client}>
-          <ConfirmProvider><Harness /></ConfirmProvider>
+          <AppConfirmProvider><Harness /></AppConfirmProvider>
         </QueryClientProvider>
       )
     );

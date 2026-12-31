@@ -1,7 +1,7 @@
 import { Pencil, RefreshCw } from 'lucide-react';
+import { TagCategorySelect } from 'lus-design/features/file-detail/TagCategorySelect';
 
 import type { TagEntry, TagGroup } from './fileDetailTypes';
-import { TagCategorySelect } from './TagCategorySelect';
 import { TagPills } from './TagPills';
 
 import type { FileTagRefreshStatus } from '@/api';

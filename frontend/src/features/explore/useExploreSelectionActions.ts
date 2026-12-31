@@ -1,13 +1,13 @@
 import { ArrowDown, ArrowUp, Heart, HeartOff, Trash2 } from 'lucide-react';
+import { useConfirm } from 'lus-design/components/confirm-dialog';
+import type { SelectionAction } from 'lus-design/features/selection/SelectionBar';
 import { toast } from 'sonner';
 
 import { notifyActionError } from './actionToast';
 import type { ExploreController } from './useExploreController';
 
 import { LIBRARY_SITE_ID, type ExplorePost } from '@/api';
-import { useConfirm } from '@/components/confirm-dialog';
 import { runBulk } from '@/features/selection/runBulk';
-import type { SelectionAction } from '@/features/selection/SelectionBar';
 
 const plural = (count: number) => `${count} ${count === 1 ? 'post' : 'posts'}`;
 

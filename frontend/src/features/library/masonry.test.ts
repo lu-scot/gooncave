@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest';
-
 import {
   distributeIntoColumns,
   TALLEST_TILE_RATIO,
   tileRatio
-} from './masonry';
+} from 'lus-design/helpers/features/library/masonry';
+import { describe, expect, it } from 'vitest';
+
 
 /** Square tiles unless the id encodes a ratio, e.g. "tall:0.5". */
 const ratioOf = (id: string) =>

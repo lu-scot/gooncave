@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 
+import '@/design';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { issueAddress, ReportIssueSettings, reportBody, reportHead } from 'lus-design/features/settings/ReportIssueSettings';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { issueAddress, ReportIssueSettings, reportBody, reportHead } from './ReportIssueSettings';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot> | null = null;

@@ -1,4 +1,4 @@
-import type { useChoose } from '@/components/confirm-dialog';
+import type { useChoose } from 'lus-design/components/confirm-dialog';
 
 type Choose = ReturnType<typeof useChoose>;
 

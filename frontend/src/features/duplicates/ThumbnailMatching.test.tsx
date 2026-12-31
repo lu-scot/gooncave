@@ -1,18 +1,19 @@
 // @vitest-environment happy-dom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { configureViews } from 'lus-design/api';
+import { ThumbnailMatching } from 'lus-design/features/duplicates/ThumbnailMatching';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { ThumbnailMatching } from './ThumbnailMatching';
 
 import { queryKeys } from '@/lib/query-keys';
 
 const api = vi.hoisted(() => ({ getDuplicateThumbnails: vi.fn(), updateDuplicateThumbnails: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn());
-vi.mock('@/api', () => ({ api }));
-vi.mock('@/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
+configureViews({ actions: api });
+vi.mock('lus-design/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ hash, children }: { hash: string; children: ReactNode }) => <a href={`/app/settings/sync#${hash}`}>{children}</a>

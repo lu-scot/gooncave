@@ -1,14 +1,16 @@
 import { Link } from '@tanstack/react-router';
 import { Settings2 } from 'lucide-react';
+import { ExploreFeedGrid } from 'lus-design/features/explore/ExploreFeedGrid';
+import { PopularPeriodNote } from 'lus-design/features/explore/PopularPeriodNote';
+import { SelectionBar } from 'lus-design/features/selection/SelectionBar';
+import { transitionView } from 'lus-design/helpers/lib/viewTransitions';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 
-import { ExploreFeedGrid } from './ExploreFeedGrid';
 import { ExploreFeedNotices, ExploreFeedStatus, showsSubscriptionSetup } from './ExploreFeedStatus';
 import { feedDaysOf, feedTitle, periodNoteWindow } from './exploreGrid';
 import { ExploreOpenPost } from './ExploreOpenPost';
 import { ExploreReadFooter } from './ExploreReadFooter';
 import { exploreNarrowing, ExploreSearchPanel } from './ExploreSearchPanel';
-import { PopularPeriodNote } from './PopularPeriodNote';
 import { useColumnCount } from './useColumnCount';
 import { explorePostKey, useExploreController } from './useExploreController';
 import { useExploreSelectionActions } from './useExploreSelectionActions';
@@ -18,12 +20,10 @@ import { syncProgressText, useSubscriptionProgress } from './useSubscriptionProg
 import type { ExploreFeed, ExplorePost } from '@/api';
 import { UpdateCard } from '@/features/app-update/UpdateCard';
 import { useScrolledPastRead } from '@/features/read-marks/useScrolledPastRead';
-import { SelectionBar } from '@/features/selection/SelectionBar';
 import { useGridSelection } from '@/features/selection/useGridSelection';
 import { PageTitle } from '@/features/shell/PageTitle';
 import { useExtraSettings } from '@/hooks/settings';
 import { useOnline } from '@/lib/online';
-import { transitionView } from '@/lib/viewTransitions';
 
 export function ExploreView({
   feed

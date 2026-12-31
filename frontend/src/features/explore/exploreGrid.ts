@@ -1,11 +1,11 @@
 import { Compass, History, Rss } from 'lucide-react';
+import { gallerySourceIconForSite } from 'lus-design/helpers/features/library/gallerySourceIcons';
+import { distributeIntoColumns } from 'lus-design/helpers/features/library/masonry';
 
 import { groupFeedByDay } from './subscriptionFeed';
 
 
 import { LIBRARY_SITE_ID, type ExplorePost, type ExploreSort, type ExploreWindow } from '@/api';
-import { gallerySourceIconForSite } from '@/features/library/gallerySourceIcons';
-import { distributeIntoColumns } from '@/features/library/masonry';
 
 /**
  * The ids other posts on screen name as their parent. Gelbooru-style APIs send a post's parent

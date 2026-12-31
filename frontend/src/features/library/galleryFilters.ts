@@ -1,8 +1,8 @@
+import type { ActiveFilter, FilterChip } from 'lus-design/features/shell/SearchPanel';
+import { tagFilters } from 'lus-design/helpers/features/library/tagInputTokens';
+
 import { mediaFilter } from './galleryList';
 import type { GallerySort } from './GalleryView';
-import { tagFilters } from './tagInputTokens';
-
-import type { ActiveFilter, FilterChip } from '@/features/shell/SearchPanel';
 
 export type GalleryMedia = 'all' | 'photos' | 'videos' | 'none';
 

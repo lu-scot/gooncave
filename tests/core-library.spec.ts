@@ -291,7 +291,8 @@ test('a file asks for its comments only when the reader gets near them', async (
   // Far below the fold, whatever the size of the sample picture.
   await page.addStyleTag({ content: '.file-detail-media-wrap { min-height: 3000px; }' });
   await card(page, 'landscape.png').click();
-  const below = page.locator('.file-detail-panel-current').getByText('File info');
+  await expect(page.getByRole('main')).toHaveCount(1);
+  const below = page.getByRole('main').locator('.file-detail-panel-current').getByText('File info');
   await expect(below).toBeAttached();
   await page.waitForLoadState('networkidle');
   expect(asked).toBe(0);

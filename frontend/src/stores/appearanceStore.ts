@@ -1,6 +1,6 @@
+import { ACCENT_IDS, DEFAULT_ACCENT, type AppearanceAccent } from 'lus-design/helpers/lib/accents';
 import { create } from 'zustand';
 
-import { ACCENT_IDS, DEFAULT_ACCENT, type AppearanceAccent } from '@/lib/accents';
 
 export type { AppearanceAccent };
 

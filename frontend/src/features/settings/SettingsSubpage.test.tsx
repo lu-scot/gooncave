@@ -1,15 +1,14 @@
 // @vitest-environment happy-dom
 
+import { SettingsSubpage } from 'lus-design/features/settings/SettingsSubpage';
 import { act, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { SettingsSubpage } from './SettingsSubpage';
-
 vi.mock('@tanstack/react-router', () => ({
   Link: ({ children, to }: { children: ReactNode; to: string }) => <a href={to}>{children}</a>
 }));
-vi.mock('@/features/shell/OfflineChip', () => ({ OfflineChip: () => null }));
+vi.mock('lus-design/features/shell/OfflineChip', () => ({ OfflineChip: () => null }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

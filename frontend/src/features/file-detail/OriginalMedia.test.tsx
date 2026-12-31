@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
+import '@/design';
+import { OriginalMedia } from 'lus-design/features/file-detail/OriginalMedia';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { OriginalMedia } from './OriginalMedia';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 let root: ReturnType<typeof createRoot> | null = null;

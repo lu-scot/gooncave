@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import '@/design';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,7 +18,7 @@ vi.mock('@tanstack/react-router', () => ({
 vi.mock('@/features/explore/useOpenBooruPost', () => ({
   useOpenPoolPage: () => vi.fn()
 }));
-vi.mock('./PoolTile', () => ({
+vi.mock('lus-design/features/pools/PoolTile', () => ({
   PoolTile: ({ post, onOpen }: { post: { position: number }; onOpen: () => void }) => (
     <button onClick={onOpen}>Page {post.position}</button>
   )

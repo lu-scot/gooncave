@@ -9,7 +9,7 @@ const MIN_ROOM_PX = 160;
 const TOASTS = '[data-sonner-toaster], .library-repair-notice';
 
 /**
- * Where sonner puts its list before the first toast exists (components/ui/sonner.tsx: bottom-left,
+ * Where sonner puts its list before the first toast exists (lus-design/components/ui/sonner: bottom-left,
  * sonner 2's defaults): 356px wide, 24px from the edge, and the whole width up to 600px.
  */
 const sonnerColumn = (width: number) =>

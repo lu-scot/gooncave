@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 
+import { BooruSiteCredentialForm } from 'lus-design/features/booru-sites/BooruSiteCredentialForm';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-
-import { BooruSiteCredentialForm } from './BooruSiteCredentialForm';
 
 import type { BooruSite } from '@/api';
 

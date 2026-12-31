@@ -1,7 +1,7 @@
 import { useRouter } from '@tanstack/react-router';
+import { isSwipeBackRunning } from 'lus-design/helpers/lib/edgeSwipeBack';
 import { useEffect, type RefObject } from 'react';
 
-import { isSwipeBackRunning } from '@/lib/edgeSwipeBack';
 
 type TabLocation = { pathname: string };
 

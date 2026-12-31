@@ -1,26 +1,23 @@
 // @vitest-environment happy-dom
 
-import { afterEach, describe, expect, it, vi } from 'vitest';
-
-const mocks = vi.hoisted(() => ({
-  exploreDetailTags: vi.fn(),
-  explorePost: vi.fn()
-}));
-
-vi.mock('@/api', () => ({
-  api: { exploreDetailTags: mocks.exploreDetailTags, explorePost: mocks.explorePost },
-  API_BASE: '/api'
-}));
-
+import { configureViews } from 'lus-design/api';
 import {
   loadFurAffinityGridPreview,
   loadExplorePostDetails,
   postRemoved,
   preloadAdjacentFurAffinityImages,
   preloadFurAffinityImage
-} from './explorePostDetails';
+} from 'lus-design/helpers/features/explore/explorePostDetails';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { ExplorePost } from '@/api';
+
+const mocks = {
+  exploreDetailTags: vi.fn(),
+  explorePost: vi.fn()
+};
+
+configureViews({ mediaBase: '/api', actions: mocks });
 
 const post = (remoteId: string): ExplorePost => ({
   remoteId,

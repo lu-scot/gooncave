@@ -1,11 +1,12 @@
 // @vitest-environment happy-dom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { configureViews } from 'lus-design/api';
+import { TrashSettings, TrashToggle } from 'lus-design/features/settings/TrashSettings';
 import { act, type ReactElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { TrashSettings, TrashToggle } from './TrashSettings';
 
 const api = vi.hoisted(() => ({
   getTrash: vi.fn(),
@@ -16,8 +17,8 @@ const api = vi.hoisted(() => ({
 }));
 const confirm = vi.hoisted(() => vi.fn());
 const toastError = vi.hoisted(() => vi.fn());
-vi.mock('@/api', () => ({ API_BASE: '/api', api }));
-vi.mock('@/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
+configureViews({ mediaBase: '/api', actions: api });
+vi.mock('lus-design/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
 vi.mock('sonner', () => ({ toast: { error: toastError } }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });

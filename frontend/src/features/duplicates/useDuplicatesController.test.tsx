@@ -1,11 +1,11 @@
 // @vitest-environment happy-dom
 
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import type { DuplicatesViewProps } from 'lus-design/features/duplicates/DuplicatesView';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import type { DuplicatesViewProps } from './DuplicatesView';
 import { useDuplicatesController } from './useDuplicatesController';
 
 import type { DeviceProfile, DuplicatePolicyRun, DuplicateSettings } from '@/api';
@@ -21,7 +21,7 @@ const api = vi.hoisted(() => ({
 }));
 const confirm = vi.hoisted(() => vi.fn());
 vi.mock('@/api', () => ({ api }));
-vi.mock('@/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
+vi.mock('lus-design/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

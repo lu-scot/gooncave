@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
+import '@/design';
+import { RemoteImage } from 'lus-design/features/explore/RemoteImage';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { RemoteImage } from './RemoteImage';
 
 import { api } from '@/api';
 

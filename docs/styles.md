@@ -4,6 +4,30 @@ GoonCave has one look: Material 3. Settings → Appearance sets the mode (light,
 dark or system), the accent colour, the sections shown under a file and the quick
 button of each page. Mode and accent change no layout, content or behaviour.
 
+## Shared components
+
+[Lu's Design](https://github.com/lu-scot/lus-design) supplies the shared
+controls, icons, dialogs, menu, media tiles, grid, search and settings panels.
+Look up components in its [inventory](https://github.com/lu-scot/lus-design/blob/main/INVENTORY.md).
+Make new controls and changes there. For example, a switch size change belongs
+in Lu's Design and reaches GoonCave through a reviewed [dependency update](development.md#updating-lus-design).
+
+The active route renders inside one `main` landmark so screen readers can
+jump past the menu to the page, including comments and file information.
+Settings groups donation, privacy and credit links in a navigation landmark
+named “Support and credits”, separate from “Main menu”.
+
+GoonCave composes routes and screens, owns preferences and authentication,
+and passes data, actions and platform capabilities to the shared views.
+`frontend/src/design.ts` connects the views to the existing API at startup.
+Use controlled views when a standalone example would start a second store.
+For example, the lock screen displays a prompt while GoonCave decides when
+to lock and verifies the code.
+
+`frontend/src/index.css` imports the shared base and component styles and
+registers GoonCave's sources for Tailwind. Fonts ship in the build. The host
+applies the saved mode and accent before rendering.
+
 ## Setup hints
 
 With no sites, Accounts shows one hint and Add site. With sites, Sync favorites and Add site use the same standard button size and spacing from their descriptions.
@@ -45,10 +69,10 @@ and reflect the current credentials. The table adds no requests or storage.
 | Piece | Where | What it does |
 | --- | --- | --- |
 | Choice | `frontend/src/stores/appearanceStore.ts` | `mode`, `accent`, the hidden sections under a file and the quick button of each page, saved per device in `localStorage` (`gooncave:appearance`). A saved `style` from an older version is ignored. |
-| Accents | `frontend/src/lib/accents.ts` | 13 colours round the colour wheel, from Pastel orange (the default) back to red and orange. |
+| Accents | `lus-design/helpers/lib/accents` | 13 colours round the colour wheel, from Pastel orange (the default) back to red and orange. |
 | Page attributes | `applyAppearance` in `frontend/src/lib/appearanceTheme.ts` | Sets `class="dark"` and `color-scheme` on `<html>`, and writes the accent tokens. |
-| Colours | `frontend/src/index.css` (base tokens) and `appearanceTheme.ts` (accent tokens) | See [Colours](#colours). |
-| Shapes and motion | `frontend/src/app.css` | See [Components](#components). |
+| Colours | `lus-design/base.css` (base tokens) and `lus-design/helpers/lib/theme` (accent tokens) | See [Colours](#colours). |
+| Shapes and motion | `lus-design/components.css` | See [Components](#components). |
 
 ## Colours
 
@@ -95,7 +119,7 @@ Use the shared classes (`.btn`, `.btn-group`, `.list-group-segmented`,
 | List (`.list-group-segmented`) | Separate rows with tight inner corners |
 | Panel (`.appearance-group`, `.rounded.border.border-secondary`) | Filled with `--section`, no outline |
 | Input (`.form-control`, `.form-select`) | Pill, tonal fill |
-| Switch (`Switch` in `components/ui/switch.tsx`, `role="switch"`) | 52×32 track, handle 16 / 24 / 28 px. Every on/off choice uses it; the app has no square checkboxes |
+| Switch (`Switch` in `lus-design/components/ui/switch`, `role="switch"`) | 52×32 track, handle 16 / 24 / 28 px. Every on/off choice uses it; the app has no square checkboxes |
 | Side menu (`.app-menu`, `.app-menu-drawer`) | Column of views; the open one takes the accent fill. Stays showing from 1024 px, slides in below it, follows the full horizontal drag from the initial touch, and pushes the page aside by its own width. On a phone the pushed page's corners curve like the screen's |
 | Lens (`.search-lens`) and panel (`.search-panel`) | The only control over the page, in the accent colour. The order always has a chip under the title, without a remove button at its default. The lens counts the filters that can be removed; opens a sheet from the bottom, or a panel over the lens from 1024 px |
 | Page title (`.page-title`) | Large display font with the view icon |
@@ -150,7 +174,7 @@ fullscreen. Toasts rise above them.
 ## Motion
 
 What a finger drags follows the finger from start to end and glides the rest of the
-way when let go (`lib/fingerOpening.ts`), never waiting for a threshold to play.
+way when let go (`lus-design/helpers/lib/fingerOpening`), never waiting for a threshold to play.
 
 Shapes move on the expressive spring `--ease-spring`. Every animation stops under
 `prefers-reduced-motion: reduce`.

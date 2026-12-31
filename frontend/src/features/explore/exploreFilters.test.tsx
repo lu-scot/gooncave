@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 
+import { TAG_SEARCH_DELAY_MS } from 'lus-design/helpers/features/library/tagInputTokens';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -9,7 +10,6 @@ import { useHistoryFilter } from './useHistoryFilter';
 import { useUnreadFilter } from './useUnreadFilter';
 
 import type { ExplorePost, ExploreSort } from '@/api';
-import { TAG_SEARCH_DELAY_MS } from '@/features/library/tagInputTokens';
 import * as readQueue from '@/features/read-marks/readQueue';
 import { readUnreadOnly } from '@/features/read-marks/unreadOnly';
 

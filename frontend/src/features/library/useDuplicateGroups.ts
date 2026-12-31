@@ -1,6 +1,5 @@
+import { needsDuplicateRescan } from 'lus-design/helpers/features/library/galleryDuplicateStacks';
 import { useCallback, useEffect, useState } from 'react';
-
-import { needsDuplicateRescan } from './galleryDuplicateStacks';
 
 import { api, type DuplicateGroup } from '@/api';
 

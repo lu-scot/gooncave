@@ -1,6 +1,5 @@
+import { favoriteHint } from 'lus-design/features/explore/ExploreCardActions';
 import { expect, it } from 'vitest';
-
-import { favoriteHint } from './ExploreCardActions';
 
 it('says what a press of the heart does, or why it cannot', () => {
   expect(favoriteHint('e621', true, false)).toBe('Favorite and save to your library now');

@@ -11,7 +11,7 @@ import { todayIso } from './popularPeriod';
 import type { useExploreController } from './useExploreController';
 
 import type { ExplorePost, ExploreSiteError } from '@/api';
-import { ConfirmProvider } from '@/components/confirm-dialog';
+import { AppConfirmProvider } from '@/components/AppConfirmProvider';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
@@ -83,7 +83,7 @@ const show = async (changes: Partial<Controller>) => {
   await act(async () =>
     root?.render(
       <QueryClientProvider client={client}>
-        <ConfirmProvider><ExploreView /></ConfirmProvider>
+        <AppConfirmProvider><ExploreView /></AppConfirmProvider>
       </QueryClientProvider>
     )
   );

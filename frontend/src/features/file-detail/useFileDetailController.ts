@@ -1,4 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { transitionView } from 'lus-design/helpers/lib/viewTransitions';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { Props as FileDetailPanelProps } from './FileDetailPanel';
@@ -24,7 +25,6 @@ import { useDeviceProfile } from '@/hooks/device';
 import { useExtraSettings } from '@/hooks/settings';
 import { basenameFromPath } from '@/lib/format';
 import { queryKeys } from '@/lib/query-keys';
-import { transitionView } from '@/lib/viewTransitions';
 
 // Capability, not state: it cannot change while the tab is open.
 const shareSupported = canShareFiles();

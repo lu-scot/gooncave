@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
+import '@/design';
+import { ExploreCard } from 'lus-design/features/explore/ExploreCard';
 import { act, type ComponentProps } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { ExploreCard } from './ExploreCard';
 
 import { api, type ExplorePost } from '@/api';
 

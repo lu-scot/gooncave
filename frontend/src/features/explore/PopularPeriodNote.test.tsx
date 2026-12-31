@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 
+import { PopularPeriodNote } from 'lus-design/features/explore/PopularPeriodNote';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
-
-import { PopularPeriodNote } from './PopularPeriodNote';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

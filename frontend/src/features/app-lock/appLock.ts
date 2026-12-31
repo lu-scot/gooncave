@@ -1,8 +1,8 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { isAndroidApp, isIos } from 'lus-design/helpers/lib/platform';
 import { z } from 'zod';
 import { create } from 'zustand';
 
-import { isAndroidApp, isIos } from '@/lib/platform';
 import { logDeveloper } from '@/lib/windowErrorLog';
 
 type Biometry = 'faceID' | 'touchID' | 'biometric' | 'none';
@@ -88,6 +88,16 @@ export const biometryName = (biometry: Biometry): string | null =>
 
 /** Away this long, the app asks again; a short switch to another app does not. */
 export const LOCK_AFTER_MS = 5 * 60_000;
+
+export function lockControls({ code, face, known, biometry, setLocks }: ReturnType<typeof useAppLockStore.getState>) {
+  return {
+    code, face, known, setLocks, lockApi, logDeveloper,
+    name: biometryName(biometry),
+    minDigits: CODE_MIN,
+    maxDigits: CODE_MAX,
+    lockAfterMs: LOCK_AFTER_MS
+  };
+}
 
 const beginCheck = () => useAppLockStore.setState(s => ({ pendingChecks: s.pendingChecks + 1 }));
 const endCheck = () => useAppLockStore.setState(s => ({ pendingChecks: s.pendingChecks - 1 }));

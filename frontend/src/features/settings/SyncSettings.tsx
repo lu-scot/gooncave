@@ -1,15 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronRight, Cloud, FolderSync } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
+import { useConfirm } from 'lus-design/components/confirm-dialog';
+import { OriginalsSettings } from 'lus-design/features/settings/OriginalsSettings';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 
 import { BackupFile } from './BackupSettings';
-import { OriginalsSettings } from './OriginalsSettings';
 
 import { api } from '@/api';
 import type { SyncSettings as Saved, SyncStatus } from '@/api';
-import { useConfirm } from '@/components/confirm-dialog';
 import { queryKeys } from '@/lib/query-keys';
 import { useErrorToast } from '@/lib/useErrorToast';
 

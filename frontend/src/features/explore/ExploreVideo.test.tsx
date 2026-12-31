@@ -1,10 +1,13 @@
 // @vitest-environment happy-dom
 
+import '@/design';
+import { ExploreVideo } from 'lus-design/features/explore/ExploreVideo';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { ExploreVideo } from './ExploreVideo';
+
+
 
 import { api } from '@/api';
 

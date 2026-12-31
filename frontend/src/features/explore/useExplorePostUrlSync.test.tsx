@@ -13,7 +13,7 @@ const mocks = vi.hoisted(() => ({
   transitionView: vi.fn((_name: string, update: () => void) => update())
 }));
 vi.mock('@tanstack/react-router', () => ({ useNavigate: () => mocks.navigate }));
-vi.mock('@/lib/viewTransitions', () => ({ transitionView: mocks.transitionView }));
+vi.mock('lus-design/helpers/lib/viewTransitions', () => ({ transitionView: mocks.transitionView }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

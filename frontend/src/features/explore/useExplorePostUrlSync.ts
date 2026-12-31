@@ -1,11 +1,11 @@
 import { useNavigate } from '@tanstack/react-router';
+import { transitionView } from 'lus-design/helpers/lib/viewTransitions';
 import { useEffect, useRef, type MutableRefObject } from 'react';
 
 import { explorePostKey } from './navSequence';
 
 import type { ExplorePost } from '@/api';
 import { getDetailUrlSyncAction } from '@/features/shell/galleryDetailSync';
-import { transitionView } from '@/lib/viewTransitions';
 import type { useExploreUiStore } from '@/stores/exploreUiStore';
 
 type PendingPost = ReturnType<typeof useExploreUiStore.getState>['pendingPost'];

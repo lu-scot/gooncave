@@ -1,6 +1,5 @@
+import { putBack } from 'lus-design/features/settings/EditableList';
 import { expect, it } from 'vitest';
-
-import { putBack } from './EditableList';
 
 it('puts an entry back ahead of the entry that followed it', () => {
   expect(putBack(['a', 'c'], ['a', 'b', 'c'], 'b')).toEqual(['a', 'b', 'c']);

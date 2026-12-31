@@ -131,8 +131,22 @@
         }
       }
       retry.addEventListener('click', openLibrary);
-      // Android queues the initial WebView load. A native navigation can arrive before it.
-      if (location.protocol === 'http:' && query.has('opening')) void openLibrary();
+      // During parsing Android may still report about:blank as the IPC caller.
+      if (location.protocol === 'http:' && query.has('opening')) {
+        if (window.gooncaveOpeningReady) {
+          void openLibrary();
+        } else {
+          // WebView queues native scripts without confirming delivery.
+          const READY_TIMEOUT_MS = 5000;
+          const start = () => {
+            clearTimeout(deadline);
+            window.removeEventListener('gooncave-opening-ready', start);
+            void openLibrary();
+          };
+          const deadline = setTimeout(start, READY_TIMEOUT_MS);
+          window.addEventListener('gooncave-opening-ready', start);
+        }
+      }
     </script>
   </body>
 </html>

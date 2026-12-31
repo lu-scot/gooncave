@@ -1,10 +1,9 @@
 // @vitest-environment happy-dom
 
+import { HelpPopover } from 'lus-design/components/HelpPopover';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it } from 'vitest';
-
-import { HelpPopover } from './HelpPopover';
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

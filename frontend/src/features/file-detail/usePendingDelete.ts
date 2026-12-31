@@ -1,3 +1,4 @@
+import { useConfirm } from 'lus-design/components/confirm-dialog';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 
@@ -5,7 +6,6 @@ import { deleteFileConfirmation } from './fileDetailText';
 import type { FetchState } from './fileDetailTypes';
 
 import type { BooruSite, FileItem } from '@/api';
-import { useConfirm } from '@/components/confirm-dialog';
 import { useDeleteFile } from '@/hooks/files';
 
 /**

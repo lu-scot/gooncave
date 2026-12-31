@@ -1,3 +1,4 @@
+import { useChoose, useConfirm } from 'lus-design/components/confirm-dialog';
 import { useState } from 'react';
 import { toast } from 'sonner';
 
@@ -6,7 +7,6 @@ import type { BooruCredentialUpdatePayload } from './formSchemas';
 import { askSiteRemoval } from './siteRemoval';
 
 import { api, type BooruSite } from '@/api';
-import { useChoose, useConfirm } from '@/components/confirm-dialog';
 import {
   useBooruTagRefresh,
   useCancelBooruTagRefresh,

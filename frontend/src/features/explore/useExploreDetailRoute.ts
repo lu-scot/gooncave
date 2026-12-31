@@ -1,4 +1,5 @@
 import { useLocation, useNavigate, useRouter } from '@tanstack/react-router';
+import { transitionView } from 'lus-design/helpers/lib/viewTransitions';
 import { useCallback, useEffect, useRef } from 'react';
 
 import { detailBack, detailNavControls } from './detailBack';
@@ -10,7 +11,6 @@ import { LIBRARY_SITE_ID, type ExploreFeed, type ExplorePost, type ExploreSort }
 import { EXPLORE_SCROLL_KEY, rememberListPlace } from '@/features/shell/windowScroll';
 import { isOnline } from '@/lib/online';
 import { noteResumedEntry, resumedEntry } from '@/lib/resume';
-import { transitionView } from '@/lib/viewTransitions';
 import { useExploreUiStore } from '@/stores/exploreUiStore';
 
 type PoolContext = ReturnType<typeof useExploreUiStore.getState>['poolContext'];

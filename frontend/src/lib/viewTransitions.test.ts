@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 
+import { galleryTileImage, transitionView } from 'lus-design/helpers/lib/viewTransitions';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
-import { galleryTileImage, transitionView } from './viewTransitions';
 
 type FakeAnimation = { effect: unknown; finished: Promise<void>; cancel: ReturnType<typeof vi.fn> };
 

@@ -1,10 +1,11 @@
 // @vitest-environment happy-dom
 
+import '@/design';
+import { RelatedPostsSection } from 'lus-design/features/file-detail/RelatedPostsSection';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { RelatedPostsSection } from './RelatedPostsSection';
 
 import type { RelatedPost } from '@/api';
 

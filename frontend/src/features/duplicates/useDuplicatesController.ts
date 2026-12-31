@@ -1,9 +1,9 @@
 import { useMutation } from '@tanstack/react-query';
+import { useConfirm } from 'lus-design/components/confirm-dialog';
+import type { DuplicateChoice, DuplicatesViewProps } from 'lus-design/features/duplicates/DuplicatesView';
 import { useEffect, useMemo, useState } from 'react';
 
 import type { DeviceProfile, DuplicateSettings } from '@/api';
-import { useConfirm } from '@/components/confirm-dialog';
-import type { DuplicateChoice, DuplicatesViewProps } from '@/features/duplicates/DuplicatesView';
 import { useBooruSites } from '@/hooks/booru-sites';
 import {
   useConfirmDuplicatePolicy,

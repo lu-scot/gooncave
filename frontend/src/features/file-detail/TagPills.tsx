@@ -1,10 +1,10 @@
 import { Ban, UserRound } from 'lucide-react';
+import { FoldedBox } from 'lus-design/components/FoldedBox';
 import React from 'react';
 
 import type { TagEntry, TagGroup } from './fileDetailTypes';
 import { sortTagGroups, withImpliedTags } from './sections';
 
-import { FoldedBox } from '@/components/FoldedBox';
 import { subscriptionActionState } from '@/features/explore/subscriptionFeed';
 import { normalizeTag } from '@/features/settings/blacklist';
 import { useBlacklistSettings, useSubscriptionTags } from '@/hooks/settings';

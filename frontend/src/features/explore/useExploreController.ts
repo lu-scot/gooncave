@@ -1,4 +1,5 @@
 import { useLocation, useNavigate } from '@tanstack/react-router';
+import { appendTagTerm } from 'lus-design/helpers/features/library/tagInputTokens';
 import { useCallback, useState } from 'react';
 
 import { resultCount } from './exploreGrid';
@@ -25,7 +26,6 @@ import {
   type ExploreSort,
   type ExploreWindow
 } from '@/api';
-import { appendTagTerm } from '@/features/library/tagInputTokens';
 import {
   EXPLORE_SCROLL_KEY,
   moveListAnchor,

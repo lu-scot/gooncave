@@ -1,22 +1,24 @@
 // @vitest-environment happy-dom
 
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { notifyManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { configureViews } from 'lus-design/api';
+import { OriginalsSettings } from 'lus-design/features/settings/OriginalsSettings';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
-import { OriginalsSettings } from './OriginalsSettings';
 
 const api = vi.hoisted(() => ({ getOriginals: vi.fn(), updateOriginals: vi.fn(), previewKeepAll: vi.fn() }));
 const confirm = vi.hoisted(() => vi.fn());
 const location = vi.hoisted(() => ({ hash: '' }));
-vi.mock('@/api', () => ({ api }));
-vi.mock('@/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
+configureViews({ actions: api });
+vi.mock('lus-design/components/confirm-dialog', () => ({ useConfirm: () => confirm }));
 vi.mock('sonner', () => ({ toast: { error: vi.fn() } }));
 vi.mock('@tanstack/react-router', () => ({
   useLocation: ({ select }: { select: (value: typeof location) => unknown }) => select(location)
 }));
 
+notifyManager.setScheduler((notify) => notify());
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 let root: ReturnType<typeof createRoot> | null = null;

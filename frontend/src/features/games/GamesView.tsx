@@ -1,4 +1,5 @@
-import { AubergineIcon } from '@/components/icons/AubergineIcon';
+import { AubergineIcon } from 'lus-design/components/icons/AubergineIcon';
+
 import { PageTitle } from '@/features/shell/PageTitle';
 
 export function GamesView() {

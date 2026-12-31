@@ -17,7 +17,7 @@ vi.mock('@tanstack/react-router', () => ({
   })
 }));
 const swipe = vi.hoisted(() => ({ running: false }));
-vi.mock('@/lib/edgeSwipeBack', () => ({ isSwipeBackRunning: () => swipe.running }));
+vi.mock('lus-design/helpers/lib/edgeSwipeBack', () => ({ isSwipeBackRunning: () => swipe.running }));
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 

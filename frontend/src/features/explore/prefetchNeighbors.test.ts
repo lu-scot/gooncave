@@ -1,3 +1,4 @@
+import '@/design';
 import { QueryClient } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

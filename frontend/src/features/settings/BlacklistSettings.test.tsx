@@ -14,7 +14,7 @@ const state = vi.hoisted(() => ({
 }));
 
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
-vi.mock('@/features/library/TagSearchInput', () => ({
+vi.mock('lus-design/features/library/TagSearchInput', () => ({
   TagSearchInput: ({ id, value, onChange }: { id: string; value: string; onChange: (next: string) => void }) => (
     <input id={id} value={value} onChange={(event) => onChange(event.target.value)} />
   )
