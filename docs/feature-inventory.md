@@ -16,6 +16,16 @@ An installed app keeps its bundled interface until the app is updated.
 Appearance preferences stay on the device. Changing the component source adds
 no sync fields, remote assets at startup or background update checks.
 
+Overlapping confirmations open in order. Each answer applies to one prompt.
+Closing the provider cancels outstanding requests. Holding Enter cannot
+approve a second prompt.
+
+The lock screen and lock settings show how long the device still blocks
+code submission, including after reopening. On return from the background,
+the app rechecks a cached wait even after the settings sheet closes. The agent chose to derive an
+in-memory deadline from the native state and code check responses. Biometric
+unlock remains available when enabled. The device enforces the wait.
+
 ## Android development build
 
 The Android opening screen requests the library when the WebView confirms

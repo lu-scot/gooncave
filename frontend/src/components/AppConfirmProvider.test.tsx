@@ -89,3 +89,17 @@ it('returns the selected menu action and distinguishes cancellation on reopening
   }
   expect(answer).toHaveBeenCalledTimes(3);
 });
+
+it('keeps shortcuts in the dialog until both overlapping prompts have answers', async () => {
+  const { host, answer } = await renderDialog();
+  await act(async () => host.querySelectorAll('button').forEach(button => button.click()));
+  const press = (key: string) => act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  });
+  await press('n');
+  expect(answer.mock.calls).toEqual([[false]]);
+  expect(host.querySelector('output')!.textContent).toBe('open');
+  await press('y');
+  expect(answer.mock.calls).toEqual([[false], ['keep']]);
+  expect(host.querySelector('output')!.textContent).toBe('closed');
+});

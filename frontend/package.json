@@ -30,7 +30,7 @@
     "@tanstack/react-virtual": "^3.14.34",
     "@tauri-apps/api": "^2.13.0",
     "lucide-react": "^1.91.0",
-    "lus-design": "https://codeload.github.com/lu-scot/lus-design/tar.gz/46f60517fc8bf607064f70c85d942ca8adff0686",
+    "lus-design": "https://codeload.github.com/lu-scot/lus-design/tar.gz/aebac66c7bf3bcc9fe6fbf80d23a9e544150156d",
     "radix-ui": "^1.8.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",

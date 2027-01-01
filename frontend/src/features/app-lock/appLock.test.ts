@@ -183,3 +183,40 @@ it('uses the Android app lock without offering it to a mobile browser', async ()
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps a newer code wait across late launch replies until biometric unlock succeeds', async () => {
+  const { lockApi, useAppLockStore } = await load();
+  vi.useFakeTimers();
+  const launch = Promise.withResolvers<unknown>();
+  invoke.mockReturnValueOnce(launch.promise).mockResolvedValueOnce({ ok: false, wait: 120 });
+  const read = lockApi.state();
+  await lockApi.check('1234');
+  await vi.advanceTimersByTimeAsync(10000);
+  launch.resolve({ code: true, face: true, biometry: 'faceID', wait: 0 });
+  expect((await read).wait).toBe(110);
+  expect(useAppLockStore.getState().retryAt).toBe(Date.now() + 110000);
+  invoke.mockResolvedValueOnce({ ok: true });
+  await lockApi.biometric();
+  expect(useAppLockStore.getState().retryAt).toBe(0);
+});
+
+it('refreshes a wait from a closed settings sheet after the clock moves back', async () => {
+  const { installAppLock, lockApi, useAppLockStore } = await load();
+  const state = { code: true, face: false, biometry: 'none', wait: 0 };
+  invoke.mockImplementation(async (_, { action }) => {
+    if (action === 'away') return { away: 360 };
+    if (action === 'check') return { ok: false, wait: 60 };
+    return state;
+  });
+  uninstall = installAppLock();
+  await vi.waitFor(() => expect(useAppLockStore.getState().known).toBe(true));
+  useAppLockStore.getState().setLocked(false);
+  await lockApi.check('1234');
+  expect(useAppLockStore.getState().retryAt).toBeGreaterThan(Date.now());
+  setVisibility('hidden');
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() - 3600000);
+  setVisibility('visible');
+  await vi.waitFor(() => expect(useAppLockStore.getState().locked).toBe(true));
+  expect(useAppLockStore.getState().retryAt).toBe(0);
+});

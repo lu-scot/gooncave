@@ -22,7 +22,38 @@ it('keeps shared components and helpers in Lu’s Design', () => {
     query: '?raw',
     import: 'default'
   });
-  const copies = new Set<string>();
+  // Keep the migration boundary even if the last direct import disappears.
+  const restored = import.meta.glob([
+    './app.css',
+    './components/{FoldedBox,HelpPopover,MarqueeText,ThumbnailMotion}.{ts,tsx}',
+    './components/{WavyProgress,confirm-dialog}.{ts,tsx}',
+    './components/icons/{AubergineIcon,EyeToggleIcon}.{ts,tsx}',
+    './features/app-lock/{CodeSheet,UnlockForm}.{ts,tsx}',
+    './features/app-update/{ReleaseNotes,UpdateStatus}.{ts,tsx}',
+    './features/booru-sites/{BooruSiteCredentialForm,SiteAccessBadges,SiteSuggestions}.{ts,tsx}',
+    './features/duplicates/{DuplicatesView,ThumbnailMatching}.{ts,tsx}',
+    './features/explore/{ExploreCard,ExploreCardActions,ExploreComments,ExploreFeedGrid}.{ts,tsx}',
+    './features/explore/{ExploreVideo,PopularPeriodNote,RemoteImage,exploreCardMedia}.{ts,tsx}',
+    './features/explore/{exploreMedia,explorePostDetails,useCardVisibility}.{ts,tsx}',
+    './features/favorites-source/SourceFavoritesSettings.{ts,tsx}',
+    './features/file-detail/{DetailSections,MarkdownText,MoreActionsPanel,OriginalMedia}.{ts,tsx}',
+    './features/file-detail/{PhoneActions,RelatedPostsSection,SourceTextSection,SourcesDialog}.{ts,tsx}',
+    './features/file-detail/{StarControls,TagCategorySelect,VideoPlayer,useDoubleTapFullscreen}.{ts,tsx}',
+    './features/file-detail/videoLoop.{ts,tsx}',
+    './features/library/{CardVideo,EmptyGallery,GalleryCard,GalleryQuickActions}.{ts,tsx}',
+    './features/library/{GallerySourceIcon,TagSearchInput,galleryDuplicateStacks,gallerySourceIcons}.{ts,tsx}',
+    './features/library/{masonry,tagInputTokens}.{ts,tsx}',
+    './features/pools/PoolTile.{ts,tsx}',
+    './features/selection/{SelectionBar,SelectionLayer,TagPromptDialog}.{ts,tsx}',
+    './features/settings/{BestQualityProgress,EditableList,OriginalsSettings,ReportIssueSettings}.{ts,tsx}',
+    './features/settings/{SettingsLoadGate,SettingsSubpage,TrashSettings}.{ts,tsx}',
+    './features/shell/{FeatureUnavailable,LibraryRepairNotice,OfflineChip,OfflineNotice}.{ts,tsx}',
+    './features/shell/SearchPanel.{ts,tsx}',
+    './lib/{accents,edgeSwipeBack,fingerOpening,freezePictures}.{ts,tsx}',
+    './lib/{platform,scrollSidewaysOnWheel,utils,viewTransitions}.{ts,tsx}',
+    './stores/appMenuStore.{ts,tsx}'
+  ]);
+  const copies = new Set(Object.keys(restored));
   for (const [path, source] of Object.entries(sources)) {
     if (path.startsWith('./components/ui/') && !path.includes('.test.')) copies.add(path);
     for (const [, helper, name] of source.matchAll(/from ['"]lus-design\/(helpers\/)?([^'"]+)['"]/g)) {

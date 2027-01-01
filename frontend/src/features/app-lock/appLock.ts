@@ -1,4 +1,5 @@
 import { invoke, isTauri } from '@tauri-apps/api/core';
+import { createCodeCooldown } from 'lus-design/helpers/features/app-lock/codeCooldown';
 import { isAndroidApp, isIos } from 'lus-design/helpers/lib/platform';
 import { z } from 'zod';
 import { create } from 'zustand';
@@ -27,20 +28,31 @@ export const lockAvailable = (): boolean => isTauri() && (isIos() || isAndroidAp
 
 const call = (action: string, code?: string) => invoke<unknown>('app_lock', { action, code });
 
+const cooldown = createCodeCooldown(
+  () => useAppLockStore.getState().retryAt,
+  retryAt => useAppLockStore.setState({ retryAt })
+);
+
 export const lockApi = {
-  state: async () => stateSchema.parse(await call('state')),
+  state: async () => cooldown.track(call('state').then(value => stateSchema.parse(value))),
   set: async (code: string) => {
     await call('set', code);
+    cooldown.reset();
   },
-  check: async (code: string) => checkSchema.parse(await call('check', code)),
+  check: async (code: string) => cooldown.track(call('check', code).then(value => checkSchema.parse(value))),
   clear: async () => {
     await call('clear');
+    cooldown.reset();
   },
   /** Turning Face ID on needs a Face ID that just worked: call `biometric` first. */
   setFace: async (on: boolean) => {
     await call(on ? 'faceOn' : 'faceOff');
   },
-  biometric: async () => biometricSchema.parse(await call('biometric')),
+  biometric: async () => {
+    const result = biometricSchema.parse(await call('biometric'));
+    if (result.ok) cooldown.reset();
+    return result;
+  },
   /** Seconds the app last spent in the background, on a clock the person cannot set. */
   away: async () => awaySchema.parse(await call('away')).away
 };
@@ -58,6 +70,7 @@ export const useAppLockStore = create<
     known: boolean;
     locked: boolean;
     pendingChecks: number;
+    retryAt: number;
     biometry: Biometry;
     setLocks: (locks: Partial<Locks>) => void;
     setBiometry: (biometry: Biometry) => void;
@@ -71,6 +84,7 @@ export const useAppLockStore = create<
   known: false,
   locked: hinted(),
   pendingChecks: 0,
+  retryAt: 0,
   biometry: 'none',
   setLocks: (locks) => {
     const next = { code: locks.code ?? get().code, face: locks.face ?? get().face };
@@ -89,9 +103,9 @@ export const biometryName = (biometry: Biometry): string | null =>
 /** Away this long, the app asks again; a short switch to another app does not. */
 export const LOCK_AFTER_MS = 5 * 60_000;
 
-export function lockControls({ code, face, known, biometry, setLocks }: ReturnType<typeof useAppLockStore.getState>) {
+export function lockControls({ code, face, known, retryAt, biometry, setLocks }: ReturnType<typeof useAppLockStore.getState>) {
   return {
-    code, face, known, setLocks, lockApi, logDeveloper,
+    code, face, known, retryAt, setLocks, lockApi, logDeveloper,
     name: biometryName(biometry),
     minDigits: CODE_MIN,
     maxDigits: CODE_MAX,
@@ -120,6 +134,13 @@ export const readLocks = () => {
     .finally(endCheck);
 };
 
+function refreshLocksOnReturn() {
+  // iOS can launch the app while the phone is locked, when the Keychain does not answer.
+  const { known, locked, retryAt } = useAppLockStore.getState();
+  // A dismissed settings sheet cannot refresh its own wait after a clock change.
+  if (!known || (!locked && retryAt > 0)) readLocks();
+}
+
 /**
  * Locks at launch, which includes iOS having closed the app, and on a return after
  * `LOCK_AFTER_MS` away. While the app is away the iPhone's cover hides it in the app switcher.
@@ -136,8 +157,7 @@ export const installAppLock = (): (() => void) => {
       hiddenAt = Date.now();
       return;
     }
-    // iOS can launch the app while the phone is locked, when the Keychain does not answer.
-    if (!useAppLockStore.getState().known) readLocks();
+    refreshLocksOnReturn();
     const pageAway = hiddenAt === null ? 0 : Date.now() - hiddenAt;
     hiddenAt = null;
     if (!useAppLockStore.getState().enabled) return;

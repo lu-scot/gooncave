@@ -12,6 +12,7 @@ type Lock = {
   face: boolean;
   faceWorks: boolean;
   stateFails: boolean;
+  wait: number;
   /** Seconds the iPhone says the app last spent in the background. */
   away: number;
   biometricAsks: number;
@@ -20,7 +21,7 @@ type Lock = {
 };
 
 /** Answers the mobile app lock commands. */
-const mobileShell = async (page: Page, start: { code?: string; face?: boolean; faceWorks?: boolean; stateFails?: boolean }) => {
+const mobileShell = async (page: Page, start: { code?: string; face?: boolean; faceWorks?: boolean; stateFails?: boolean; wait?: number }) => {
   await page.addInitScript((initial: Lock) => {
     const lock = { ...initial };
     let frames = 0;
@@ -39,12 +40,12 @@ const mobileShell = async (page: Page, start: { code?: string; face?: boolean; f
           switch (args.action) {
             case 'state':
               if (lock.stateFails) throw new Error('Keychain did not answer');
-              return { code: lock.code !== null, face: lock.face, biometry: 'faceID', wait: 0 };
+              return { code: lock.code !== null, face: lock.face, biometry: 'faceID', wait: lock.wait };
             case 'set':
               lock.code = args.code ?? '';
               return { code: true };
             case 'check':
-              return { ok: args.code === lock.code, wait: 0 };
+              return { ok: !lock.wait && args.code === lock.code, wait: lock.wait };
             case 'clear':
               lock.code = null;
               return { code: false };
@@ -69,6 +70,7 @@ const mobileShell = async (page: Page, start: { code?: string; face?: boolean; f
     face: start.face ?? false,
     faceWorks: start.faceWorks ?? false,
     stateFails: start.stateFails ?? false,
+    wait: start.wait ?? 0,
     away: 0,
     biometricAsks: 0,
     framesLocked: 0
@@ -155,6 +157,15 @@ test('a return asks for Face ID only once the lock screen is drawn', async ({ pa
   await expect.poll(() => lockState(page).then((state) => state.biometricAsks)).toBe(2);
   expect((await lockState(page)).framesLocked).toBeGreaterThan(0);
   await expect(lock).toBeHidden();
+});
+
+test('reopening during a native wait shows the delay before the first code attempt', async ({ page }) => {
+  await mobileShell(page, { code: '1234', wait: 120 });
+  await page.goto('/app/gallery');
+  const lock = page.getByRole('dialog', { name: 'GoonCave is locked' });
+  await expect(lock.getByRole('alert')).toContainText('2 min');
+  await enterCode(lock, '1234');
+  await expect(lock.getByRole('button', { name: 'Unlock', exact: true })).toBeDisabled();
 });
 
 test('a code lock alone never asks for Face ID', async ({ page }) => {
