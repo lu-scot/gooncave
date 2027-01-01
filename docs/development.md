@@ -60,7 +60,10 @@ Commit both frontend manifests together. Check the same sample library before
 and after on desktop and phone, in both modes. Compare search, selection,
 media playback, shortcuts, dialogs, Back, lock and update prompts. Check
 loading, empty and error states and reduced motion. The frontend unit job
-checks for local copies at imported module paths. Restore the previous pair
+checks for local copies at imported module paths. The owner requested coverage
+of indirect dependencies too. The agent chose to keep the original paths in
+`frontend/src/moduleNames.test.ts` so deleting an import cannot hide a copy.
+Include new migrations there, including shared styles. Restore the previous pair
 of manifests and reinstall to roll back. See [ADR 0020](../adr/0020-shared-interface.md).
 
 ## Android debug APK

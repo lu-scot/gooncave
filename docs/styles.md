@@ -22,7 +22,9 @@ and passes data, actions and platform capabilities to the shared views.
 `frontend/src/design.ts` connects the views to the existing API at startup.
 Use controlled views when a standalone example would start a second store.
 For example, the lock screen displays a prompt while GoonCave decides when
-to lock and verifies the code.
+to lock and verifies the code. Pass the native code deadline as `retryAt` in
+Unix milliseconds to both the lock screen and settings. The shared provider
+keeps dialog shortcuts active until the last queued prompt closes.
 
 `frontend/src/index.css` imports the shared base and component styles and
 registers GoonCave's sources for Tailwind. Fonts ship in the build. The host

@@ -63,7 +63,7 @@ const message = () => document.querySelector('.app-lock-message')?.textContent;
 beforeEach(() => {
   invoke.mockReset();
   onUnlocked.mockReset();
-  useAppLockStore.setState({ code: true, face: false, known: true, biometry: 'faceID' });
+  useAppLockStore.setState({ code: true, face: false, known: true, retryAt: 0, biometry: 'faceID' });
 });
 
 afterEach(async () => {
@@ -84,12 +84,19 @@ it('keeps the Android cover until the host reads the lock and accepts the code',
     expect(document.body.textContent).toContain('Opening your library');
     expect(document.querySelector('.app-lock-keys')).toBeNull();
     await act(async () => useAppLockStore.setState({ pendingChecks: 0 }));
-    invoke.mockResolvedValueOnce({ code: true, face: false, biometry: 'none', wait: 0 });
+    vi.useFakeTimers();
+    invoke.mockResolvedValueOnce({ code: true, face: false, biometry: 'none', wait: 2 });
     await click('Try again');
+    expect(message()).toContain('1 min');
+    await type('1234');
+    expect(button('Unlock').disabled).toBe(true);
+    expect(invoke).toHaveBeenCalledOnce();
+    for (let second = 0; second < 2; second++) await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(message()).toBe('Enter your code.');
     expect(invoke).toHaveBeenCalledWith('app_lock', { action: 'state', code: undefined });
     invoke.mockResolvedValueOnce({ ok: true, wait: 0 });
-    await type('1234');
     await click('Unlock');
+    expect(invoke).toHaveBeenLastCalledWith('app_lock', { action: 'check', code: '1234' });
     expect(useAppLockStore.getState().locked).toBe(false);
     expect(document.querySelector('.app-lock')).toBeNull();
   } finally {
@@ -152,10 +159,9 @@ describe('UnlockForm with the code on', () => {
     expect(message()).toBe('Too many wrong codes. Try again in 2 min.');
     await type('1111');
     expect(button('Unlock').disabled).toBe(true);
-    // Each second's timer starts after the previous one re-renders.
     await act(async () => vi.advanceTimersByTime(1000));
     expect(message()).toBe('Too many wrong codes. Try again in 1 min.');
-    for (let second = 0; second < 60; second += 1) await act(async () => vi.advanceTimersByTime(1000));
+    await act(async () => vi.advanceTimersByTime(60000));
     expect(button('Unlock').disabled).toBe(false);
   });
 
