@@ -84,7 +84,9 @@ up to 500 MiB each. Only the selected files are copied. The app does not
 request persistent folder access. The owner chose **Delete from Android after adding**
 in Settings → Extra → Data on Android 11 and later. It starts off on each device.
 After import Android asks before deleting eligible local originals. Canceling keeps
-both copies. Duplicate, rejected and cloud files stay in place. Incoming shares require
+both copies. The owner chose to include identical files already readable
+in Library without importing another copy. The prompt applies only to the
+source in Files. Rejected and cloud files stay in place. Incoming shares require
 confirmation. Outgoing shares grant temporary read access to a cached copy.
 The next share removes copies older than a day. Save backup
 opens the system document creator. Canceling leaves the library intact.

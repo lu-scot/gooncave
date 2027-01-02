@@ -69,6 +69,7 @@ const importFromPhotos = async (onImported: () => void) => {
   try {
     const result = await api.addFromPhotos();
     report(result, undefined, onImported);
+    if (result.reused) toast.success(result.reused === 1 ? 'Already in Library' : `${result.reused} files already in Library`);
     const source = isAndroidApp() ? 'the device' : 'Photos';
     if (result.deleteError) toast.error(isAndroidApp() ? result.deleteError : `The originals were not deleted from ${source}: ${result.deleteError}`);
     if (result.deleted > 0 && isAndroidApp()) {

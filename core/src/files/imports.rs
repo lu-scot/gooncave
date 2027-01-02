@@ -252,7 +252,7 @@ pub(super) async fn upload(
                     import_upload(&database, &folder_id, &target, kind)
                         .await
                         .map_err(|reason| (name.clone(), reason))
-                        .map(|(file_id, _)| json!({"name": name, "fileId": file_id})),
+                        .map(|file_id| json!({"name": name, "fileId": file_id})),
                 )
             });
         }
@@ -299,14 +299,15 @@ pub(super) fn upload_kind(target: &FsPath) -> std::result::Result<media::MediaKi
 /// Copies files from this device into the library root, with the checks of an upload. Returns
 /// `{uploaded: [{name, fileId}], rejected: [{name, reason}]}` like the upload route.
 pub async fn import_paths(database: &Database, paths: Vec<PathBuf>) -> Result<Value> {
-    Ok(import_sources(database, paths).await?.0)
+    Ok(import_sources(database, paths, false).await?.0)
 }
 
-/// [`import_paths`], plus the added paths eligible for deletion. Android excludes duplicates. A file can get another name
+/// [`import_paths`], plus the added paths eligible for deletion. A file can get another name
 /// than its source's (`stem (2).ext`), so the answer's names cannot tell which source it was.
 pub(crate) async fn import_sources(
     database: &Database,
     paths: Vec<PathBuf>,
+    reuse_local: bool,
 ) -> Result<(Value, Vec<PathBuf>)> {
     let root = database.library().root.clone();
     let lookup = root.to_string_lossy().into_owned();
@@ -328,6 +329,7 @@ pub(crate) async fn import_sources(
     let mut uploaded = Vec::new();
     let mut rejected = Vec::new();
     let mut added = Vec::new();
+    let mut reused = 0;
     for source in paths {
         let original = source
             .file_name()
@@ -352,6 +354,11 @@ pub(crate) async fn import_sources(
             rejected.push(json!({"name": name, "reason": "Only files can be added, not folders"}));
             continue;
         }
+        if reuse_local && verified_local_copy(database, source.clone()).await? {
+            reused += 1;
+            added.push(source);
+            continue;
+        }
         let copied: std::io::Result<(String, PathBuf)> = async {
             let mut from = tokio::fs::File::open(&source).await?;
             let (mut to, created_name, target) = create_free(&root, &name).await?;
@@ -374,11 +381,9 @@ pub(crate) async fn import_sources(
                 rejected.push(json!({"name": name, "reason": "GoonCave could not read this file"}));
             }
             Ok((name, target)) => match import_upload(database, &folder_id, &target, kind).await {
-                Ok((file_id, duplicate)) => {
+                Ok(file_id) => {
                     uploaded.push(json!({"name": name, "fileId": file_id}));
-                    if !duplicate {
-                        added.push(source);
-                    }
+                    added.push(source);
                 }
                 Err(reason) => rejected.push(json!({"name": name, "reason": reason})),
             },
@@ -387,7 +392,44 @@ pub(crate) async fn import_sources(
     if !uploaded.is_empty() {
         crate::duplicate_policy::notify(database, "local-library-changed").await;
     }
-    Ok((json!({"uploaded": uploaded, "rejected": rejected}), added))
+    let mut result = json!({"uploaded": uploaded, "rejected": rejected});
+    if reused > 0 {
+        result["reused"] = json!(reused);
+    }
+    Ok((result, added))
+}
+
+async fn verified_local_copy(database: &Database, source: PathBuf) -> Result<bool> {
+    let sha = tokio::task::spawn_blocking(move || library::sha256_of(&source))
+        .await
+        .map_err(|error| Error::Storage(error.to_string()))??;
+    let lookup = sha.clone();
+    let candidate: Option<String> = database
+        .call(move |connection| {
+            Ok(connection
+                .query_row(
+                    "SELECT path FROM files WHERE sha256 = ?1 AND location_type = 'LOCAL'
+                     AND NOT EXISTS (SELECT 1 FROM trash WHERE sha256 = ?1)
+                     ORDER BY created_at LIMIT 1",
+                    [lookup],
+                    |row| row.get(0),
+                )
+                .optional()?)
+        })
+        .await?;
+    let Some(candidate) = candidate else {
+        return Ok(false);
+    };
+    let db = database.clone();
+    tokio::task::spawn_blocking(move || {
+        let library = db.library();
+        library
+            .resolve_file(&library.root, FsPath::new(&candidate))
+            .and_then(|path| library::sha256_of(&path))
+            .is_ok_and(|actual| actual == sha)
+    })
+    .await
+    .map_err(|error| Error::Storage(error.to_string()))
 }
 
 /// Checks and indexes one written upload; on failure removes it and returns the reason to show.
@@ -396,10 +438,10 @@ pub(super) async fn import_upload(
     folder_id: &str,
     target: &FsPath,
     kind: media::MediaKind,
-) -> std::result::Result<(String, bool), &'static str> {
+) -> std::result::Result<String, &'static str> {
     // The extension is only a label: a script renamed to .jpg is refused.
     let reason = if media::content_matches(target, kind).await {
-        let indexed: Result<(String, bool)> = async {
+        let indexed: Result<String> = async {
             let metadata = tokio::fs::metadata(target).await?;
             let size = i64::try_from(metadata.len())
                 .map_err(|_| Error::Storage("file too large".into()))?;
@@ -415,12 +457,6 @@ pub(super) async fn import_upload(
             database
                 .call(move |connection| {
                     let tx = connection.transaction()?;
-                    let duplicate = cfg!(target_os = "android")
-                        && tx.query_row(
-                            "SELECT EXISTS(SELECT 1 FROM files WHERE sha256 = ?1)",
-                            [&scanned.sha256],
-                            |row| row.get::<_, bool>(0),
-                        )?;
                     let id = library::upsert(&tx, &folder_id, &scanned)?;
                     // An explicit import restores even a reused synced row; a scan must not.
                     tx.execute("DELETE FROM trash WHERE sha256 = ?1", [&scanned.sha256])?;
@@ -430,7 +466,7 @@ pub(super) async fn import_upload(
                         params![&scanned.sha256, crate::library::now()],
                     )?;
                     tx.commit()?;
-                    Ok((id, duplicate))
+                    Ok(id)
                 })
                 .await
         }

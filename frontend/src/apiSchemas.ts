@@ -52,6 +52,7 @@ export const uploadResultSchema = z.object({
 
 export type UploadResult = z.infer<typeof uploadResultSchema>;
 export const photoAddResultSchema = uploadResultSchema.extend({
+  reused: z.number().int().nonnegative().optional(),
   deleted: z.number().int().nonnegative(),
   deleteError: z.string().optional()
 });

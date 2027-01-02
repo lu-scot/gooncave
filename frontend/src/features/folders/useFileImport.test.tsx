@@ -184,6 +184,16 @@ it('keeps the originals and says why when iOS did not delete them', async () => 
   expect(toast.error).toHaveBeenCalledWith('The originals were not deleted from Photos: The operation was cancelled');
 });
 
+it('reports verified Android duplicates without claiming a second import', async () => {
+  vi.stubGlobal('gooncaveAndroid', true);
+  const { container, imported } = mount('root', { uploaded: [], rejected: [], reused: 1, deleted: 0 });
+  act(() => container.querySelector('input')!.click());
+  await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith('Already in Library'));
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(imported).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
 it('reports only Android-confirmed deletions and still imports on cancellation', async () => {
   vi.stubGlobal('gooncaveAndroid', true);
   const result = { uploaded: [{ name: 'one.jpg', fileId: 'one' }], rejected: [], deleted: 0 };

@@ -64,7 +64,7 @@ async fn add(State(database): State<Database>) -> Result<Json<Value>> {
         unread,
     } = library.pick().await.map_err(Error::Remote)?;
     let paths = picked.iter().map(|picked| picked.path.clone()).collect();
-    let imported = import_sources(&database, paths).await;
+    let imported = import_sources(&database, paths, cfg!(target_os = "android")).await;
     for picked in &picked {
         if let Some(folder) = picked.path.parent() {
             if let Err(error) = tokio::fs::remove_dir_all(folder).await {
@@ -91,15 +91,6 @@ async fn add(State(database): State<Database>) -> Result<Json<Value>> {
             picked.len(),
             ids.len()
         );
-        if ids.is_empty()
-            && result["uploaded"]
-                .as_array()
-                .is_some_and(|files| !files.is_empty())
-        {
-            result["deleteError"] = json!(
-                "Already in Library. Android kept the originals to avoid deleting duplicates."
-            );
-        }
     }
     if ids.is_empty() {
         return Ok(Json(result));

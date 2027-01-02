@@ -33,14 +33,17 @@ the finger during sync. A high display refresh rate alone cannot establish that.
 The owner chose system confirmation after Add files on Android 11 and later.
 The device-only `extra.deleteAddedPhotos` switch uses the existing photo picker
 contract. Android keeps the selected document identifiers in memory until import
-finishes. Only newly indexed content is eligible. MediaStore handles confirmation
+finishes. The owner chose to include verified duplicates in the confirmation. MediaStore handles confirmation
 in groups of at most 2,000, its limit for apps targeting API 36 or newer.
 Downloads document IDs prefixed with `msf:` identify MediaStore files. A bare
 DownloadManager ID is unrelated and must never be treated as a media ID.
 The app maps generic storage references to the image or video collection
 on the same volume with the same media ID. It reports Android approvals
 separately from unsupported originals and never deletes them directly.
-Importing duplicates alone explains why the originals remain.
+Android Add files compares the selected bytes with a freshly read local
+Library file using SHA-256. A match outside Trash counts as `reused` and
+skips the copy. A remote entry, unreadable file or stale hash requires a
+successful import first. Only the selected source can be deleted.
 
 The owner chose browser sign-in for every compatible site. The Android login
 callback is separate from the browser transport. The core supplies the approved

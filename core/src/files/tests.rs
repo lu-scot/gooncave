@@ -269,6 +269,36 @@ async fn a_taken_name_gets_a_number_and_a_long_one_is_shortened_to_fit() {
 }
 
 #[tokio::test]
+async fn android_picks_reuse_only_verified_library_copies() {
+    let dir = tempfile::tempdir().unwrap();
+    let database = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    library::scan(&database).await.unwrap();
+    let first = dir.path().join("first.png");
+    let second = dir.path().join("second.png");
+    image::DynamicImage::new_rgb8(8, 8).save(&first).unwrap();
+    std::fs::copy(&first, &second).unwrap();
+    let paths = vec![first.clone(), second.clone()];
+    let (result, eligible) = import_sources(&database, paths.clone(), true)
+        .await
+        .unwrap();
+    assert_eq!(eligible, paths);
+    assert_eq!(result["uploaded"].as_array().unwrap().len(), 1);
+    assert_eq!(result["reused"], 1);
+    let root = &database.library().root;
+    assert!(!root.join("second.png").exists());
+    std::fs::write(root.join("first.png"), b"broken").unwrap();
+    let (result, eligible) = import_sources(&database, vec![second.clone()], true)
+        .await
+        .unwrap();
+    assert_eq!(eligible.as_slice(), std::slice::from_ref(&second));
+    assert_eq!(result["uploaded"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        std::fs::read(root.join("second.png")).unwrap(),
+        std::fs::read(second).unwrap()
+    );
+}
+
+#[tokio::test]
 async fn dropped_folders_and_unsupported_files_are_refused_without_copying() {
     let dir = tempfile::tempdir().unwrap();
     let database = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
