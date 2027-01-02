@@ -63,8 +63,11 @@ pub(super) async fn update_tags(
             write_setting(&tx, "subscriptions.tags", &json!(tags))?;
         }
         let artists = store::artists(&tx)?;
+        let aliases = aliases(&tx, tags.iter().chain(&artists))?;
         tx.commit()?;
-        Ok(Json(json!({"tags":tags,"artists":artists})))
+        Ok(Json(
+            json!({"tags":tags,"artists":artists,"aliases":aliases}),
+        ))
     })
     .await
 }
@@ -88,6 +91,12 @@ pub(super) async fn change_artist(
     desired: bool,
 ) -> Result<Json<Value>> {
     let artist = remote::artist(&text(&v, "artist", 50)?)?.to_lowercase();
+    let confirmed = db.confirmed_unfollows.clone();
+    let accounts: Vec<_> = sites
+        .iter()
+        .filter(|s| s.enabled && s.engine == "furaffinity")
+        .map(|s| s.id.clone())
+        .collect();
     // Not under the `subscriptions` lock, which a running sync holds while it reads a whole
     // watchlist: that sync saves nothing once the list has changed under it, so this change stays.
     db.call(move |c| {
@@ -102,7 +111,7 @@ pub(super) async fn change_artist(
                         store::MAX_ARTISTS
                     )));
                 }
-                artists.push(artist);
+                artists.push(artist.clone());
             }
         } else {
             artists.retain(|a| *a != artist);
@@ -111,6 +120,14 @@ pub(super) async fn change_artist(
             store::save_artists(&tx, &artists)?;
         }
         tx.commit()?;
+        let mut removals = confirmed.lock().unwrap_or_else(|p| p.into_inner());
+        for account in accounts {
+            if desired {
+                removals.remove(&(account, artist.clone()));
+            } else if artists.len() != before {
+                removals.insert((account, artist.clone()));
+            }
+        }
         Ok(())
     })
     .await?;

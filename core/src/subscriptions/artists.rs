@@ -34,7 +34,14 @@ pub(crate) async fn sync_artists(
             .call(move |c| Ok((store::seen_artists(c, &id)?, store::artists(c)?)))
             .await?;
         let mut plan = store::reconcile(&watched, seen.as_deref(), &local);
-        if plan.unwatch.len() > MAX_UNWATCH_AT_ONCE {
+        let confirmed = db.confirmed_unfollows.clone();
+        let was_confirmed = |artist: &String| {
+            confirmed
+                .lock()
+                .unwrap_or_else(|p| p.into_inner())
+                .contains(&(site.id.clone(), artist.clone()))
+        };
+        if plan.unwatch.len() > MAX_UNWATCH_AT_ONCE && !plan.unwatch.iter().all(was_confirmed) {
             eprintln!(
                 "[developer] The artist list lost {} FurAffinity artists at once; they are imported again instead of unwatched",
                 plan.unwatch.len()
@@ -90,6 +97,10 @@ pub(crate) async fn sync_artists(
             } else {
                 now.retain(|a| a != artist);
                 done.retain(|a| a != artist);
+                confirmed
+                    .lock()
+                    .unwrap_or_else(|p| p.into_inner())
+                    .remove(&(site.id.clone(), artist.clone()));
             }
         }
         let id = site.id.clone();

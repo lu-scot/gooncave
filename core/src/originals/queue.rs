@@ -85,7 +85,7 @@ pub(super) async fn enqueue(db: &Database, transfers: &dyn Transfers, sha: &str)
         return Ok(false);
     };
     match sync::connected_folder(db).await {
-        Ok(Some(folder)) => match listed_original(db, &folder, sha).await {
+        Ok(Some(folder)) => match listed_original(db, &folder, sha, false).await {
             Ok(Some((name, extension))) => {
                 let (_, directory) = db.call(|c| synced_folder(c)).await?;
                 let (url, headers) = folder.download_request(&format!("{MEDIA}{name}")).await?;
@@ -298,18 +298,23 @@ pub(crate) fn transfers_pending(db: &Database, keys: &[String]) {
 
 /// Fetches in the background every original this device keeps and lacks. With a background
 /// download backend, the system downloads them, so the downloads go on while the app is suspended.
-pub(super) async fn download(db: &Database, keep_all: bool) -> Result<()> {
+pub(super) async fn download(
+    db: &Database,
+    keep_all: bool,
+    folder: Option<&Folder>,
+    known: &Listing,
+) -> Result<()> {
     let keeps = if keep_all { "1" } else { KEPT };
     // In the Gallery's order, so the files it opens on come first.
-    let ids: Vec<(String, String)> = db
+    let ids: Vec<(String, String, Option<String>)> = db
         .call(move |c| {
             let mut s = c.prepare(&format!(
-                "SELECT f.id, f.sha256 FROM files f JOIN library_folders lf ON lf.id = f.folder_id
+                "SELECT f.id, f.sha256, f.thumb_path FROM files f JOIN library_folders lf ON lf.id = f.folder_id
                  WHERE f.location_type = 'REMOTE' AND f.sha256 NOT IN (SELECT sha256 FROM trash) AND {keeps}
                  ORDER BY f.gallery_at DESC, f.sha256 DESC, f.id"
             ))?;
             let rows = s
-                .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
                 .collect::<rusqlite::Result<_>>()?;
             Ok(rows)
         })
@@ -321,12 +326,12 @@ pub(super) async fn download(db: &Database, keep_all: bool) -> Result<()> {
             .lock()
             .unwrap_or_else(|p| p.into_inner());
         ids.into_iter()
-            .filter(|(_, sha)| !failed.contains(sha))
+            .filter(|(_, sha, _)| !failed.contains(sha))
             .collect()
     };
     let transfers = transfers::get();
     if let Some(transfers) = &transfers {
-        let wanted: HashSet<&str> = ids.iter().map(|(_, sha)| sha.as_str()).collect();
+        let wanted: HashSet<&str> = ids.iter().map(|(_, sha, _)| sha.as_str()).collect();
         db.originals
             .enqueued
             .lock()
@@ -340,14 +345,14 @@ pub(super) async fn download(db: &Database, keep_all: bool) -> Result<()> {
             });
     }
     let total = ids.len();
-    for (done, (id, sha)) in ids.into_iter().enumerate() {
+    for (done, (id, sha, previous)) in ids.into_iter().enumerate() {
         if cfg!(target_os = "android") && !crate::best_quality::on_unmetered() {
             break;
         }
         db.originals.set_status(
             json!({"state": "downloading", "done": done, "total": total, "error": null}),
         );
-        if let Some(transfers) = &transfers {
+        if transfers.is_some() {
             // While the device is full one file is tried at a time, to find out when room returns.
             let limit = if db.originals.disk_full.load(Ordering::Relaxed) {
                 1
@@ -367,6 +372,16 @@ pub(super) async fn download(db: &Database, keep_all: bool) -> Result<()> {
                     break;
                 }
             }
+        }
+        if let Some(folder) = folder {
+            if let Err(error) = fetch_thumbnail(db, folder, known, sha.clone(), previous).await {
+                eprintln!("[developer] Preview unavailable before original download: {error}");
+            }
+        }
+        if cfg!(target_os = "android") && !crate::best_quality::on_unmetered() {
+            break;
+        }
+        if let Some(transfers) = &transfers {
             match enqueue(db, transfers.as_ref(), &sha).await {
                 Ok(true) => continue,
                 Ok(false) => {}

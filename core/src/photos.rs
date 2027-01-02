@@ -1,4 +1,4 @@
-//! The iPhone's photo library, which only the shell can reach. A shell registers its picker here;
+//! The native media picker, which only the shell can reach. A shell registers its picker here;
 //! the core adds what the person picks and, when they ask for it, deletes the originals.
 use std::{future::Future, path::PathBuf, pin::Pin, sync::OnceLock};
 
@@ -31,9 +31,11 @@ pub type Pending<T> = Pin<Box<dyn Future<Output = std::result::Result<T, String>
 pub trait PhotoLibrary: Send + Sync {
     /// Lets the person pick pictures and videos. Empty when they close the picker.
     fn pick(&self) -> Pending<Picks>;
-    /// Deletes the originals with `asset_ids`. The system asks the person to confirm, and the
-    /// photos stay in Recently Deleted for a while.
-    fn delete(&self, asset_ids: Vec<String>) -> Pending<usize>;
+    fn can_delete(&self) -> bool {
+        true
+    }
+    /// Asks the system to confirm deletion of the imported originals.
+    fn delete(&self, asset_ids: Vec<String>) -> Pending<(usize, usize)>;
 }
 
 static LIBRARY: OnceLock<Box<dyn PhotoLibrary>> = OnceLock::new();
@@ -79,15 +81,36 @@ async fn add(State(database): State<Database>) -> Result<Json<Value>> {
         .as_bool()
         .unwrap_or(false);
     result["deleted"] = json!(0);
-    if !delete_added {
+    if !delete_added || !library.can_delete() {
         return Ok(Json(result));
     }
     let ids = deletable(&picked, &added);
+    if cfg!(target_os = "android") {
+        eprintln!(
+            "[developer] Import deletion: picked={} eligible={}",
+            picked.len(),
+            ids.len()
+        );
+        if ids.is_empty()
+            && result["uploaded"]
+                .as_array()
+                .is_some_and(|files| !files.is_empty())
+        {
+            result["deleteError"] = json!(
+                "Already in Library. Android kept the originals to avoid deleting duplicates."
+            );
+        }
+    }
     if ids.is_empty() {
         return Ok(Json(result));
     }
     match library.delete(ids).await {
-        Ok(deleted) => result["deleted"] = json!(deleted),
+        Ok((deleted, unavailable)) => {
+            result["deleted"] = json!(deleted);
+            if unavailable > 0 {
+                result["deleteError"] = json!("Android cannot request deletion for some selected files. Remove those originals in Files after checking the import.");
+            }
+        }
         Err(error) => result["deleteError"] = json!(error),
     }
     Ok(Json(result))

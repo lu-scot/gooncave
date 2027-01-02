@@ -123,12 +123,13 @@ pub(super) async fn sign_in(
             "Signing in from GoonCave works only for FurAffinity and Rule34.".into(),
         ));
     }
-    let browser = crate::browser::get().ok_or(Error::Unavailable(
-        "Signing in from GoonCave needs the GoonCave app. Paste the cookies instead.",
-    ))?;
+    if !crate::browser::can_sign_in() {
+        return Err(Error::Unavailable(
+            "Signing in from GoonCave needs the GoonCave app. Paste the cookies instead.",
+        ));
+    }
     Ok(
-        match browser
-            .sign_in(booru_engines::website(&site))
+        match crate::browser::sign_in(booru_engines::website(&site))
             .await
             .map_err(Error::Remote)?
         {

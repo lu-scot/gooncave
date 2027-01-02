@@ -107,8 +107,8 @@ it('says when a re-read is already running, when there is nothing to re-read, an
   expect(actions().error).toBe('Site is disabled');
 });
 
-it('reads what this build lets a site do', async () => {
-  m.capabilities = { favoritesAutoSync: false, browserSignIn: true, tagRefresh: false };
+it.each([true, false])('reads browser sign-in availability (%s)', async (browserSignIn) => {
+  m.capabilities = { favoritesAutoSync: false, browserSignIn, tagRefresh: false };
   let features: ReturnType<typeof useSiteFeatures> | null = null;
   function Probe() {
     features = useSiteFeatures();
@@ -116,5 +116,5 @@ it('reads what this build lets a site do', async () => {
   }
   root = createRoot(document.createElement('div'));
   await act(async () => root?.render(<Probe />));
-  expect(features).toEqual({ favorites: true, automaticFavorites: false, autoFavorite: true, tagRefresh: false, signIn: true });
+  expect(features).toEqual({ favorites: true, automaticFavorites: false, autoFavorite: true, tagRefresh: false, signIn: browserSignIn });
 });

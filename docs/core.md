@@ -12,8 +12,46 @@ changes to the sync folder. Quitting
 waits for pending core requests to finish, with a 30-second limit. Startup failures display a native dialog
 with storage and running-instance recovery guidance.
 
+## Interaction priority
+
+The owner gives direct actions priority over sync, prefetch and other background
+work. A request to open Subscriptions or download a tapped image must be able to
+start before an unrelated background batch ends. Keep shared database writes
+short and release shared resources between items. Preserve ordering when two
+operations change the same record.
+
+When changing a shared queue, lock or worker, repeat the same action on the
+same device, network and library with sync idle and then active. Match the cache
+state. Measure from the tap to the first usable subscription results or the
+requested image at full resolution. A spinner or an existing thumbnail does
+not show that the request finished. Record both timings and whether the action
+waited for the batch. For zoom and dragging, check how closely the image tracks
+the finger during sync. A high display refresh rate alone cannot establish that.
+
 ## Android device storage and sync
 
+The owner chose system confirmation after Add files on Android 11 and later.
+The device-only `extra.deleteAddedPhotos` switch uses the existing photo picker
+contract. Android keeps the selected document identifiers in memory until import
+finishes. Only newly indexed content is eligible. MediaStore handles confirmation
+in groups of at most 2,000, its limit for apps targeting API 36 or newer.
+Downloads document IDs prefixed with `msf:` identify MediaStore files. A bare
+DownloadManager ID is unrelated and must never be treated as a media ID.
+The app maps generic storage references to the image or video collection
+on the same volume with the same media ID. It reports Android approvals
+separately from unsupported originals and never deletes them directly.
+Importing duplicates alone explains why the originals remain.
+
+The owner chose browser sign-in for every compatible site. The Android login
+callback is separate from the browser transport. The core supplies the approved
+hosts, login path, account lookup and session cookie names from browser.rs.
+A private Android activity uses a separate WebView process and data directory.
+Back cancels, and the window closes after five minutes. The core accepts only
+the expected cookie pair and a nonempty account name or ID. The existing credential update stores it on the device.
+Adding a site with a different login protocol requires support in the core.
+
+Android starts the foreground core workers at normal thread priority so they
+do not inherit the display priority during sync (scelta dell'agente, da confermare).
 The activity and the scheduled job share the same process database. Android
 requests a persisted job every 15 minutes when the network is available and
 battery and storage permit. Android can delay it. The job skips a focused app.
@@ -22,6 +60,25 @@ only on an unmetered connection. A cold wake consumes the favorites queue
 without waiting for a window. An interrupted sync compares local changes
 again before uploading. Foreground
 and background downloads share a guard against duplicate transfers.
+
+The owner chose to run Keep the best quality after Android sync and queued
+transfers if enabled, charging and on an unmetered network at that point.
+The existing periodic job supplies the execution window. Android can interrupt it.
+On cancellation, a replacement already saving file data finishes before
+the job runtime stops. Manual favorites sync checks progress once per second.
+The notification shows a processed count because totals grow while pages load.
+Stop applies only to the run that displayed the notification. The owner
+chose a lock-screen Stop action that leaves completed imports in place. Android
+13 and newer ask for notification access on the first manual sync. Denial leaves
+sync running. Only the local permission prompt flag persists.
+
+Android compares GIFs with the same bounded Rust decoder used for animated
+tiles. The owner approved checking later frames. Checking canvas proportions, loop count, every frame in order
+and requiring equal delays is a conservative choice (scelta dell'agente, da
+confermare). Each channel uses the normal picture comparison at its default
+sample size. The existing decoder limits of 4096 pixels per dimension, 128 MiB
+per decoder and a 20-second budget for the pair keep work bounded. Failure or
+incomplete comparison keeps the original.
 
 New site logins, cookies, SauceNAO keys and sync credentials use a device-only
 Android Keystore key. Existing test builds can still read older unsealed rows.
@@ -291,7 +348,7 @@ allowlist is enabled.
 | `GET /booru-sites/{id}/removal` | `{onlineOnly, downloaded}`: posts removing the site deletes without asking, and posts downloaded on this device; HTTP 404 for an unknown site |
 | `GET /booru-sites/engines`, `POST /booru-sites/detect` | Nine engines and suggested addresses; detect known addresses or probe public APIs |
 | `POST /booru-sites/{id}/test` | Checks without changing remote data, and keeps the answer for `GET /booru-sites`: one search, then the account page when a sign-in is saved, checked even when the search fails (FurAffinity needs a post from the search, so its sign-in is then `unchecked`). Returns `read`, `favorites` and `login`, each `{state, message}` with `state` `ok`, `missing` (a credential is not saved; `message` names it), `refused` (the site said no) or `unchecked` (with the reason when the site could not be reached); `favorites` and `login` are `null` for an engine without them. Rule34 or Gelbooru answering "Missing authentication" reads as `missing` with "needs your User ID and API key", not as an unexpected answer. `booru_favorites::missing` decides which credential favorites lack, for this check and for every favorites request |
-| `POST /booru-sites/{id}/sign-in` | FurAffinity and Rule34 only, desktop and iPhone apps only: opens a sign-in window and returns `sessionCookie` and `username` when the person signs in, or both `null` when the window is closed; nothing is saved until the frontend sends them to `PUT /booru-sites/{id}` |
+| `POST /booru-sites/{id}/sign-in` | FurAffinity and Rule34 in the desktop, iPhone and Android apps: opens a sign-in window and returns `sessionCookie` and `username` when the person signs in, or both `null` when the window is closed; nothing is saved until the frontend sends them to `PUT /booru-sites/{id}` |
 | `POST /booru-sites/{id}/tags/refresh`, `GET /booru-sites/tags/refresh`, `POST /booru-sites/tags/refresh/cancel` | Start, read or stop a re-read of the site's posts whose stored tags have no categories; `started` or `busy` with `progress`, HTTP 404 for an unknown site |
 | `GET /explore/posts` | Search selected enabled sites with `tags`, `sort` (`new`, `hot`, `popular`), `window`, UTC calendar `date`, `page` (1–1000), `limit` (1–100); errors are reported per site. FurAffinity answers with its own page size whatever `limit` asks, and every post of it is returned. Posts from e621-type sites and Philomena carry `description`, so opening one asks the site nothing for it; `/explore/post-text` remains for the others; e621 posts also carry `commentCount`, and a post with 0 asks nothing for its comments |
 | `POST /explore/vote` | Set an up/down vote or remove the current account's vote; repeated identical requests preserve its score |
@@ -343,6 +400,11 @@ than replaced silently. Request bodies are limited to 64 KiB, except uploads and
 `POST /explore/copies` (8 MiB: its 5,100 posts take about 2 MB).
 
 ## Tag vocabulary and search
+
+Subscription reads and writes return canonical names for vocabulary aliases
+of followed artists and single tags. The owner chose a separate confirmation
+per matching subscription in Settings and Explore. Compound searches and
+operators are excluded. Only an explicit Remove includes that alias.
 
 The first tag starts the public vocabulary import in the background. Later
 imports run when the saved vocabulary is at least seven days old. The app shows

@@ -2,7 +2,7 @@ import { useChoose, type ChoiceAction } from 'lus-design/components/confirm-dial
 import { useCallback, useMemo } from 'react';
 import { toast } from 'sonner';
 
-import { subscriptionActionState } from './subscriptionFeed';
+import { confirmedRemovals, subscriptionActionState } from './subscriptionFeed';
 
 import { api } from '@/api';
 import { normalizeTag } from '@/features/settings/blacklist';
@@ -29,6 +29,7 @@ const isSubscriptionMode = (mode: string): mode is TagSubscriptionMode =>
  * as a toast and never throws.
  */
 function useTagSubscriptionAction() {
+  const choose = useChoose();
   const subscriptionsAvailable = useDeviceProfile().data?.capabilities?.subscriptions !== false;
   const subscriptionTags = useSubscriptionTags();
   const { mutateAsync: addTag } = useAddSubscriptionTag();
@@ -87,25 +88,18 @@ function useTagSubscriptionAction() {
           return;
         }
         const normalizedTag = normalizeTag(tag);
-        const followed = followedArtists.find(
-          (artist) => normalizeTag(artist) === normalizedTag
-        );
-        if (followed) {
-          await unfollowArtist(followed);
-          toast.success(`Removed subscription to ${tag}`);
-          return;
-        }
-        await saveTags(
-          subscribedTags.filter(
-            (subscribedTag) => normalizeTag(subscribedTag) !== normalizedTag
-          )
-        );
+        const followed = followedArtists.includes(normalizedTag);
+        const selected = followed || subscribedTags.includes(normalizedTag) ? normalizedTag : undefined;
+        if (!selected || !subscriptionTags.data) return;
+        const removals = await confirmedRemovals(selected, !!followed, subscriptionTags.data, choose);
+        if (removals.tags.length) await saveTags(subscribedTags.filter((entry) => !removals.tags.includes(entry)));
+        for (const artist of removals.artists) await unfollowArtist(artist);
         toast.success(`Removed subscription to ${tag}`);
       } catch (error) {
         toast.error((error as Error).message);
       }
     },
-    [addTag, followedArtists, saveBlacklist, saveTags, subscribedTags, subscriptionsAvailable, unfollowArtist]
+    [addTag, choose, subscriptionTags.data, followedArtists, saveBlacklist, saveTags, subscribedTags, subscriptionsAvailable, unfollowArtist]
   );
 
   const blacklistActionFor = useCallback(

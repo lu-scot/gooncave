@@ -8,6 +8,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 
 import { SubscriptionsSettings } from './SubscriptionsSettings';
 
+vi.mock('lus-design/components/confirm-dialog', () => ({ useChoose: () => vi.fn() }));
+
 vi.mock('sonner', () => ({ toast: { success: vi.fn(), error: vi.fn(), dismiss: vi.fn() } }));
 
 vi.mock('@tanstack/react-router', () => ({
@@ -61,6 +63,7 @@ it('shows a tag-save error as a toast and leaves the form alone', async () => {
     }
     return new Response(
       JSON.stringify({
+        sites: [],
         tags: ['wolf'],
         artists: [],
         artistErrors: [
@@ -150,6 +153,7 @@ it('removes only the search whose X was clicked, and lists followed pools', asyn
     }
     return new Response(
       JSON.stringify({
+        sites: [],
         tags: ['red fox', 'wolf'],
         artists: ['rukis'],
         artistErrors: [],
@@ -392,7 +396,7 @@ it('takes a pasted list of searches when nothing is followed yet', async () => {
   const fetchMock = vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) =>
     init?.method === 'PUT'
       ? new Response(init.body as string, { status: 200 })
-      : Response.json({ tags: [], artists: [], artistErrors: [], targets: [], pools: [] })
+      : Response.json({ tags: [], artists: [], artistErrors: [], targets: [], pools: [], sites: [] })
   );
   vi.stubGlobal('fetch', fetchMock);
   const container = await render();

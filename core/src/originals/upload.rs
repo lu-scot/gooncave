@@ -192,22 +192,55 @@ pub(super) async fn fetch_thumbnails(
             Ok(rows)
         })
         .await?;
-    let directory = db.library().thumbnails.clone();
-    tokio::fs::create_dir_all(&directory).await?;
-    postponed_last(db, &mut wanted, |(sha, _)| sha);
-    for (sha, previous) in wanted {
-        let Some(name) = listing
+
+    wanted.retain(|(sha, previous)| {
+        listing
             .thumbs
-            .get(&sha)
-            .filter(|name| replaces_thumbnail(name, previous.as_ref()))
-        else {
-            continue;
-        };
+            .get(sha)
+            .is_some_and(|name| replaces_thumbnail(name, previous.as_ref()))
+    });
+    let mut order = None;
+    let mut remaining = wanted.as_mut_slice();
+    while !remaining.is_empty() {
+        let page = db.originals.preview_order();
+        if order.as_ref().is_none_or(|old| !Arc::ptr_eq(old, &page)) {
+            remaining.sort_by_key(|(sha, _)| page.get(sha).copied().unwrap_or(usize::MAX));
+            postponed_last(db, remaining, |(sha, _)| sha);
+            order = Some(page);
+        }
+        let (sha, previous) = std::mem::take(&mut remaining[0]);
+        remaining = &mut remaining[1..];
+        if fetch_thumbnail(db, folder, listing, sha, previous).await? {
+            break;
+        }
+    }
+    Ok(())
+}
+
+/// Returns true when the folder repeatedly failed and the preview pass should yield to sites.
+pub(super) async fn fetch_thumbnail(
+    db: &Database,
+    folder: &Folder,
+    listing: &Listing,
+    sha: String,
+    previous: Option<String>,
+) -> Result<bool> {
+    let Some(name) = listing
+        .thumbs
+        .get(&sha)
+        .filter(|name| replaces_thumbnail(name, previous.as_ref()))
+    else {
+        return Ok(false);
+    };
+    exclusive(db, &format!("preview:{sha}"), async {
+        let directory = db.library().thumbnails.clone();
+
         let Some(suffix) = thumbnail_suffix(name, 64) else {
-            continue;
+            return Ok(false);
         };
         let target = directory.join(format!("{}{suffix}", &sha[..12]));
         if !tokio::fs::try_exists(&target).await? {
+            tokio::fs::create_dir_all(&directory).await?;
             let part = tempfile::Builder::new()
                 .prefix(".thumbnail-")
                 .tempfile_in(&directory)?;
@@ -217,11 +250,11 @@ pub(super) async fn fetch_thumbnails(
             let postponed = note_move(db, &sha, got.is_ok());
             match got {
                 Ok(Some(_)) => {}
-                Ok(None) => continue,
+                Ok(None) => return Ok(false),
                 // Only thumbnails that failed before are left, so previews can come from sites.
                 Err(error) if postponed => {
                     eprintln!("Cannot fetch the thumbnail of {sha}: {error}");
-                    return Ok(());
+                    return Ok(true);
                 }
                 Err(error) => return Err(error),
             }
@@ -241,6 +274,6 @@ pub(super) async fn fetch_thumbnails(
             })
             .await?;
         library::remove_thumbnails(&directory, orphan).await;
-    }
-    Ok(())
+        Ok(false)
+    }).await
 }

@@ -129,32 +129,37 @@ export function useSubscriptionTags(options: { enabled?: boolean } = {}) {
   });
 }
 
+function savedSubscriptionTargets(queryClient: ReturnType<typeof useQueryClient>) {
+  return ({ tags, artists, aliases }: SubscriptionTargets) => {
+    queryClient.setQueryData<SubscriptionTargets>(
+      queryKeys.settings.subscriptionTags(),
+      (current) => ({ ...current, tags, artists, aliases })
+    );
+    queryClient.setQueryData<SubscriptionSettings>(
+      queryKeys.settings.subscriptions(),
+      (current) =>
+        current
+          ? {
+              ...current,
+              tags,
+              aliases,
+              artists,
+              targets: [
+                ...tags.map((value) => ({ kind: 'tag' as const, value })),
+                ...artists.map((value) => ({ kind: 'artist' as const, value }))
+              ]
+            }
+          : undefined
+    );
+  };
+}
+
 /** Adds a search or tag; the server decides whether it is followed as an artist. */
 export function useAddSubscriptionTag() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: api.addSubscriptionTag,
-    onSuccess: ({ tags, artists }) => {
-      queryClient.setQueryData<SubscriptionTargets>(
-        queryKeys.settings.subscriptionTags(),
-        (current) => ({ ...current, tags, artists })
-      );
-      queryClient.setQueryData<SubscriptionSettings>(
-        queryKeys.settings.subscriptions(),
-        (current) =>
-          current
-            ? {
-                ...current,
-                tags,
-                artists,
-                targets: [
-                  ...tags.map((value) => ({ kind: 'tag' as const, value })),
-                  ...artists.map((value) => ({ kind: 'artist' as const, value }))
-                ]
-              }
-            : undefined
-      );
-    }
+    onSuccess: savedSubscriptionTargets(queryClient)
   });
 }
 
@@ -162,26 +167,7 @@ export function useUpdateSubscriptionTags() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (tags: string[]) => api.updateSubscriptionTags(tags),
-    onSuccess: ({ tags }) => {
-      queryClient.setQueryData<SubscriptionTargets>(
-        queryKeys.settings.subscriptionTags(),
-        (current) => ({ ...current, artists: current?.artists ?? [], tags })
-      );
-      queryClient.setQueryData<SubscriptionSettings>(
-        queryKeys.settings.subscriptions(),
-        (current) =>
-          current
-            ? {
-                ...current,
-                tags,
-                targets: [
-                  ...tags.map((value) => ({ kind: 'tag' as const, value })),
-                  ...current.targets.filter((target) => target.kind === 'artist')
-                ]
-              }
-            : undefined
-      );
-    }
+    onSuccess: savedSubscriptionTargets(queryClient)
   });
 }
 
@@ -224,6 +210,7 @@ export function useArtistSubscriptionMutation(subscribed: boolean) {
       queryClient.setQueryData<SubscriptionTargets>(queryKeys.settings.subscriptionTags(), (current) => ({
         ...current,
         tags: data.tags,
+        aliases: data.aliases,
         artists: data.artists
       }));
     }

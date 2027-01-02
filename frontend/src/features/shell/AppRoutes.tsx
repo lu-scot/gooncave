@@ -229,9 +229,7 @@ export function SettingsExtraRouteView() {
     <SettingsSubpage title="Extra">
       <div className="row g-4">
         <SettingsLoadGate section="extra" fallback={<StatisticsSetting />}>
-          <ExtraSettings
-            photoLibraryAvailable={!isAndroidApp() && authUser.capabilities?.photoLibrary === true}
-          />
+          <ExtraSettings capabilities={authUser.capabilities} />
         </SettingsLoadGate>
       </div>
     </SettingsSubpage>

@@ -223,6 +223,7 @@ async fn list(
     State(database): State<Database>,
     Query(query): Query<HashMap<String, String>>,
 ) -> Result<Json<Value>> {
+    let originals = database.originals.clone();
     database.read(move |connection| {
     let (limit, offset) = page_window(&query)?;
     let mut conditions = vec![
@@ -268,6 +269,9 @@ async fn list(
                 .query_map(params_from_iter(page_values), file_json)?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
             crate::source_store::attach_runs(connection,&mut files)?;
+            if limit.is_some() {
+                originals.preview_page(&files);
+            }
             Ok(Json(json!({"files": files, "total": total})))
         })
         .await
@@ -362,7 +366,7 @@ async fn thumbnail(
     }
     let path = database.library().thumbnails.join(&name);
     let stored = path.to_string_lossy().into_owned();
-    let active = database.call(move |connection| {
+    let active = database.read(move |connection| {
         Ok(connection.query_row(
             "SELECT EXISTS (SELECT 1 FROM files JOIN library_folders ON files.folder_id = library_folders.id WHERE files.thumb_path = ?1)",
             [stored], |row| row.get::<_, bool>(0),

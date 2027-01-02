@@ -22,6 +22,7 @@ pub(super) fn waiting_on(c: &Connection) -> Result<String> {
 #[derive(Default)]
 pub(super) struct ApplyPass {
     pub(super) started: bool,
+    device: Option<(u64, Device)>,
     pub(super) kind: usize,
     pub(super) after: String,
     pub(super) applied: usize,
@@ -30,7 +31,7 @@ pub(super) struct ApplyPass {
 }
 
 /// How long one step of a pass holds the database. A pass over a large folder takes minutes,
-/// and every screen of the app waits while a step runs.
+/// and other writes wait while a step runs.
 pub(super) const APPLY_STEP: Duration = Duration::from_millis(200);
 
 /// Applies every waiting record this device can apply now, holding the database throughout.
@@ -48,12 +49,16 @@ pub(super) async fn apply_pending_in_steps(db: &Database) -> Result<usize> {
     let mut pass = ApplyPass::default();
     loop {
         let worker = db.clone();
+        let applied = pass.applied;
         let (done, next) = write_call(db, move |c| {
             let mut pass = pass;
             let done = apply_step(c, &worker.sync, &mut pass, Some(APPLY_STEP))?;
             Ok((done, pass))
         })
         .await?;
+        if next.applied > applied {
+            db.originals.favorite_wake.notify_one();
+        }
         pass = next;
         if done {
             remove_freed_thumbnails(db).await?;
@@ -156,11 +161,16 @@ pub(super) fn apply_kinds(
     deadline: Option<Instant>,
     freed: &mut Vec<String>,
 ) -> Result<bool> {
-    let mut device = Device::load_sharing(c)?;
+    // A step can spend its entire budget rebuilding the same file index. The writer is
+    // exclusive, so its change count also detects edits made between committed steps.
+    let mut device = match pass.device.take() {
+        Some((changes, device)) if changes == c.total_changes() => device,
+        _ => Device::load_sharing(c)?,
+    };
     let mut tx = c.transaction()?;
     while let Some(kind) = KINDS.get(pass.kind) {
         // Records applied earlier in this pass may be what a later kind needs.
-        if *kind == "tag" {
+        if *kind == "tag" && pass.after.is_empty() {
             device = Device {
                 reachable: std::mem::take(&mut device.reachable),
                 known: std::mem::take(&mut device.known),
@@ -169,6 +179,7 @@ pub(super) fn apply_kinds(
         }
         if !apply_kind(&mut tx, &device, kind, pass, deadline, freed)? {
             tx.commit()?;
+            pass.device = Some((c.total_changes(), device));
             return Ok(false);
         }
         if *kind == "site" {

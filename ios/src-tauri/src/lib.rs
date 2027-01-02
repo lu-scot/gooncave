@@ -170,6 +170,10 @@ impl Core {
                 }
                 .map_err(|e| e.to_string())?,
             );
+            #[cfg(target_os = "android")]
+            self.runtime.spawn(android::watch_favorites(
+                database.clone().expect("opened above"),
+            ));
         }
         let database = database.clone().expect("opened above");
         #[cfg(target_os = "ios")]
@@ -466,6 +470,53 @@ fn start_browser(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     })
 }
 
+#[tauri::command]
+fn status_appearance(window: tauri::WebviewWindow, mode: String) -> Result<(), String> {
+    #[cfg(target_os = "ios")]
+    {
+        use objc2::{msg_send, runtime::AnyObject};
+        let style: isize = match mode.as_str() {
+            "system" => 0,
+            "light" => 1,
+            "dark" => 2,
+            _ => return Err("Unknown appearance mode".into()),
+        };
+        window
+            .with_webview(move |platform| {
+                // SAFETY: UIKit owns the live controller and runs this closure on the main thread.
+                unsafe {
+                    let root = platform.view_controller().cast::<AnyObject>();
+                    let _: () = msg_send![root, setOverrideUserInterfaceStyle: style];
+                    let _: () = msg_send![root, setNeedsStatusBarAppearanceUpdate];
+                }
+            })
+            .map_err(|error| error.to_string())
+    }
+    #[cfg(not(target_os = "ios"))]
+    {
+        let _ = (window, mode);
+        Err("Status bar appearance requires iOS".into())
+    }
+}
+
+#[cfg(target_os = "ios")]
+fn status_bar(window: &tauri::WebviewWindow, size: tauri::PhysicalSize<u32>) -> tauri::Result<()> {
+    use objc2::{msg_send, runtime::AnyObject, sel};
+    window.with_webview(move |platform| {
+        // SAFETY: Tao owns this controller and its BOOL setter on the UI thread.
+        unsafe {
+            let root = platform.view_controller().cast::<AnyObject>();
+            let supported: bool =
+                msg_send![root, respondsToSelector: sel!(setPrefersStatusBarHidden:)];
+            if supported {
+                let _: () = msg_send![root, setPrefersStatusBarHidden: (size.width > size.height)];
+            } else {
+                eprintln!("[developer] Status bar controller unavailable");
+            }
+        }
+    })
+}
+
 /// Lets the page draw at the screen's rate. WebKit keeps pages near 60 fps, so on a 120 Hz
 /// iPhone the page's own animations (menus, opening a post, the edge swipe) run at half the rate
 /// of its scrolling and of the rest of iOS. Runs before the library page loads.
@@ -563,6 +614,9 @@ fn open_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             #[cfg(target_os = "android")]
             if matches!(payload.event(), PageLoadEvent::Finished) {
                 notify_opening_page(&window, payload.url());
+                if let Err(error) = android::call(r#"{"action":"insets"}"#) {
+                    eprintln!("[developer] Cannot refresh cutout insets: {error}");
+                }
             }
             // Only the library's own page is checked; the bundled pages have no library to check,
             // and must not be reloaded on each return from the background.
@@ -601,6 +655,15 @@ fn open_window(app: &tauri::App) -> Result<(), Box<dyn std::error::Error>> {
         {
             start_browser(&window)?;
             unlock_frame_rate(&window)?;
+            status_bar(&window, window.inner_size()?)?;
+            let host = window.clone();
+            window.on_window_event(move |event| {
+                if let tauri::WindowEvent::Resized(size) = event {
+                    if let Err(error) = status_bar(&host, *size) {
+                        eprintln!("[developer] Cannot update status bar: {error}");
+                    }
+                }
+            });
         }
         let core = app.state::<Arc<Core>>().inner().clone();
         #[cfg(target_os = "ios")]
@@ -641,7 +704,12 @@ pub fn run() {
     });
     let app = builder
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![retry, haptic, lock::app_lock])
+        .invoke_handler(tauri::generate_handler![
+            retry,
+            haptic,
+            status_appearance,
+            lock::app_lock
+        ])
         .setup(|app| {
             #[cfg(target_os = "android")]
             {
@@ -669,8 +737,16 @@ pub fn run() {
             tagger::start();
             #[cfg(target_os = "ios")]
             transfers::start();
+            let mut runtime = tokio::runtime::Builder::new_multi_thread();
+            #[cfg(target_os = "android")]
+            runtime.on_thread_start(|| {
+                // Workers otherwise inherit the display thread's elevated priority.
+                if let Err(error) = android::call(r#"{"action":"worker"}"#) {
+                    eprintln!("[developer] Cannot set Android worker priority: {error}");
+                }
+            });
             let core = Arc::new(Core {
-                runtime: tokio::runtime::Runtime::new()?,
+                runtime: runtime.enable_all().build()?,
                 data,
                 cache,
                 database: Mutex::default(),

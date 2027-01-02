@@ -19,6 +19,27 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
+it.each([
+  { device: 'Android 11+', android: true, capabilities: { photoLibrary: true, deletePicked: true }, available: true },
+  { device: 'Android 10', android: true, capabilities: { photoLibrary: true, deletePicked: false }, available: false },
+  { device: 'Android without confirmation', android: true, capabilities: { photoLibrary: true }, available: false },
+  { device: 'iPhone', android: false, capabilities: { photoLibrary: true }, available: true },
+  { device: 'desktop', android: false, capabilities: { photoLibrary: false }, available: false }
+])('shows deletion only when $device supports confirmation', async ({ android, capabilities, available }) => {
+  vi.stubGlobal('gooncaveAndroid', android);
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(EXTRA_SETTINGS_DEFAULTS)));
+  const container = document.createElement('div');
+  root = createRoot(container);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  await act(async () => root?.render(
+    <QueryClientProvider client={client}><AppConfirmProvider>
+      <ExtraSettings capabilities={capabilities} />
+    </AppConfirmProvider></QueryClientProvider>
+  ));
+  expect(container.querySelector('#extra-readTrackingEnabled')).toBeTruthy();
+  expect(Boolean(container.querySelector('#extra-deleteAddedPhotos'))).toBe(available);
+});
+
 it('deletes the history only after turning History off is confirmed', async () => {
   let settings = { ...EXTRA_SETTINGS_DEFAULTS, readTrackingEnabled: true };
   const requests: string[] = [];

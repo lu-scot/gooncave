@@ -6,6 +6,7 @@ import {
   OverlayButton,
   WindowBarBack
 } from 'lus-design/features/file-detail/DetailSections';
+import { FileTagsSection } from 'lus-design/features/file-detail/FileTagsSection';
 import { SourcesDialog } from 'lus-design/features/file-detail/SourcesDialog';
 import { useFileSourceText } from 'lus-design/features/file-detail/SourceTextSection';
 import { NavArrows, StarOverlay, StarUndo } from 'lus-design/features/file-detail/StarControls';
@@ -15,7 +16,6 @@ import { createPortal } from 'react-dom';
 import { DetailFrame, type DetailFrameSwipe, DetailLayer, EmptyLayer, FileInfoSection, OpenItemSections } from './DetailLayer';
 import type { FetchState, PreviewSections, ProviderHighlight, ProviderMeta, TagEntry, TagGroup } from './fileDetailTypes';
 import { FileMoreMenu } from './FileMoreMenu';
-import { FileTagsSection } from './FileTagsSection';
 import { fileLayerMedia } from './layerMedia';
 import { useDetailMedia } from './useDetailMedia';
 import { useFileSiteInfo } from './useFileSiteInfo';

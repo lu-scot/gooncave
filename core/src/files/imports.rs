@@ -252,7 +252,7 @@ pub(super) async fn upload(
                     import_upload(&database, &folder_id, &target, kind)
                         .await
                         .map_err(|reason| (name.clone(), reason))
-                        .map(|file_id| json!({"name": name, "fileId": file_id})),
+                        .map(|(file_id, _)| json!({"name": name, "fileId": file_id})),
                 )
             });
         }
@@ -302,7 +302,7 @@ pub async fn import_paths(database: &Database, paths: Vec<PathBuf>) -> Result<Va
     Ok(import_sources(database, paths).await?.0)
 }
 
-/// [`import_paths`], plus the paths of the files that were added. A file can get another name
+/// [`import_paths`], plus the added paths eligible for deletion. Android excludes duplicates. A file can get another name
 /// than its source's (`stem (2).ext`), so the answer's names cannot tell which source it was.
 pub(crate) async fn import_sources(
     database: &Database,
@@ -374,9 +374,11 @@ pub(crate) async fn import_sources(
                 rejected.push(json!({"name": name, "reason": "GoonCave could not read this file"}));
             }
             Ok((name, target)) => match import_upload(database, &folder_id, &target, kind).await {
-                Ok(file_id) => {
+                Ok((file_id, duplicate)) => {
                     uploaded.push(json!({"name": name, "fileId": file_id}));
-                    added.push(source);
+                    if !duplicate {
+                        added.push(source);
+                    }
                 }
                 Err(reason) => rejected.push(json!({"name": name, "reason": reason})),
             },
@@ -394,10 +396,10 @@ pub(super) async fn import_upload(
     folder_id: &str,
     target: &FsPath,
     kind: media::MediaKind,
-) -> std::result::Result<String, &'static str> {
+) -> std::result::Result<(String, bool), &'static str> {
     // The extension is only a label: a script renamed to .jpg is refused.
     let reason = if media::content_matches(target, kind).await {
-        let indexed: Result<String> = async {
+        let indexed: Result<(String, bool)> = async {
             let metadata = tokio::fs::metadata(target).await?;
             let size = i64::try_from(metadata.len())
                 .map_err(|_| Error::Storage("file too large".into()))?;
@@ -413,6 +415,12 @@ pub(super) async fn import_upload(
             database
                 .call(move |connection| {
                     let tx = connection.transaction()?;
+                    let duplicate = cfg!(target_os = "android")
+                        && tx.query_row(
+                            "SELECT EXISTS(SELECT 1 FROM files WHERE sha256 = ?1)",
+                            [&scanned.sha256],
+                            |row| row.get::<_, bool>(0),
+                        )?;
                     let id = library::upsert(&tx, &folder_id, &scanned)?;
                     // An explicit import restores even a reused synced row; a scan must not.
                     tx.execute("DELETE FROM trash WHERE sha256 = ?1", [&scanned.sha256])?;
@@ -422,7 +430,7 @@ pub(super) async fn import_upload(
                         params![&scanned.sha256, crate::library::now()],
                     )?;
                     tx.commit()?;
-                    Ok(id)
+                    Ok((id, duplicate))
                 })
                 .await
         }

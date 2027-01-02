@@ -3,7 +3,7 @@
 import { Hct } from '@material/material-color-utilities';
 import { ACCENT_IDS } from 'lus-design/helpers/lib/accents';
 import { ACCENT_TOKEN_ROLES, accentScheme } from 'lus-design/helpers/lib/theme';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { applyAppearance } from './appearanceTheme';
 
@@ -53,6 +53,22 @@ it('writes only the accent tokens, never a surface', () => {
 });
 
 describe('applyAppearance', () => {
+  it('passes the requested mode to iOS even when it differs from the device', () => {
+    const invoke = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('__TAURI_INTERNALS__', { invoke });
+    vi.stubGlobal('isTauri', true);
+    const agent = vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue('iPhone');
+    try {
+      for (const mode of ['dark', 'light', 'system'] as const) {
+        useAppearanceStore.setState({ mode, systemDark: false });
+        applyAppearance();
+        expect(invoke).toHaveBeenCalledWith('status_appearance', { mode }, undefined);
+      }
+    } finally {
+      agent.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
   it('puts the chosen mode and colour on the page and the phone toolbar', () => {
     const meta = document.createElement('meta');
     meta.name = 'theme-color';

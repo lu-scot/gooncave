@@ -1,9 +1,10 @@
 import { Link, useNavigate } from '@tanstack/react-router';
+import { useChoose } from 'lus-design/components/confirm-dialog';
 import { HelpPopover } from 'lus-design/components/HelpPopover';
 import { RemoteImage } from 'lus-design/features/explore/RemoteImage';
 import { SiteLogo } from 'lus-design/features/file-detail/SourcesDialog';
 import { TagSearchInput } from 'lus-design/features/library/TagSearchInput';
-import { byName, ListGroup, ListItem, ListTextEditor, offerUndo, PILL_ROWS, useRemoveWithUndo } from 'lus-design/features/settings/EditableList';
+import { byName, ListGroup, ListItem, ListTextEditor, offerUndo, PILL_ROWS, putBack } from 'lus-design/features/settings/EditableList';
 import {
   PanelSection,
   PanelToggle,
@@ -14,8 +15,8 @@ import { toast } from 'sonner';
 
 import { useSubscriptionFilter } from './useSubscriptionFilter';
 
-import type { BooruSite, PoolSubscription } from '@/api';
-import { normalizeSubscriptionSearch } from '@/features/explore/subscriptionFeed';
+import { api, type BooruSite, type PoolSubscription } from '@/api';
+import { confirmedRemovals, normalizeSubscriptionSearch } from '@/features/explore/subscriptionFeed';
 import { useBooruSites } from '@/hooks/booru-sites';
 import {
   useAddSubscriptionTag,
@@ -170,8 +171,20 @@ function Subscriptions() {
     addTag.mutate({ search: normalizedNew }, { onSuccess: () => setNewSearch('') });
   };
 
-  const removeWithUndo = useRemoveWithUndo(tags, save);
-  const remove = (search: string) => removeWithUndo(search, `Unsubscribed from “${search}”`);
+  const choose = useChoose();
+  const remove = async (entry: string, artist = false) => {
+    if (!subscriptions.data) return;
+    const removals = await confirmedRemovals(entry, artist, subscriptions.data, choose);
+    if (removals.tags.length) {
+      const current = subscriptions.data.tags;
+      if (!await save(current.filter((name) => !removals.tags.includes(name)))) return;
+      offerUndo(`Unsubscribed from “${removals.tags.join('”, “')}”`, async () => {
+        const latest = await api.getSubscriptionTags();
+        return save(removals.tags.reduce((list, name) => putBack(list, current, name), latest.tags));
+      });
+    }
+    for (const name of removals.artists) await removeArtist(name);
+  };
 
   const removePool = async (pool: PoolSubscription) => {
     const target = { siteId: pool.siteId, poolId: pool.poolId };
@@ -320,7 +333,7 @@ function Subscriptions() {
                 className="subscription-pill"
                 removeLabel={`Unfollow ${artist}`}
                 removeDisabled={unfollowArtist.isPending}
-                onRemove={() => void removeArtist(artist)}
+                onRemove={() => void remove(artist, true)}
                 open={
                   <span className="subscription-item-open">
                     <SiteLogos sites={sitesOf(artist)} />

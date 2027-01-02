@@ -10,7 +10,7 @@ pub(super) const FOLDER_ANSWER: Duration = Duration::from_secs(5);
 /// one of its booru favorites. Returns once the file's row is `LOCAL`.
 pub(crate) async fn fetch(db: &Database, id: &str) -> Result<()> {
     let lookup = id.to_owned();
-    let row = move |c: &mut Connection| -> Result<Option<(String, i64, String, String)>> {
+    let row = move |c: &Connection| -> Result<Option<(String, i64, String, String)>> {
         Ok(c.query_row(
             "SELECT sha256, size_bytes, location_type, path FROM files WHERE id = ?1",
             [&lookup],
@@ -18,7 +18,7 @@ pub(crate) async fn fetch(db: &Database, id: &str) -> Result<()> {
         )
         .optional()?)
     };
-    let Some((sha, ..)) = db.call(row.clone()).await? else {
+    let Some((sha, ..)) = db.read(row.clone()).await? else {
         return Err(Error::Invalid("File not found.".into()));
     };
     exclusive(db, &sha, fetch_locked(db, row)).await
@@ -55,12 +55,9 @@ pub(super) async fn exclusive<T>(
 
 pub(super) async fn fetch_locked(
     db: &Database,
-    row: impl Fn(&mut Connection) -> Result<Option<(String, i64, String, String)>>
-        + Clone
-        + Send
-        + 'static,
+    row: impl Fn(&Connection) -> Result<Option<(String, i64, String, String)>> + Clone + Send + 'static,
 ) -> Result<()> {
-    let Some((sha, size, location, path)) = db.call(row.clone()).await? else {
+    let Some((sha, size, location, path)) = db.read(row.clone()).await? else {
         return Err(Error::Invalid("File not found.".into()));
     };
     if location == "LOCAL" {
@@ -81,50 +78,66 @@ pub(super) async fn fetch_locked(
             Err(error) => folder_error = Some(error),
         }
     }
-    // Also waits out a sync pass, which links synced files to their favorites.
-    let posts = {
-        let _writes = db.favorites.writes.lock().await;
-        favorite_posts(db, path).await?
-    };
-    let ranked = sha.clone();
-    let posts = db
-        .call(move |c| {
-            crate::best_quality::own_copy_first(c, &ranked, posts, |(site, id)| {
-                (booru_favorites::provider(site), id.clone())
+    // Only a missing link needs to wait for the pass that creates it.
+    let mut attempted = HashSet::new();
+    for retry in [false, true] {
+        let posts = {
+            let _writes = if retry {
+                Some(db.favorites.writes.lock().await)
+            } else {
+                None
+            };
+            favorite_posts(db, path.clone()).await?
+        };
+        let ranked = sha.clone();
+        let posts = db
+            .read(move |c| {
+                crate::best_quality::own_copy_first(c, &ranked, posts, |(site, id)| {
+                    (booru_favorites::provider(site), id.clone())
+                })
             })
-        })
-        .await?;
-    for (site, remote_id) in posts {
-        let provider = booru_favorites::provider(&site);
-        // Downloaded without the lock, so other favorite changes do not wait for it.
-        let download =
-            favorite_library::fetch(db, &Transport::default(), &site, &remote_id, None).await;
-        let _writes = db.favorites.writes.lock().await;
-        let Some((.., location, path)) = db.call(row.clone()).await? else {
-            return Err(Error::Invalid("File not found.".into()));
-        };
-        if location == "LOCAL" {
-            return Ok(());
-        }
-        let saved = match download {
-            Ok(_) if !is_favorite(db, path, &provider, &remote_id).await? => continue,
-            Ok(download) => {
-                favorite_library::save(db, &site, &remote_id, download, Some(crate::library::now()))
+            .await?;
+        for (site, remote_id) in posts {
+            let provider = booru_favorites::provider(&site);
+            if !attempted.insert((provider.clone(), remote_id.clone())) {
+                continue;
+            }
+            // Downloaded without the lock, so other favorite changes do not wait for it.
+            let download =
+                favorite_library::fetch(db, &Transport::default(), &site, &remote_id, None).await;
+            let _writes = db.favorites.writes.lock().await;
+            let Some((.., location, path)) = db.read(row.clone()).await? else {
+                return Err(Error::Invalid("File not found.".into()));
+            };
+            if location == "LOCAL" {
+                return Ok(());
+            }
+            let saved = match download {
+                Ok(_) if !is_favorite(db, path, &provider, &remote_id).await? => continue,
+                Ok(download) => {
+                    favorite_library::save(
+                        db,
+                        &site,
+                        &remote_id,
+                        download,
+                        Some(crate::library::now()),
+                    )
                     .await
-            }
-            Err(error) => Err(error),
-        };
-        match saved {
-            Ok(_) => {
-                if db
-                    .call(row.clone())
-                    .await?
-                    .is_none_or(|(.., location, _)| location == "LOCAL")
-                {
-                    return Ok(());
                 }
+                Err(error) => Err(error),
+            };
+            match saved {
+                Ok(_) => {
+                    if db
+                        .read(row.clone())
+                        .await?
+                        .is_none_or(|(.., location, _)| location == "LOCAL")
+                    {
+                        return Ok(());
+                    }
+                }
+                Err(error) => eprintln!("Cannot fetch {sha} from {provider}: {error}"),
             }
-            Err(error) => eprintln!("Cannot fetch {sha} from {provider}: {error}"),
         }
     }
     if let Some(folder) = unanswered {
@@ -146,7 +159,7 @@ pub(super) async fn favorite_posts(
     path: String,
 ) -> Result<Vec<(boorus::Site, String)>> {
     let favorites: Vec<(String, String)> = db
-        .call(move |c| {
+        .read(move |c| {
             let mut s = c.prepare(
                 "SELECT provider, remote_id FROM favorite_items WHERE user_id = ?1 AND file_path = ?2",
             )?;
@@ -190,11 +203,30 @@ pub(super) async fn listed_original(
     db: &Database,
     folder: &Folder,
     sha: &str,
+    refresh_missing: bool,
 ) -> Result<Option<(String, String)>> {
-    let mut listing = listing(db, folder, false).await?;
-    if !listing.media.contains_key(sha) {
-        listing = self::listing(db, folder, true).await?;
-    }
+    let listing = match cached_listing(db) {
+        Some(listing) if !refresh_missing || listing.media.contains_key(sha) => listing,
+        _ => {
+            let listing = Arc::new(Listing {
+                media: by_hash(folder.list(MEDIA).await?),
+                media_only: true,
+                ..Listing::default()
+            });
+            let mut cached = db
+                .originals
+                .listing
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if cached
+                .as_ref()
+                .is_none_or(|(at, data)| at.elapsed() >= LISTING_AGE || data.media_only)
+            {
+                *cached = Some((Instant::now(), listing.clone()));
+            }
+            listing
+        }
+    };
     let Some(name) = listing.media.get(sha).cloned() else {
         return Ok(None);
     };
@@ -211,7 +243,7 @@ pub(super) async fn from_folder(
     size: i64,
     answer: Option<Duration>,
 ) -> Result<Option<bool>> {
-    let listed = listed_original(db, folder, sha);
+    let listed = listed_original(db, folder, sha, true);
     let listed = match answer {
         Some(limit) => match tokio::time::timeout(limit, listed).await {
             Ok(listed) => listed?,

@@ -149,6 +149,11 @@ describe('subscriptionActionState', () => {
     });
   });
 
+  it('keeps operator and multi-tag searches distinct from tag pills', () => {
+    expect(subscriptionActionState('sky', ['~sky', '-sky']).subscribed).toBe(false);
+    expect(subscriptionActionState('red_fox', ['red fox']).subscribed).toBe(false);
+  });
+
   it('offers subscription for a new tag', () => {
     expect(subscriptionActionState('wolf', ['red_fox'])).toEqual({
       subscribed: false,

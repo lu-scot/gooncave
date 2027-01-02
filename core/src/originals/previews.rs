@@ -24,25 +24,38 @@ pub(super) fn note_preview_problem(sha: &str, message: String, retry: bool) {
         .insert(sha.to_owned(), (message, retry));
 }
 
-pub(super) async fn preview_thumbnail(
+pub(crate) async fn preview_thumbnail(
     temp: &Path,
     t: &Transport,
     site: &boorus::Site,
-    url: &str,
+    post: &Value,
     directory: &Path,
     sha: &str,
 ) -> Result<PathBuf> {
-    let image = crate::gallery_matches::download(temp, t, site, url).await?;
-    let probe = media::probe(image.path(), media::MediaKind::Image).await?;
-    media::thumbnail(
-        image.path(),
-        media::MediaKind::Image,
-        probe,
-        directory,
-        &sha[..12],
-        true,
-    )
-    .await
+    let mut result = Err(Error::Remote("The post has no preview picture.".into()));
+    for url in ["previewUrl", "sampleUrl"]
+        .iter()
+        .filter_map(|key| post[*key].as_str())
+    {
+        result = async {
+            let image = crate::gallery_matches::download(temp, t, site, url).await?;
+            let probe = media::probe(image.path(), media::MediaKind::Image).await?;
+            media::thumbnail(
+                image.path(),
+                media::MediaKind::Image,
+                probe,
+                directory,
+                &sha[..12],
+                true,
+            )
+            .await
+        }
+        .await;
+        if result.is_ok() {
+            break;
+        }
+    }
+    result
 }
 
 /// Gives a booru favorite at `location` that has no preview here the post's preview from its
@@ -87,7 +100,8 @@ pub(super) async fn site_previews(
     if wanted.is_empty() {
         return Ok(false);
     }
-    wanted.sort_by_key(|(tried, _)| *tried);
+    let page = db.originals.preview_order();
+    wanted.sort_by_key(|(tried, (sha, ..))| (*tried, page.get(sha).copied().unwrap_or(usize::MAX)));
     let untried = wanted.iter().filter(|(tried, _)| !tried).count();
     let sites = sites.await?;
     let directory = db.library().thumbnails.clone();
@@ -133,17 +147,7 @@ pub(super) async fn site_previews(
                 continue;
             }
         };
-        // A video post's sample is the video itself on some engines; the preview is a picture.
-        let mut made = Err(Error::Remote("The post has no preview picture.".into()));
-        for url in ["sampleUrl", "previewUrl"]
-            .iter()
-            .filter_map(|key| post[*key].as_str())
-        {
-            made = preview_thumbnail(&db.library().temp, t, site, url, &directory, &sha).await;
-            if made.is_ok() {
-                break;
-            }
-        }
+        let made = preview_thumbnail(&db.library().temp, t, site, &post, &directory, &sha).await;
         match made {
             Ok(thumb) => {
                 PREVIEW_PROBLEMS

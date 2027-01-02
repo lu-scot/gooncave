@@ -152,7 +152,7 @@ export const apiSettings = {
       headers: jsonHeaders,
       body: JSON.stringify({ tags })
     });
-    return handle<{ tags: string[] }>(res);
+    return handle<SubscriptionTargets>(res);
   },
   /**
    * Adds one entry: `tag` (a booru's name for it) or `search` (kept as typed). The core follows
@@ -316,7 +316,7 @@ export const apiSettings = {
     });
     return handle<{ cancelled: boolean }>(res);
   },
-  /** Opens the desktop app's sign-in window; null fields mean the window was closed. */
+  /** Opens the app's sign-in window; null fields mean the window was closed. */
   signInBooruSite: async (id: string) => {
     const res = await apiFetch(`${API_BASE}/booru-sites/${id}/sign-in`, {
       method: 'POST'

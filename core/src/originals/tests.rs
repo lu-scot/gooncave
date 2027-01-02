@@ -37,6 +37,38 @@ fn a_gif_poster_replaces_a_still_preview_so_the_tile_can_animate() {
 }
 
 #[tokio::test]
+async fn first_folder_listing_unlocks_new_files_without_a_manual_sync() {
+    let (url, _) = serve().await;
+    let pictures = fixtures();
+    let a = Device::open(&url, &[("one.png", &pictures.first)]).await;
+    choose(&a, json!({"upload": true, "keepAll": true})).await;
+    a.sync(Trigger::Full).await;
+    pass(&a.db).await.unwrap();
+    a.sync(Trigger::Full).await;
+    let b = Device::open(&url, &[]).await;
+    choose(&b, json!({"keepAll": false})).await;
+    let worker = tokio::spawn(sync::watch(b.db.clone()));
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        while b.db.sync.snapshot()["state"] != "idle" {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        pass(&b.db).await.unwrap();
+        while b
+            .value("SELECT sha256 FROM files WHERE location_type='REMOTE'")
+            .await
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        previews(&b.db, false).await.unwrap();
+        assert!(b.value("SELECT thumb_path FROM files").await.is_some());
+    })
+    .await;
+    worker.abort();
+    result.expect("the first listing makes the pending file available");
+}
+
+#[tokio::test]
 async fn a_middle_frame_thumbnail_reaches_the_folder_and_the_other_devices() {
     let (url, dav) = serve().await;
     let files = fixtures();
@@ -212,7 +244,7 @@ async fn a_sites_preview_becomes_a_thumbnail() {
             allow_loopback: true,
         },
         &site,
-        &format!("{base}/sample.png"),
+        &json!({"previewUrl": format!("{base}/missing"), "sampleUrl": format!("{base}/sample.png")}),
         dir.path(),
         &"a".repeat(64),
     )
@@ -369,8 +401,18 @@ async fn a_thumbnail_the_folder_refuses_does_not_stop_the_others() {
     let refused = b.value("SELECT MIN(sha256) FROM files").await.unwrap();
     dav.refuse(&format!("thumbnails/{refused}"));
 
-    // The first failure may come before the others were tried.
-    let _ = previews(&b.db, true).await;
+    let visible = b.value("SELECT MAX(sha256) FROM files").await.unwrap();
+    b.db.originals
+        .preview_page(&[json!({"sha256": visible, "thumbUrl": null})]);
+    assert!(previews(&b.db, true).await.is_err());
+    assert_eq!(
+        count(
+            &b,
+            "SELECT CAST(count(*) AS TEXT) FROM files WHERE thumb_path IS NOT NULL"
+        )
+        .await,
+        "1"
+    );
     previews(&b.db, true)
         .await
         .expect("sites are asked for what the folder does not give");
@@ -494,7 +536,7 @@ async fn a_provider_only_gif_animates_from_an_existing_still_poster() {
 #[tokio::test]
 async fn a_gif_on_another_device_gets_its_animated_tile_from_the_folder() {
     let _turns = MOTION_TESTS.lock().await;
-    let (url, _dav) = serve().await;
+    let (url, dav) = serve().await;
     let source = tempfile::tempdir().unwrap();
     let gif = source.path().join("loop.gif");
     let made = std::process::Command::new("ffmpeg")
@@ -552,6 +594,8 @@ async fn a_gif_on_another_device_gets_its_animated_tile_from_the_folder() {
         "a cancelled tile kept its turn"
     );
 
+    forget_listing(&b.db);
+    dav.refuse(THUMBS);
     assert!(remote_motion(&b.db, &poster, &video).await.unwrap());
     assert_eq!(
         b.value("SELECT location_type FROM files").await.as_deref(),
@@ -774,6 +818,8 @@ async fn a_file_from_another_device_shows_then_opens_from_the_sync_folder() {
     );
 
     let id = b.value("SELECT id FROM files").await.unwrap();
+    forget_listing(&b.db);
+    dav.refuse(THUMBS);
     fetch(&b.db, &id).await.unwrap();
     let path = b
         .value("SELECT path FROM files WHERE location_type = 'LOCAL'")
@@ -1344,6 +1390,10 @@ async fn the_system_downloads_the_originals_and_the_core_checks_each_file() {
     let started = recorder.started.lock().unwrap().clone();
     assert_eq!(started.len(), 2, "both files go to the system");
     assert_eq!(
+        count(&b, "SELECT CAST(count(*) AS TEXT) FROM files WHERE location_type='REMOTE' AND thumb_path IS NOT NULL").await,
+        "2", "both tiles have previews before the system delivers the originals"
+    );
+    assert_eq!(
         count(
             &b,
             "SELECT CAST(count(*) AS TEXT) FROM files WHERE location_type = 'LOCAL'"
@@ -1423,7 +1473,11 @@ async fn a_drive_that_does_not_answer_does_not_mark_every_download_as_failed() {
     let google = crate::drive::tests::serve().await;
     google.join(&b).await;
     google.revoke();
-    assert!(super::queue::download(&b.db, true).await.is_err());
+    assert!(
+        super::queue::download(&b.db, true, None, &Listing::default())
+            .await
+            .is_err()
+    );
     assert!(b.db.originals.failed.lock().unwrap().is_empty());
 }
 

@@ -12,16 +12,19 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 
 const mocks = vi.hoisted(() => ({
   choose: vi.fn(),
+  saveTags: vi.fn(),
+  unfollow: vi.fn(),
   saveBlacklist: vi.fn(async () => undefined),
   addTag: vi.fn(async () => undefined)
 }));
 vi.mock('lus-design/components/confirm-dialog', () => ({ useChoose: () => mocks.choose }));
 vi.mock('@/hooks/device', () => ({ useDeviceProfile: () => ({ data: { capabilities: {} } }) }));
 vi.mock('@/hooks/settings', () => ({
-  useSubscriptionTags: () => ({ data: { tags: [], artists: [] } }),
+  useSubscriptionTags: () => ({ data: { tags: ['sky', 'cloud', 'sky score:>5', 'clouds'], artists: ['artist'],
+    aliases: { cloud: 'sky', clouds: 'sky', artist: 'sky' } } }),
   useAddSubscriptionTag: () => ({ mutateAsync: mocks.addTag }),
-  useUpdateSubscriptionTags: () => ({ mutateAsync: vi.fn() }),
-  useArtistSubscriptionMutation: () => ({ mutateAsync: vi.fn() }),
+  useUpdateSubscriptionTags: () => ({ mutateAsync: mocks.saveTags }),
+  useArtistSubscriptionMutation: () => ({ mutateAsync: mocks.unfollow }),
   useBlacklistSettings: () => ({ tags: [] }),
   useUpdateBlacklistSettings: () => ({ mutateAsync: mocks.saveBlacklist })
 }));
@@ -69,4 +72,24 @@ it('runs a subscription or blacklist choice itself and returns no search', async
   mocks.choose.mockResolvedValueOnce('subscribe');
   expect(await chooseTag('wolf', 'artist', search)).toBeNull();
   expect(mocks.addTag).toHaveBeenCalledWith({ tag: 'wolf', artist: true });
+});
+
+it('asks separately about each alias and leaves declined and compound searches alone', async () => {
+  mocks.choose.mockResolvedValueOnce('unsubscribe').mockResolvedValueOnce(null)
+    .mockResolvedValueOnce('remove').mockResolvedValueOnce('remove');
+  await chooseTag('sky', 'general', search);
+  expect(mocks.choose).toHaveBeenCalledTimes(4);
+  expect(mocks.choose.mock.calls[1][0]).toContain('“cloud”');
+  expect(mocks.choose.mock.calls[2][0]).toContain('“clouds”');
+  expect(mocks.choose.mock.calls[3][0]).toContain('FurAffinity');
+  expect(mocks.saveTags).toHaveBeenCalledWith(['cloud', 'sky score:>5']);
+  expect(mocks.unfollow).toHaveBeenCalledWith('artist');
+});
+
+it('keeps every tag alias when the artist is unfollowed and each prompt is dismissed', async () => {
+  mocks.choose.mockResolvedValueOnce('unsubscribe').mockResolvedValue(null);
+  await chooseTag('artist', 'artist', search);
+  expect(mocks.choose).toHaveBeenCalledTimes(4);
+  expect(mocks.unfollow).toHaveBeenCalledWith('artist');
+  expect(mocks.saveTags).not.toHaveBeenCalled();
 });

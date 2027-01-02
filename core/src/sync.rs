@@ -277,7 +277,7 @@ pub(crate) fn connected(c: &Connection) -> Result<bool> {
 
 /// The connected sync folder, if any.
 pub(crate) async fn connected_folder(db: &Database) -> Result<Option<Folder>> {
-    match db.call(|c| connection(c)).await? {
+    match db.read(connection).await? {
         Some(saved) => open_folder(&db.sync, saved).map(Some),
         None => Ok(None),
     }

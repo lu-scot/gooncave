@@ -90,7 +90,7 @@ async fn dav(
     let mut quirks = dav.1.lock().unwrap();
     let header = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
     match method.as_str() {
-        "GET" | "PUT" | "DELETE"
+        "GET" | "PUT" | "DELETE" | "PROPFIND"
             if quirks
                 .refused
                 .as_ref()
@@ -2337,6 +2337,34 @@ async fn another_user_at_the_same_address_is_another_folder() {
     assert_ne!(a.value(applied).await.as_deref(), Some("0"));
     drop(connect("bob").await.unwrap());
     assert_eq!(a.value(applied).await.as_deref(), Some("0"));
+}
+
+#[tokio::test]
+async fn connecting_while_open_reads_the_folder_without_restarting() {
+    let (url, _) = serve().await;
+    let a = with_site(&url, "other").await;
+    a.sync(Trigger::Full).await;
+    let b = Device::open(&url, &[]).await;
+    drop(disconnect(State(b.db.clone())).await.unwrap());
+    let open = tokio::spawn(watch(b.db.clone()));
+    let body = json!({"url":url,"username":"owner","password":"dav-password-1"});
+    drop(
+        put_settings(State(b.db.clone()), body.to_string().into())
+            .await
+            .unwrap(),
+    );
+    let imported = tokio::time::timeout(Duration::from_secs(20), async {
+        while b
+            .value("SELECT name FROM user_booru_sites WHERE base_url='https://booru.example.org'")
+            .await
+            .is_none()
+        {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await;
+    open.abort();
+    imported.expect("the first read follows saving the folder");
 }
 
 #[tokio::test]

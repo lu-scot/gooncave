@@ -15,7 +15,7 @@ use rusqlite::params;
 use serde_json::{json, Value};
 use std::{
     collections::{HashMap, HashSet},
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::{Duration, SystemTime},
 };
 use tokio::sync::{watch, Notify};
@@ -211,6 +211,7 @@ pub(crate) struct Job {
     ready: Notify,
     /// Notified when the person starts a sync, not when an automatic one does.
     pub(crate) started: Notify,
+    pub(crate) manual_run: Mutex<Option<Arc<()>>>,
     cancel: watch::Sender<bool>,
     pub(crate) changes: Mutex<HashMap<(String, String), bool>>,
     pub(crate) writes: tokio::sync::Mutex<()>,
@@ -224,6 +225,7 @@ impl Default for Job {
             pending: Mutex::new(None),
             ready: Notify::new(),
             started: Notify::new(),
+            manual_run: Mutex::default(),
             cancel: watch::channel(false).0,
             changes: Mutex::new(HashMap::new()),
             writes: tokio::sync::Mutex::new(()),
@@ -341,6 +343,7 @@ async fn start(
         ));
     }
     let wanted = wanted_providers(v.get("providers"))?;
+    let _cycle = db.sync.running.lock().await;
     let sites = chosen_sites(boorus::sites(&db).await?, wanted.as_ref())?;
     for site in &sites {
         remote::require(site, false)?;
@@ -351,13 +354,14 @@ async fn start(
         Mode::Full {
             delete_missing: v["deleteMissing"].as_bool().unwrap_or(false),
         },
+        true,
     )?;
     if begun["status"] == "started" {
         db.favorites.started.notify_one();
     }
     Ok(Json(begun))
 }
-fn begin(db: &Database, sites: Vec<Site>, mode: Mode) -> Result<Value> {
+fn begin(db: &Database, sites: Vec<Site>, mode: Mode, manual: bool) -> Result<Value> {
     let mut pending = db
         .favorites
         .pending
@@ -366,6 +370,12 @@ fn begin(db: &Database, sites: Vec<Site>, mode: Mode) -> Result<Value> {
     if db.favorites.state()?["status"] == "running" {
         return Ok(json!({"status":"busy","state":db.favorites.state()?}));
     }
+    let mut run = db
+        .favorites
+        .manual_run
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    *run = manual.then(|| Arc::new(()));
     db.favorites.cancel.send_replace(false);
     db.favorites
         .changes

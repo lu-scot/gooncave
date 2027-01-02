@@ -35,7 +35,7 @@ pub(super) async fn make_remote_motion(
     };
     let stored = poster.to_string_lossy().into_owned();
     let Some((sha, size, width, height, path, local_root)) = db
-        .call(move |c| {
+        .read(move |c| {
             Ok(c.query_row(
                 "SELECT f.sha256, f.size_bytes, f.width, f.height, f.path,
                    CASE f.location_type WHEN 'LOCAL' THEN lf.path END
@@ -91,19 +91,14 @@ pub(super) async fn make_remote_motion(
         None => sync::connected_folder(db).await?,
     };
     if let Some(folder) = folder {
-        match listing(db, &folder, false).await {
-            Ok(listing) => {
-                if let Some(name) = listing
-                    .media
-                    .get(&sha)
-                    .filter(|name| extension(name) == Some("gif".into()))
-                {
-                    match folder.download(&format!("{MEDIA}{name}"), &gif, limit).await {
-                        Ok(hash) => downloaded = hash.as_deref() == Some(sha.as_str()),
-                        Err(error) => eprintln!("[developer] Cannot fetch a GIF preview source from the sync folder: {error}"),
-                    }
+        match listed_original(db, &folder, &sha, false).await {
+            Ok(Some((name, ext))) if ext == "gif" => {
+                match folder.download(&format!("{MEDIA}{name}"), &gif, limit).await {
+                    Ok(hash) => downloaded = hash.as_deref() == Some(sha.as_str()),
+                    Err(error) => eprintln!("[developer] Cannot fetch a GIF preview source from the sync folder: {error}"),
                 }
             }
+            Ok(_) => {}
             Err(error) => {
                 eprintln!("[developer] Cannot list the sync folder for a GIF preview: {error}")
             }
@@ -147,7 +142,7 @@ pub(super) async fn provider_motion_source(
     sha: &str,
 ) -> Result<Option<tempfile::NamedTempFile>> {
     let favorites = db
-        .call(move |c| {
+        .read(move |c| {
             let mut stmt = c.prepare(
                 "SELECT provider, file_url FROM favorite_items
              WHERE user_id = ?1 AND file_path = ?2 AND file_url IS NOT NULL",

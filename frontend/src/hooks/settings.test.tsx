@@ -31,7 +31,7 @@ afterEach(() => {
 });
 
 it('keeps the Subscriptions feed to return to after changing a search or artist', async () => {
-  let resolveTags: ((result: { tags: string[] }) => void) | undefined;
+  let resolveTags: ((result: Awaited<ReturnType<typeof api.updateSubscriptionTags>>) => void) | undefined;
   vi.spyOn(api, 'updateSubscriptionTags').mockImplementation(() => new Promise((resolve) => { resolveTags = resolve; }));
   vi.spyOn(api, 'subscribeArtist').mockResolvedValue({ tags: [], artists: ['fixture-artist'], siteHits: {}, artistErrors: [], targets: [] });
   let changeSearch: (() => Promise<unknown>) | undefined;
@@ -54,7 +54,8 @@ it('keeps the Subscriptions feed to return to after changing a search or artist'
   let changed: Promise<unknown> | undefined;
   await act(async () => { changed = changeSearch?.(); });
   expect(queryClient.getQueryData(queryKeys.settings.subscriptionTags())).toEqual({ tags: ['old_search'] });
-  await act(async () => { resolveTags?.({ tags: ['new_search'] }); await changed; });
+  await act(async () => { resolveTags?.({ tags: ['new_search'], artists: ['artist'], aliases: { new_search: 'canonical' } }); await changed; });
+  expect(queryClient.getQueryData(queryKeys.settings.subscriptionTags())).toMatchObject({ artists: ['artist'], aliases: { new_search: 'canonical' } });
   await act(async () => { await followArtist?.(); });
   expect(readExploreSnapshot('subscribed-feed')).not.toBeNull();
 });

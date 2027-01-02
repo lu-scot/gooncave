@@ -1,9 +1,9 @@
 import { useDoubleTapFullscreen } from 'lus-design/helpers/features/file-detail/useDoubleTapFullscreen';
+import { useMediaZoom } from 'lus-design/helpers/features/file-detail/useMediaZoom';
 
 import { useFullscreenFlip } from './fullscreenFlip';
 import { useFullscreenPull } from './useFullscreenPull';
 import { useLoadedMediaShape } from './useLoadedMediaShape';
-import { useMediaZoom } from './useMediaZoom';
 import { useTouchOverlay } from './useTouchOverlay';
 
 import { useExtraSettings } from '@/hooks/settings';

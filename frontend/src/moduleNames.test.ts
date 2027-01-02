@@ -39,7 +39,7 @@ it('keeps shared components and helpers in Lu’s Design', () => {
     './features/file-detail/{DetailSections,MarkdownText,MoreActionsPanel,OriginalMedia}.{ts,tsx}',
     './features/file-detail/{PhoneActions,RelatedPostsSection,SourceTextSection,SourcesDialog}.{ts,tsx}',
     './features/file-detail/{StarControls,TagCategorySelect,VideoPlayer,useDoubleTapFullscreen}.{ts,tsx}',
-    './features/file-detail/videoLoop.{ts,tsx}',
+    './features/file-detail/{FileTagsSection,mediaZoom,useMediaZoom,videoLoop}.{ts,tsx}',
     './features/library/{CardVideo,EmptyGallery,GalleryCard,GalleryQuickActions}.{ts,tsx}',
     './features/library/{GallerySourceIcon,TagSearchInput,galleryDuplicateStacks,gallerySourceIcons}.{ts,tsx}',
     './features/library/{masonry,tagInputTokens}.{ts,tsx}',
