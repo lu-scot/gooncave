@@ -1,7 +1,7 @@
 use std::{
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
@@ -37,6 +37,11 @@ pub struct Database {
     background_connection: Arc<Mutex<Connection>>,
     /// For screens' reads that count across the whole library, for the same reason.
     read_connection: Arc<Mutex<Connection>>,
+    active_folders: Arc<Mutex<Vec<String>>>,
+    folders_changed: Arc<AtomicBool>,
+    gallery_changed: Arc<AtomicBool>,
+    pub(crate) replacing: Arc<tokio::sync::Mutex<()>>,
+    pub(crate) confirmed_unfollows: Arc<Mutex<std::collections::HashSet<(String, String)>>>,
     paths: Arc<LibraryPaths>,
     pub(crate) favorites: Arc<crate::favorites::Job>,
     pub(crate) subscriptions: Arc<tokio::sync::Mutex<()>>,
@@ -214,11 +219,17 @@ impl Database {
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0, |since| since.as_millis() as u64),
         ));
-        let version = library_version.clone();
+        let gallery_changed = Arc::new(AtomicBool::new(false));
+        let dirty = gallery_changed.clone();
+        let folders_changed = Arc::new(AtomicBool::new(false));
+        let changed = folders_changed.clone();
         connection.update_hook(Some(move |_, _: &str, table: &str, _| {
+            if table == "active_library_folders" {
+                changed.store(true, Ordering::Relaxed);
+            }
             hook.written(table);
             if GALLERY_TABLES.contains(&table) {
-                version.fetch_add(1, Ordering::Relaxed);
+                dirty.store(true, Ordering::Relaxed);
             }
         }))?;
         crate::sync::track_files(&connection, sync.clone())?;
@@ -252,6 +263,11 @@ impl Database {
             }
         }
         Ok(Self {
+            active_folders: Arc::new(Mutex::new(active_ids(&connection)?)),
+            folders_changed,
+            gallery_changed,
+            replacing: Arc::default(),
+            confirmed_unfollows: Arc::default(),
             connection: Arc::new(Mutex::new(connection)),
             background_connection: Arc::new(Mutex::new(background_connection)),
             read_connection: Arc::new(Mutex::new(read_connection)),
@@ -304,6 +320,18 @@ impl Database {
             .map_err(|_| Error::Storage("database lock poisoned".into()))?;
         let started = Instant::now();
         let result = operation(&mut connection);
+        // Publish only the final folder set, including after a transaction rolled back.
+        if self.folders_changed.load(Ordering::Relaxed) {
+            let ids = active_ids(&connection)?;
+            *self
+                .active_folders
+                .lock()
+                .unwrap_or_else(|p| p.into_inner()) = ids;
+            self.folders_changed.store(false, Ordering::Relaxed);
+        }
+        if self.gallery_changed.swap(false, Ordering::Relaxed) {
+            self.library_version.fetch_add(1, Ordering::Release);
+        }
         drop(connection);
         log_long_hold::<F>(started.elapsed());
         result
@@ -378,19 +406,12 @@ impl Database {
         T: Send + 'static,
         F: FnOnce(&Connection) -> Result<T> + Send + 'static,
     {
-        let active: Vec<String> = self
-            .call(|c| {
-                let mut s = c.prepare("SELECT id FROM active_library_folders")?;
-                let ids = s
-                    .query_map([], |r| r.get(0))?
-                    .collect::<rusqlite::Result<_>>()?;
-                Ok(ids)
-            })
-            .await?;
+        let folders = self.active_folders.clone();
         tokio::task::spawn_blocking(move || {
             let mut connection = database
                 .lock()
                 .map_err(|_| Error::Storage("database lock poisoned".into()))?;
+            let active = folders.lock().unwrap_or_else(|p| p.into_inner()).clone();
             // The temporary table lives in this connection's own temp database, not the library.
             let tx = connection.transaction()?;
             tx.execute("DELETE FROM active_library_folders", [])?;
@@ -417,11 +438,19 @@ impl Database {
                     "id": row.get::<_, String>(0)?, "username": row.get::<_, String>(1)?,
                     "libraryRoot": row.get::<_, String>(2)?, "createdAt": row.get::<_, String>(3)?,
                     "updatedAt": row.get::<_, String>(4)?, "lastLoginAt": null, "statistics": statistics,
-                    "capabilities": {"library": true, "boorus": true, "favorites": true, "favoritesAutoSync": true, "subscriptions": true, "sourceMatching":true, "tagging":crate::wd14_model::available(), "duplicates": true, "autoFavorite": true, "tagRefresh": true, "sync": true, "browserSignIn": crate::browser::get().is_some(), "photoLibrary": crate::photos::get().is_some(), "shareSheet": crate::native_share::get().is_some(), "openFolder": !cfg!(target_os = "ios") && crate::browser::get().is_some()}
+                    "capabilities": {"library": true, "boorus": true, "favorites": true, "favoritesAutoSync": true, "subscriptions": true, "sourceMatching":true, "tagging":crate::wd14_model::available(), "duplicates": true, "autoFavorite": true, "tagRefresh": true, "sync": true, "browserSignIn": crate::browser::can_sign_in(), "photoLibrary": crate::photos::get().is_some(), "deletePicked": crate::photos::get().is_some_and(|p| p.can_delete()), "shareSheet": crate::native_share::get().is_some(), "openFolder": !cfg!(target_os = "ios") && crate::browser::get().is_some()}
                 })),
             )?)
         }).await
     }
+}
+
+fn active_ids(c: &Connection) -> Result<Vec<String>> {
+    let mut statement = c.prepare("SELECT id FROM active_library_folders")?;
+    let ids = statement
+        .query_map([], |r| r.get(0))?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(ids)
 }
 
 const ACTIVE_FOLDERS: &str = "CREATE TEMP TABLE active_library_folders (id TEXT PRIMARY KEY);

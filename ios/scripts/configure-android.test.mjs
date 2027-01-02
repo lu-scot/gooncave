@@ -24,6 +24,7 @@ test('regeneration updates the verifier without duplicating it or silently losin
   assert.equal(configure('0.3.0').status, 0);
   assert.match(readFileSync(manifest, 'utf8'), /android:networkSecurityConfig=/);
   const generated = readFileSync(manifest, 'utf8');
+  assert.equal(generated.match(/android\.permission\.POST_NOTIFICATIONS/g)?.length, 1);
   assert.equal(generated.match(/\.SyncJob/g)?.length, 1);
   assert.equal(generated.match(/\.ReceiveActivity/g)?.length, 1);
   // Without it a rotation restarts the activity mid-copy and offers the same import again.

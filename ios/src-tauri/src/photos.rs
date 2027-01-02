@@ -193,7 +193,7 @@ mod native {
             Box::pin(async move { parse_picked(&answer.await?) })
         }
 
-        fn delete(&self, asset_ids: Vec<String>) -> Pending<usize> {
+        fn delete(&self, asset_ids: Vec<String>) -> Pending<(usize, usize)> {
             let swift = SWIFT.get().expect("registered after loading");
             let ids = match serde_json::to_string(&asset_ids)
                 .map_err(|error| error.to_string())
@@ -205,7 +205,7 @@ mod native {
             // SAFETY: as for `pick`; Swift reads `ids` before returning.
             let answer =
                 ask(|done, context| unsafe { (swift.delete)(ids.as_ptr(), done, context) });
-            Box::pin(async move { parse_deleted(&answer.await?) })
+            Box::pin(async move { parse_deleted(&answer.await?).map(|n| (n, 0)) })
         }
     }
 

@@ -34,7 +34,7 @@ object Drive {
                     return
                 }
                 val intent = IntentSenderRequest.Builder(requireNotNull(grant.pendingIntent)).build()
-                val response = host.launch { host.authorizeDrive.launch(intent) }
+                val response = host.launch { host.confirmRequest.launch(intent) }
                 if (response.resultCode != Activity.RESULT_OK) return
                 grant = client.getAuthorizationResultFromIntent(response.data)
             }

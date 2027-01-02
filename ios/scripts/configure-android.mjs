@@ -14,12 +14,20 @@ if (!configured.includes(settings)) throw new Error('Check the Tauri Android man
 if (!configured.includes('android.permission.USE_BIOMETRIC')) {
   configured = configured.replace('<application', '<uses-permission android:name="android.permission.USE_BIOMETRIC" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <application');
 }
+if (!configured.includes('android.permission.POST_NOTIFICATIONS')) {
+  configured = configured.replace('<application', '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />\n    <application');
+}
 if (!configured.includes('android.permission.RECEIVE_BOOT_COMPLETED')) {
   configured = configured.replace('<application', '<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application');
 }
 if (!configured.includes('.SyncJob')) {
   configured = configured.replace('</application>', `
         <service android:name=".SyncJob" android:permission="android.permission.BIND_JOB_SERVICE" android:exported="true"/>
+    </application>`);
+}
+if (!configured.includes('.SignInActivity')) {
+  configured = configured.replace('</application>', `
+        <activity android:name=".SignInActivity" android:exported="false" android:process=":login" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|keyboard|keyboardHidden|navigation|uiMode|locale|layoutDirection|fontScale"/>
     </application>`);
 }
 if (!configured.includes('.ReceiveActivity')) {

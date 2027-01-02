@@ -27,6 +27,53 @@ async fn a_slow_read_does_not_hold_up_other_requests() {
 }
 
 #[tokio::test]
+async fn the_gallery_version_changes_after_the_transaction_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(dir.path(), &dir.path().join("library")).unwrap();
+    let version = db.library_version.clone();
+    let before = version.load(Ordering::Acquire);
+    db.call(move |c| {
+        let tx = c.transaction()?;
+        tx.execute(
+            "INSERT INTO active_library_folders (id) VALUES ('fixture')",
+            [],
+        )?;
+        assert_eq!(version.load(Ordering::Acquire), before);
+        tx.commit()?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(db.library_version.load(Ordering::Acquire) > before);
+}
+
+#[tokio::test]
+async fn a_screen_read_does_not_wait_for_a_busy_writer() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
+    let (finish, finished) = std::sync::mpsc::channel::<()>();
+    let (started, running) = tokio::sync::oneshot::channel();
+    let slow = tokio::spawn({
+        let db = db.clone();
+        async move {
+            db.call(move |_| {
+                started.send(()).unwrap();
+                finished.recv().unwrap();
+                Ok(())
+            })
+            .await
+        }
+    });
+    running.await.unwrap();
+    tokio::time::timeout(Duration::from_secs(5), db.read(|_| Ok(())))
+        .await
+        .expect("a screen waited for the writer")
+        .unwrap();
+    finish.send(()).unwrap();
+    slow.await.unwrap().unwrap();
+}
+
+#[tokio::test]
 async fn a_read_sees_the_library_folders() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
@@ -45,6 +92,29 @@ async fn a_read_sees_the_library_folders() {
         .await
         .unwrap();
     assert_eq!(ids, 1);
+    db.call(|c| {
+        let tx = c.transaction()?;
+        tx.execute("DELETE FROM active_library_folders WHERE id='here'", [])?;
+        tx.rollback()?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    let visible = |c: &Connection| -> Result<bool> {
+        Ok(c.query_row(
+            "SELECT EXISTS(SELECT 1 FROM library_folders WHERE id='here')",
+            [],
+            |r| r.get(0),
+        )?)
+    };
+    assert!(db.background_read(visible).await.unwrap());
+    db.call(|c| {
+        c.execute("DELETE FROM active_library_folders WHERE id='here'", [])?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert!(!db.read(visible).await.unwrap());
 }
 
 #[test]

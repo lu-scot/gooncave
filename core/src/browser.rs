@@ -42,6 +42,94 @@ pub(crate) fn get() -> Option<&'static dyn Browser> {
     BROWSER.get().map(|browser| browser.as_ref())
 }
 
+type Session = Option<(String, Option<String>)>;
+type AndroidLogin = fn(serde_json::Value) -> Pending<serde_json::Value>;
+static ANDROID_LOGIN: OnceLock<AndroidLogin> = OnceLock::new();
+
+pub fn register_android_login(login: AndroidLogin) {
+    let _ = ANDROID_LOGIN.set(login);
+}
+
+pub(crate) fn can_sign_in() -> bool {
+    get().is_some() || ANDROID_LOGIN.get().is_some()
+}
+
+pub(crate) async fn sign_in(base: String) -> Result<Session, String> {
+    if let Some(browser) = get() {
+        return browser.sign_in(base).await;
+    }
+    let login = ANDROID_LOGIN.get().ok_or(STOPPED)?;
+    let site = site(&base).ok_or("Unsupported sign-in site.")?;
+    let reply = login(serde_json::json!({
+        "action":"signIn", "hosts":site.hosts, "path":site.login,
+        "cookies":site.session, "username":USERNAME, "account":site.account,
+    }))
+    .await?;
+    site.read_login(&reply)
+}
+
+impl Site {
+    fn read_login(&self, reply: &serde_json::Value) -> Result<Session, String> {
+        if reply["cancelled"] == true {
+            return Ok(None);
+        }
+        let mut pairs = Vec::new();
+        for key in self.session {
+            let value = reply["cookies"][key]
+                .as_str()
+                .filter(|v| !v.is_empty() && v.bytes().all(|b| b.is_ascii_graphic() && b != b';'))
+                .ok_or("Session incomplete. Sign in again.")?;
+            pairs.push(format!("{key}={value}"));
+        }
+        let name = match self.account {
+            Some(key) => &reply["cookies"][key],
+            None => &reply["username"],
+        };
+        let name = name
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or("Could not read the signed-in account. Sign in again.")?;
+        Ok(Some((pairs.join("; "), Some(name.to_owned()))))
+    }
+}
+
+#[cfg(test)]
+mod login_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn only_a_complete_session_for_the_selected_site_is_saved() {
+        for site in SITES {
+            assert_eq!(site.read_login(&json!({"cancelled":true})), Ok(None));
+            let [first, second] = site.session;
+            let mut reply = json!({"cookies":{(first):"42","other":"ignored"},"username":"artist"});
+            assert!(site.read_login(&reply).is_err());
+            reply["cookies"][second] = json!("value; extra=wrong");
+            assert!(site.read_login(&reply).is_err());
+            reply["cookies"][second] = json!("session");
+            if site.account.is_none() {
+                reply["username"] = json!(" ");
+                assert!(site.read_login(&reply).is_err());
+                reply["username"] = json!("artist");
+            }
+            let expected = if site.account.is_some() {
+                "42"
+            } else {
+                "artist"
+            };
+            assert_eq!(
+                site.read_login(&reply),
+                Ok(Some((
+                    format!("{first}=42; {second}=session"),
+                    Some(expected.into())
+                )))
+            );
+        }
+    }
+}
+
 /// A site whose pages only a browser engine can load.
 pub struct Site {
     pub name: &'static str,

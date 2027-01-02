@@ -1,4 +1,4 @@
-version: 1
+version: 4
 - always update version (+1) when editing this file
 
 <!-- shared:start -->
@@ -254,6 +254,18 @@ Apply only rules relevant to the stack and features present. Repository instruct
 - Use `eprintln!` in Rust and `console.error` in the desktop window for Settings → Report issue.
 - Label issues for each affected distribution with platform:desktop, platform:ios or platform:android. Omit platform labels for shared core work.
 - Deliver the iOS prototype `.ipa` file as soon as its dedicated build and artifact upload job succeeds. Download the artifact for the current PR head, extract the `.ipa`, and attach the file directly or save it in the user's Downloads folder with a clickable local file link. Do not give the user a GitHub artifact ZIP link. Do not overwrite an existing file. Do not wait for unrelated PR checks before delivering the IPA. Continue monitoring all PR checks separately and report their actual status without calling the PR ready early.
+
+### Interaction priority and platform parity
+
+- Give direct user actions priority over sync, prefetch and background work. Opening Subscriptions or downloading a tapped image must not wait for a background batch to finish. When changing a shared queue, lock or worker, compare the same action with sync idle and active.
+- Keep user-visible features available across Android, iOS, Linux and Windows. Check the full path from platform capability to visible control and completed action. If parity is impossible, document the affected platforms and versions, the verified constraint and the available fallback in docs/feature-inventory.md and the area document.
+- On phones, keep content and controls clear of the camera cutout in portrait and both landscape orientations. Extend the active screen’s background behind the cutout. Keep the system navigation bar transparent. Check rotation and transitions between Library, file detail and menus.
+- Verify the actual header and control bounds against system insets before and after rotation. WebView bounds alone do not prove that content clears the status bar.
+- When a device capability controls a feature, test both supported and unsupported profiles through the UI. Verify that the supported profile exposes the action and the unsupported profile cannot launch it.
+
+### Android
+
+For each site in `core/src/browser.rs` that supports browser sign-in, verify that Android Accounts offers Sign in and that cancelling leaves saved credentials unchanged. Run this check when adding a site or changing the Android browser integration.
 
 ## GoonCave releases
 

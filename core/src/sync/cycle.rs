@@ -19,7 +19,7 @@ where
     .await
 }
 
-/// Records written at once from a folder. Every screen waits during a write.
+/// Records written at once from a folder. Other writes wait during a batch.
 const WRITE_BATCH: usize = 2_000;
 
 /// Marks the waiting records that say what this device already has as applied, all in one

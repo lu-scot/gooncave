@@ -45,13 +45,40 @@ fn schedule_runs_a_full_sync_after_start_then_short_ones_and_catches_up_after_sl
     assert_eq!(schedule.take(wake + SHORT_SYNC_INTERVAL), Some(Mode::Short));
 }
 #[tokio::test]
+async fn an_old_notification_cannot_stop_a_new_manual_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(dir.path(), &dir.path().join("library")).unwrap();
+    begin(&db, vec![], Mode::Short, true).unwrap();
+    let first = crate::background::manual_run(&db).unwrap();
+    db.favorites
+        .update(|state| state["status"] = json!("done"))
+        .unwrap();
+    begin(&db, vec![], Mode::Short, true).unwrap();
+    let second = crate::background::manual_run(&db).unwrap();
+    crate::background::stop_manual_run(&db, &first);
+    assert!(!*db.favorites.cancel.borrow());
+    crate::background::stop_manual_run(&db, &second);
+    assert!(*db.favorites.cancel.borrow());
+}
+
+#[tokio::test]
 async fn automatic_sync_starts_only_opted_in_accounts_and_skips_while_busy() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
     for (id, auto) in [("auto", 1), ("manual", 0)] {
         db.call(move|c|{c.execute(&format!("INSERT INTO user_booru_sites (id,user_id,name,engine,base_url,username,api_key,is_preset,enabled,sort_order,site_auto_sync_midnight,created_at,updated_at) VALUES (?1,?2,?1,'e621',?3,'fake-user','fake-key',0,1,0,?4,{NOW},{NOW})"),params![id,OWNER_ID,format!("https://{id}.example.org"),auto])?;Ok(())}).await.unwrap();
     }
-    sync_automatic(&db, Mode::Short).await.unwrap();
+    let applying = db.sync.running.lock().await;
+    let mut automatic = std::pin::pin!(sync_automatic(&db, Mode::Short));
+    // Keep the cycle open while its account changes are still unknown.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(500), &mut automatic)
+            .await
+            .is_err()
+    );
+    assert!(db.favorites.pending.lock().unwrap().is_none());
+    drop(applying);
+    automatic.await.unwrap();
     let queued = db.favorites.pending.lock().unwrap().clone().unwrap();
     assert_eq!(
         queued.0.iter().map(|s| s.id.as_str()).collect::<Vec<_>>(),
@@ -512,7 +539,7 @@ async fn sync_validates_accounts_reports_busy_and_cancels_queued_work_without_ne
     // A cold Android job has no server running the favorites worker.
     tokio::time::timeout(
         std::time::Duration::from_secs(5),
-        crate::background::refresh_android(&db),
+        crate::background::refresh_android(&db, || false),
     )
     .await
     .unwrap();

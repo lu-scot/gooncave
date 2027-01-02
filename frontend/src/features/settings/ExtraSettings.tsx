@@ -21,6 +21,7 @@ import { HelpPopover } from 'lus-design/components/HelpPopover';
 import { Switch } from 'lus-design/components/ui/switch';
 import { BestQualityProgress } from 'lus-design/features/settings/BestQualityProgress';
 import { TrashToggle } from 'lus-design/features/settings/TrashSettings';
+import { isAndroidApp } from 'lus-design/helpers/lib/platform';
 import { useState } from 'react';
 import type { ReactNode } from 'react';
 
@@ -31,6 +32,7 @@ import { AutomaticTagging } from './AutomaticTagging';
 import {
   api,
   CACHE_LIMITS_GB,
+  type DeviceProfile,
   type DoubleTapAction,
   type ExtraSettings as ExtraSettingsValue
 } from '@/api';
@@ -147,8 +149,10 @@ const TOGGLES: {
     key: 'deleteAddedPhotos',
     icon: ImageMinus,
     group: 'data',
-    label: 'Delete from iPhone after adding',
-    description: 'Removes pictures from iPhone once added.'
+    label: isAndroidApp() ? 'Delete from Android after adding' : 'Delete from iPhone after adding',
+    description: isAndroidApp()
+      ? 'Removes pictures from Android once added.'
+      : 'Removes pictures from iPhone once added.'
   },
   {
     key: 'keepBestQuality',
@@ -255,10 +259,11 @@ function CacheLimit() {
 }
 
 export function ExtraSettings({
-  photoLibraryAvailable = false
+  capabilities
 }: {
-  photoLibraryAvailable?: boolean;
+  capabilities?: Pick<DeviceProfile['capabilities'], 'photoLibrary' | 'deletePicked'>;
 }) {
+  const canDelete = capabilities?.deletePicked ?? (!isAndroidApp() && capabilities?.photoLibrary === true);
   const settings = useExtraSettings();
   const updateSettings = useUpdateExtraSettings();
   const confirm = useConfirm();
@@ -288,7 +293,7 @@ export function ExtraSettings({
 
   const toggles = (group: Group) =>
     TOGGLES.filter(
-      (item) => item.group === group && (item.key !== 'deleteAddedPhotos' || photoLibraryAvailable)
+      (item) => item.group === group && (item.key !== 'deleteAddedPhotos' || canDelete)
     ).map(({ key, label, description, icon }) => (
       <ToggleRow key={key} id={`extra-${key}`} icon={icon} label={label} description={description}
         checked={settings[key]} onChange={() => void toggle(key)}>

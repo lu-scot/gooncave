@@ -1,4 +1,6 @@
-import type { ExplorePost, ExploreSiteError, PoolSubscription } from '@/api';
+import type { useChoose } from 'lus-design/components/confirm-dialog';
+
+import type { ExplorePost, ExploreSiteError, PoolSubscription, SubscriptionTargets } from '@/api';
 import { normalizeTag } from '@/features/settings/blacklist';
 import { localDayKey } from '@/lib/format';
 
@@ -18,14 +20,35 @@ export const subscriptionActionState = (
   tag: string,
   subscribedTags: string[]
 ): { subscribed: boolean; label: string } => {
-  const normalizedTag = normalizeTag(tag);
-  const alreadySubscribed = subscribedTags.some(
-    (subscribedTag) => normalizeTag(subscribedTag) === normalizedTag
-  );
+  const alreadySubscribed = subscribedTags.includes(normalizeTag(tag));
   return alreadySubscribed
     ? { subscribed: true, label: 'Remove subscription' }
     : { subscribed: false, label: 'Subscribe' };
 };
+
+export async function confirmedRemovals(
+  selected: string,
+  artist: boolean,
+  { tags, artists, aliases = {} }: SubscriptionTargets,
+  choose: ReturnType<typeof useChoose>
+) {
+  const removals = { tags: artist ? [] : [selected], artists: artist ? [selected] : [] };
+  const canonical = (name: string) => Object.hasOwn(aliases, name) ? aliases[name] : name;
+  const target = canonical(selected);
+  for (const kind of ['tags', 'artists'] as const) {
+    for (const name of kind === 'tags' ? tags : artists) {
+      if (name === selected || canonical(name) !== target) continue;
+      const warning = kind === 'artists' ? ' This also unfollows the artist on connected FurAffinity watchlists.' : '';
+      const answer = await choose(`“${name}” and “${selected}” refer to the same tag.${warning}`, {
+        title: `Also remove “${name}”?`,
+        actions: [{ value: 'remove', label: 'Remove', variant: 'destructive' }],
+        cancelLabel: 'Keep'
+      });
+      if (answer === 'remove') removals[kind].push(name);
+    }
+  }
+  return removals;
+}
 
 export const subscriptionReasons = (
   post: ExplorePost,

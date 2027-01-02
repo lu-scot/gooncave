@@ -6,6 +6,28 @@ recorded in [ADR 0004](../adr/0004-flatpak-desktop-and-device-sync.md).
 
 ## Where the data goes
 
+The owner chose to let favorites continue after a folder error. A background
+refresh attempts a full read first, fetches favorites and subscriptions, then
+uploads changes. Foreground favorites wait for any active folder cycle before
+reading the enabled accounts. Discovering previously unknown originals wakes
+the sync worker to reconsider waiting file records.
+
+The owner chose to pair each background original with its preview. WebDAV
+and Drive use the same listing to look up both. A queued file first tries
+its matching thumbnail, including before a handoff to the system downloader.
+Concurrent preview requests for the same hash share a lock. A saved post that lacks a locally generated thumbnail immediately wakes
+the preview worker. Fetching a site preview outside the favorites write lock
+lets other favorites and tapped files proceed during slow site responses
+(scelta dell'agente, da confermare). Failed previews can retry later. Applying batches of new records wakes the preview worker, so online-only
+files can get thumbnails even while other records are still arriving.
+
+Preview downloads use the last bounded Library page as an estimate of what
+is visible (scelta dell'agente, da confermare). A newly requested page with
+missing thumbnails wakes the preview worker. The folder queue reorders the
+remaining downloads and site batches prefer that page within their retry
+priority. File availability and offline retention do not depend on preview
+success. A missing or refused thumbnail can still leave a placeholder.
+
 - The owner connects either Google Drive or a WebDAV folder. A device uses one
   at a time: connecting one disconnects the other, and only once the new one
   answered. A cancelled or failed Google sign-in leaves the old folder
@@ -42,6 +64,21 @@ connected keeps syncing.
 - When the folder is deleted or in Drive's trash, sync stops and says so. It
   does not take it for an empty folder.
 - Files GoonCave deletes skip Drive's trash: GoonCave has its own.
+
+## Opening files during sync
+
+The owner prioritizes opening files and browsing over background work.
+The gallery, posters and originals read through the screen connection.
+It uses the active folders published after each folder change, including
+the result of a rollback, without waiting for the sync writer. A pass reuses
+its file index across steps until an intervening write changes the database.
+A favorite with a known site can start downloading during a pass. Saving it
+still checks membership under the favorites lock to respect removals.
+
+An original or animated tile can use the media listing without waiting for
+the thumbnail directory. A media-only listing cannot stand in for the full
+listing used by background sync. These implementation choices are the
+agent’s proposal pending confirmation (scelta dell'agente, da confermare).
 
 ## When the app syncs
 

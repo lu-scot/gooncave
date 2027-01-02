@@ -9,7 +9,7 @@ pub(super) async fn content(
 ) -> Result<Response> {
     let lookup = id.clone();
     let remote: bool = database
-        .call(move |c| {
+        .read(move |c| {
             Ok(c.query_row(
                 "SELECT location_type = 'REMOTE' FROM files WHERE id = ?1",
                 [lookup],
@@ -32,7 +32,7 @@ pub(super) async fn content(
     }
     let library = database.clone();
     let resolved = database
-        .call(move |connection| {
+        .read(move |connection| {
             let Some((path, metadata, hash)) = local_file(&library, connection, &id)? else {
                 return Ok(None);
             };

@@ -1,3 +1,4 @@
+import { isAndroidApp } from 'lus-design/helpers/lib/platform';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { z } from 'zod';
@@ -68,9 +69,13 @@ const importFromPhotos = async (onImported: () => void) => {
   try {
     const result = await api.addFromPhotos();
     report(result, undefined, onImported);
-    if (result.deleteError) toast.error(`The originals were not deleted from Photos: ${result.deleteError}`);
-    else if (result.deleted > 0) {
-      toast.success(result.deleted === 1 ? 'Deleted the original from Photos' : `Deleted ${result.deleted} originals from Photos`);
+    if (result.reused) toast.success(result.reused === 1 ? 'Already in Library' : `${result.reused} files already in Library`);
+    const source = isAndroidApp() ? 'the device' : 'Photos';
+    if (result.deleteError) toast.error(isAndroidApp() ? result.deleteError : `The originals were not deleted from ${source}: ${result.deleteError}`);
+    if (result.deleted > 0 && isAndroidApp()) {
+      toast.success(result.deleted === 1 ? 'Approved deletion of one original' : `Approved deletion of ${result.deleted} originals`);
+    } else if (result.deleted > 0) {
+      toast.success(result.deleted === 1 ? `Deleted the original from ${source}` : `Deleted ${result.deleted} originals from ${source}`);
     }
   } catch (error) {
     failed(error instanceof Error ? error.message : String(error), undefined);
@@ -81,7 +86,7 @@ const importFromPhotos = async (onImported: () => void) => {
  * Adds files dropped on the window or pasted outside a text field to
  * `folderId`. Returns whether files are being dragged over the window, to show
  * where they will land, `addFiles` for files the person picked, and `addFromPhotos` to pick from
- * the iPhone's photo library, where the originals can be deleted. While `folderId` is null,
+ * the native media picker, where the originals can be deleted. While `folderId` is null,
  * each of them says why nothing was added.
  */
 export function useFileImport(folderId: string | null, onImported: () => void) {

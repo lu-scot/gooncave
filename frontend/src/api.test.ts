@@ -15,7 +15,7 @@ test('device startup validates the local profile without a login request', async
     capabilities: {
       library: false, boorus: false, favorites: true, favoritesAutoSync: true, subscriptions: true,
       sourceMatching: true, tagging: true, duplicates: true, autoFavorite: true, tagRefresh: true,
-      sync: true, browserSignIn: true, photoLibrary: true, shareSheet: true, openFolder: true
+      sync: true, browserSignIn: true, photoLibrary: true, deletePicked: true, shareSheet: true, openFolder: true
     }
   };
   const fetchMock = vi.fn(async (input: RequestInfo | URL) => {

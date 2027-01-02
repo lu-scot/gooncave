@@ -104,7 +104,7 @@ fn site_row(r: &Row, key: Option<String>, cookie: Option<String>) -> rusqlite::R
     Ok(site)
 }
 pub(crate) async fn sites(db: &Database) -> Result<Vec<Site>> {
-    db.call(|c| {
+    db.read(|c| {
         let mut s = c.prepare(
             "SELECT * FROM user_booru_sites WHERE user_id=?1 ORDER BY name COLLATE NOCASE,id LIMIT ?2",
         )?;

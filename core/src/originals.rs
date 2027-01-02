@@ -257,6 +257,7 @@ fn on_booru(just_downloaded: bool) -> String {
 struct Listing {
     media: HashMap<String, String>,
     thumbs: HashMap<String, String>,
+    media_only: bool,
 }
 
 fn by_hash(names: Vec<String>) -> HashMap<String, String> {
@@ -280,6 +281,7 @@ fn by_hash(names: Vec<String>) -> HashMap<String, String> {
 
 #[derive(Default)]
 pub(crate) struct Job {
+    page: Mutex<Arc<HashMap<String, usize>>>,
     moving: tokio::sync::Mutex<()>,
     listing: Mutex<Option<(Instant, Arc<Listing>)>>,
     /// One fetch per file at a time: opening a file while the worker downloads it waits.
@@ -316,6 +318,31 @@ pub(crate) struct Job {
 }
 
 impl Job {
+    pub(crate) fn preview_page(&self, files: &[Value]) {
+        let requested: HashMap<_, _> = files
+            .iter()
+            .filter_map(|file| file["sha256"].as_str())
+            .enumerate()
+            .map(|(index, sha)| (sha.to_owned(), index))
+            .collect();
+        let mut page = self.page.lock().unwrap_or_else(|p| p.into_inner());
+        if **page != requested {
+            if files.iter().any(|file| {
+                file["thumbUrl"].is_null()
+                    && file["sha256"]
+                        .as_str()
+                        .is_some_and(|sha| !page.contains_key(sha))
+            }) {
+                self.favorite_wake.notify_one();
+            }
+            *page = Arc::new(requested);
+        }
+    }
+
+    fn preview_order(&self) -> Arc<HashMap<String, usize>> {
+        self.page.lock().unwrap_or_else(|p| p.into_inner()).clone()
+    }
+
     pub(crate) fn opened(&self, id: &str) {
         self.opened
             .lock()
@@ -372,22 +399,26 @@ impl Job {
     }
 }
 
+fn cached_listing(db: &Database) -> Option<Arc<Listing>> {
+    db.originals
+        .listing
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .as_ref()
+        .filter(|(at, _)| at.elapsed() < LISTING_AGE)
+        .map(|(_, data)| data.clone())
+}
+
 async fn listing(db: &Database, folder: &Folder, fresh: bool) -> Result<Arc<Listing>> {
     if !fresh {
-        if let Some((at, listing)) = &*db
-            .originals
-            .listing
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-        {
-            if at.elapsed() < LISTING_AGE {
-                return Ok(listing.clone());
-            }
+        if let Some(listing) = cached_listing(db).filter(|listing| !listing.media_only) {
+            return Ok(listing);
         }
     }
     let listing = Arc::new(Listing {
         media: by_hash(folder.list(MEDIA).await?),
         thumbs: by_hash(folder.list(THUMBS).await?),
+        media_only: false,
     });
     *db.originals
         .listing
@@ -432,7 +463,7 @@ fn forget_listing(db: &Database) {
 /// any more leave the Gallery; their records wait until an original comes back.
 async fn note_folder(db: &Database, listing: &Listing) -> Result<()> {
     let listed: HashSet<String> = listing.media.keys().cloned().collect();
-    let orphans = db
+    let (orphans, waiting) = db
         .call(move |c| {
             let tx = c.transaction()?;
             let noted: HashSet<String> = tx
@@ -460,11 +491,22 @@ async fn note_folder(db: &Database, listing: &Listing) -> Result<()> {
                 .query_map([OWNER_ID], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
             let orphans = library::forget_files(&tx, &unreachable)?;
+            let waiting = !listed.is_subset(&noted)
+                && tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sync_records WHERE kind='file' AND applied=0)",
+                    [],
+                    |row| row.get::<_, bool>(0),
+                )?;
             tx.commit()?;
-            Ok(orphans)
+            Ok((orphans, waiting))
         })
         .await?;
     library::remove_thumbnails(&db.library().thumbnails, orphans).await;
+    if waiting {
+        // The metadata can arrive before this first listing. An unchanged remote
+        // snapshot would otherwise leave it pending until a manual sync or restart.
+        db.sync.wake.notify_one();
+    }
     Ok(())
 }
 
@@ -543,7 +585,7 @@ async fn transfer(db: &Database) -> Result<()> {
     if !settings.keep_all {
         free_space(db, &known).await?;
     }
-    download(db, settings.keep_all).await?;
+    download(db, settings.keep_all, folder.as_ref(), &known).await?;
     moved
 }
 
@@ -594,11 +636,15 @@ async fn move_originals(db: Database) {
 async fn previews(db: &Database, fresh: bool) -> Result<bool> {
     let t = Transport::default();
     // A failure here must not keep the folder's thumbnails away; it is returned at the end.
-    let local = site_previews(db, &t, "LOCAL", boorus::sites(db)).await;
-    if let Some(folder) = sync::connected_folder(db).await? {
-        let listing = listing(db, &folder, fresh).await?;
-        fetch_thumbnails(db, &folder, &listing).await?;
-    }
+    let (local, thumbnails) =
+        tokio::join!(site_previews(db, &t, "LOCAL", boorus::sites(db)), async {
+            if let Some(folder) = sync::connected_folder(db).await? {
+                let listing = listing(db, &folder, fresh).await?;
+                fetch_thumbnails(db, &folder, &listing).await?;
+            }
+            Ok::<(), Error>(())
+        });
+    thumbnails?;
     let remote = site_previews(db, &t, "REMOTE", boorus::sites(db)).await?;
     Ok(local? || remote)
 }

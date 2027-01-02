@@ -11,10 +11,13 @@ use std::time::Duration;
 
 const POLL: Duration = Duration::from_secs(1);
 
-/// One background pass: a short favorites sync and a Subscriptions sync side by side, then one
-/// database sync cycle that uploads what they changed. A failed step is logged and the next runs.
+/// Read other devices' changes before fetching favorites, then upload any new changes.
 /// Dropping the future stops it between steps; call [`cancel_favorites`] to stop the sync too.
 pub async fn refresh(db: &Database) {
+    let read = sync::run(db, Trigger::Full).await;
+    if let Err(error) = &read {
+        eprintln!("[developer] The background folder read failed: {error}");
+    }
     // Side by side: a short window spent on favorites alone would leave subscriptions for later.
     let favorites = async {
         if let Err(error) = favorites::sync_automatic(db, Mode::Short).await {
@@ -26,12 +29,21 @@ pub async fn refresh(db: &Database) {
     };
     let transport = Transport::default();
     tokio::join!(favorites, subscription_feed::sync(db, &transport, true));
-    if let Err(error) = sync::run(db, Trigger::Full).await {
+    let trigger = if read.is_err() {
+        Trigger::Full
+    } else {
+        Trigger::Change
+    };
+    if let Err(error) = sync::run(db, trigger).await {
         eprintln!("[developer] The background database sync failed: {error}");
     }
 }
 
-pub async fn refresh_android(db: &Database) {
+pub async fn finish_replacement(db: &Database) {
+    drop(db.replacing.lock().await);
+}
+
+pub async fn refresh_android(db: &Database, charging: impl FnOnce() -> bool) {
     // A cold wake has no HTTP server to consume the queue. Each request is taken once.
     tokio::select! {
         () = refresh(db) => {},
@@ -40,6 +52,9 @@ pub async fn refresh_android(db: &Database) {
     if crate::best_quality::on_unmetered() {
         if let Err(error) = crate::originals::resume(db).await {
             eprintln!("[developer] Android could not resume library transfers: {error}");
+        }
+        if charging() && crate::best_quality::on_unmetered() {
+            improve(db).await;
         }
     }
 }
@@ -110,6 +125,28 @@ pub fn favorites_progress(db: &Database) -> Option<(u64, u64)> {
     Some((sum("processed"), sum("total")))
 }
 
+pub fn manual_run(db: &Database) -> Option<std::sync::Arc<()>> {
+    db.favorites
+        .manual_run
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .clone()
+}
+
+pub fn stop_manual_run(db: &Database, run: &std::sync::Arc<()>) {
+    let current = db
+        .favorites
+        .manual_run
+        .lock()
+        .unwrap_or_else(|p| p.into_inner());
+    if current
+        .as_ref()
+        .is_some_and(|id| std::sync::Arc::ptr_eq(id, run))
+    {
+        cancel_favorites(db);
+    }
+}
+
 /// Stops the running favorites sync; imported files are kept.
 pub fn cancel_favorites(db: &Database) {
     if let Err(error) = favorites::cancel_running(db) {
@@ -126,10 +163,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let db = Database::open(&dir.path().join("data"), &dir.path().join("library")).unwrap();
         network_changed(false);
-        refresh_android(&db).await;
+        refresh_android(&db, || panic!("metered network")).await;
         assert_eq!(favorites_progress(&db), None);
         network_changed(true);
-        refresh_android(&db).await;
+        refresh_android(&db, || true).await;
         assert_eq!(favorites_progress(&db), None);
     }
 }

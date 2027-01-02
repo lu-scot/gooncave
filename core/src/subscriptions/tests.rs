@@ -430,6 +430,37 @@ async fn the_first_artist_sync_imports_the_watchlist_and_watches_local_only_arti
     task.abort();
 }
 #[tokio::test]
+async fn individually_confirmed_artists_can_exceed_the_loss_guard() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = Database::open(dir.path(), &dir.path().join("library")).unwrap();
+    let names = ["artist-a", "artist-b", "artist-c", "artist-d"];
+    let (site, fa, task) = fake_fa(&names, &names, None).await;
+    let sites = [site];
+    let t = Transport {
+        allow_loopback: true,
+    };
+    sync_artists(&db, &t, &sites).await.unwrap();
+    let guard = db.subscriptions.lock().await;
+    for artist in names {
+        let _ = change_artist(
+            &db,
+            Transport {
+                allow_loopback: true,
+            },
+            sites.to_vec(),
+            json!({"artist":artist}),
+            false,
+        )
+        .await
+        .unwrap();
+    }
+    assert!(sync_artists(&db, &t, &sites).await.unwrap().is_empty());
+    assert!(watching(&fa).is_empty());
+    drop(guard);
+    task.abort();
+}
+
+#[tokio::test]
 async fn after_a_sync_removals_on_either_side_reach_the_other() {
     let dir = tempfile::tempdir().unwrap();
     let db = Database::open(dir.path(), &dir.path().join("library")).unwrap();
@@ -539,9 +570,21 @@ async fn a_search_the_vocabulary_renamed_matches_posts_under_its_new_name() {
         })
         .await
         .unwrap();
+    save_local(&db, &["older_artist"]).await;
+    db.call(|c| {
+        c.execute("INSERT INTO tag_aliases(antecedent,consequent,source) VALUES ('older_artist','old_artist','e621')", [])?;
+        Ok(())
+    }).await.unwrap();
     // The tile's label reads the new name from here.
     let Json(listed) = tags(State(db.clone())).await.unwrap();
-    assert_eq!(listed["aliases"], json!({"old_artist": "new_artist"}));
+    assert_eq!(
+        listed["aliases"],
+        json!({"old_artist": "new_artist", "older_artist":"new_artist"})
+    );
+    assert_eq!(
+        overview(&db, false).await.unwrap().0["aliases"],
+        listed["aliases"]
+    );
     // Settings counts the site where the renamed search had results.
     let site = boorus::site(&db, "fixture".into()).await.unwrap().unwrap();
     let tags = vec!["old_artist".to_owned(), "fox".to_owned()];

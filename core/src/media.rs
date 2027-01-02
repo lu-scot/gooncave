@@ -11,7 +11,7 @@ use tokio::{io::AsyncWriteExt, process::Command};
 use crate::{Error, Result};
 
 #[cfg(any(target_os = "android", test))]
-mod android_gif;
+pub(crate) mod android_gif;
 mod frames;
 pub use frames::average_hash;
 mod probe;

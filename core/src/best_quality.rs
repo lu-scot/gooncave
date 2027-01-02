@@ -821,10 +821,6 @@ async fn compare(
     local: &Local,
     candidate: &Candidate,
 ) -> Result<Option<(Outcome, Option<Quality>)>> {
-    // Android ImageDecoder only returns the first GIF frame. A still cannot prove a match.
-    if cfg!(target_os = "android") && local.quality.format == Format::Gif {
-        return Ok(None);
-    }
     if local.quality.format.clip() && !on_unmetered() {
         return Ok(None);
     }
@@ -932,6 +928,17 @@ async fn clip_mismatch(
     remote: Quality,
     sound: bool,
 ) -> Result<Option<Outcome>> {
+    #[cfg(target_os = "android")]
+    if format == Format::Gif {
+        let (original, copy) = (original.to_owned(), copy.to_owned());
+        let same = tokio::task::spawn_blocking(move || {
+            media::android_gif::same_animation(&original, &copy)
+        })
+        .await
+        .map_err(|error| crate::Error::Storage(error.to_string()))?
+        .map_err(|error| crate::Error::Storage(error.to_string()))?;
+        return Ok((!same).then_some(Outcome::OtherPicture));
+    }
     let kind = format.kind();
     let own = media::probe(original, kind).await?;
     let local = Quality {
@@ -999,9 +1006,13 @@ async fn replace(
     // A task of its own finishes when the round is dropped, as when iOS ends the background
     // window: stopping between the save and the move would split the picture's data in two.
     let (db, site, local, candidate) = (db.clone(), site.clone(), local.clone(), candidate.clone());
-    tokio::spawn(async move { swap(&db, &site, &local, &candidate, download).await })
-        .await
-        .map_err(|_| crate::Error::Storage("Replacing a library file was interrupted.".into()))?
+    let replacing = db.replacing.clone().lock_owned().await;
+    tokio::spawn(async move {
+        let _guard = replacing;
+        swap(&db, &site, &local, &candidate, download).await
+    })
+    .await
+    .map_err(|_| crate::Error::Storage("Replacing a library file was interrupted.".into()))?
 }
 
 async fn swap(

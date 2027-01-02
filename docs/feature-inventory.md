@@ -9,7 +9,31 @@ The source is the React routes in `frontend/src/router.tsx` and the core's
 HTTP routes in `core/src/`. A feature added to the product after this list must be added
 here in the same change.
 
+## Platform parity
+
+The owner requires equivalent user actions on Android, iOS, Linux and Windows.
+For a change to a feature, follow its capability through the device profile,
+the visible control and the result of using it. Test the UI with profiles that
+support the action and profiles that cannot perform it. Verify the latter
+cannot launch the action through a shortcut either.
+
+Record each unavoidable difference in its feature entry and the corresponding
+area document. Name the affected platforms and versions, the verified reason,
+and what the user can do instead. Mark missing implementations as gaps until
+the reason is known. For example, Android 10 can import selected files but
+lacks the Android 11 batch deletion confirmation. Users can delete the
+originals manually in Files after verifying the import.
+
 ## Shared interface
+
+Editing a file tag offers vocabulary completions. Selecting a suggestion fills
+the field and preserves the category. Add saves the tag. Quick button labels
+are centered. In Settings and Explore, removing a subscription asks separately
+about each subscribed alias, including artists. Keep skips only that name.
+Unfollowing an artist also updates connected FurAffinity watchlists.
+Confirmed tag removals save together. The watchlist guard allows a group of
+more than three removals only if each was explicitly chosen for that account
+in this process (scelta dell'agente, da confermare).
 
 All platforms bundle the same [Lu's Design components](styles.md#shared-components).
 An installed app keeps its bundled interface until the app is updated.
@@ -28,6 +52,11 @@ unlock remains available when enabled. The device enforces the wait.
 
 ## Android development build
 
+Android and iPhone hide the status bar in landscape. The page background reaches the edge and content clears the camera. Portrait retains its edge-to-edge background. The navigation
+bar still overlays the app. Accounts offers Sign in for FurAffinity and Rule34.
+Back cancels sign-in. Rule34 still needs a user ID and API key to read favorites.
+See [Android file selection](../adr/0021-android-file-selection.md).
+
 The Android opening screen requests the library when the WebView confirms
 that the bundled page has loaded. If the library fails to open, the screen
 shows the reason and offers a retry without clearing data.
@@ -45,17 +74,27 @@ Android pixels to RGB for thumbnails. Library and Explore play bounded GIF
 previews near the viewport on Android unless reduced motion is enabled.
 For online-only favorites, Library can temporarily fetch a GIF up to 25 MiB
 from an enabled site, verify it and keep just the preview. Android extracts audio locally for matching.
-Android skips automatic GIF replacement because its still decoder cannot
-verify the later frames. Animation previews remain available.
+The owner enabled automatic GIF comparison on Android. Keep the best quality
+compares decoded frames and their timing before replacing a GIF.
+Background downloads try to provide the matching thumbnail with each original.
+Online-only tiles can still fetch previews separately.
 
-Add files copies selected images and videos up to 500 MiB each. Selecting
-a folder imports media directly inside it and skips subfolders. Android remembers the last folder grant. Incoming shares require
+Add files opens the Android file picker for one or more images and videos
+up to 500 MiB each. Only the selected files are copied. The app does not
+request persistent folder access. The owner chose **Delete from Android after adding**
+in Settings → Extra → Data on Android 11 and later. It starts off on each device.
+After import Android asks before deleting eligible local originals. Canceling keeps
+both copies. The owner chose to include identical files already readable
+in Library without importing another copy. The prompt applies only to the
+source in Files. Rejected and cloud files stay in place. Incoming shares require
 confirmation. Outgoing shares grant temporary read access to a cached copy.
 The next share removes copies older than a day. Save backup
 opens the system document creator. Canceling leaves the library intact.
 
 Android supports PIN and biometric unlock, Google Drive through Play services
-and periodic background sync. Device checks remain in the
+and periodic background sync. Manual favorites sync offers progress and Stop
+in a notification, including on the lock screen when allowed. Periodic sync can
+look for better copies while charging on an unmetered network. Device checks remain in the
 [3.0 checklist](release-3.0.md) for release verification. Google Play comes
 after 3.0 ([#811](https://github.com/lu-scot/gooncave/issues/811)).
 
@@ -125,6 +164,10 @@ work with either answer. See [daily statistics](core.md#optional-daily-statistic
 
 ## Background work
 
+Connecting a sync folder rechecks waiting files when their originals are first
+listed. Previews for the latest Library page take priority. Automatic favorites
+wait for a running folder cycle to finish, including when it fails.
+
 These jobs run in the core without a route of their own.
 
 | Job | Acceptance check |
@@ -139,7 +182,7 @@ These jobs run in the core without a route of their own.
 | Device sync download | While the app is open, changes of other devices are looked for every 2 minutes, or every 10 on an iPhone on mobile data. Only the changes not read yet are downloaded. |
 | Device sync upload | A change uploads to the sync folder within 2 minutes, alone in a small file; read marks alone within 10 minutes; leaving the app uploads at once. |
 | Preview cache cleanup | Old and least recently viewed booru previews are removed. |
-| Keep the best quality worker | With the option on, while the app is idle, posts due for a comparison are compared one a second until none is left, then again every 30 minutes; the iPhone also runs it in the long background window. The favorites sync queues favorites whose post says its file is better. A copy is downloaded only when the disk keeps 1 GiB free; on iPhone, videos and GIFs only on Wi-Fi. |
+| Keep the best quality worker | With the option on, while the app is idle, posts due for a comparison are compared one a second until none is left, then again every 30 minutes; iPhone also runs it in the long background window and Android after periodic sync when charging on an unmetered network. The favorites sync queues favorites whose post says its file is better. A copy is downloaded only when the disk keeps 1 GiB free; on iPhone, videos and GIFs only on Wi-Fi. |
 
 ## Booru engines
 

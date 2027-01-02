@@ -6,6 +6,26 @@ button of each page. Mode and accent change no layout, content or behaviour.
 
 ## Shared components
 
+The owner chose to hide the Android and iPhone status bars in landscape and restore them in
+portrait. The iOS controller follows the appearance mode selected in the app. The full-width app frame paints its own background behind the camera.
+Lu’s Design takes the larger horizontal inset on each side from the browser safe
+area and Android’s display cutout, converted to CSS pixels after load and rotation. In
+portrait the background continues behind the transparent status bar. Content
+and controls stay clear of the camera in every orientation. The owner requires
+a transparent navigation bar with no separate background.
+
+On Android and iPhone, rotate from portrait to landscape in both directions
+and back. Open Library, a file and the menu in light and dark modes. The area
+behind the camera must follow each screen’s background immediately. Check that
+the camera covers no tiles or buttons, that the clock hides in landscape and
+returns in portrait, and that no strip appears behind the navigation indicator.
+
+File details use the shared
+FileTagsSection with vocabulary suggestions. Settings uses the shared
+centered quick action captions.
+Library and Explore share the fullscreen zoom handler. Touch gestures update
+the media transform directly. Changing the item or leaving fullscreen clears it.
+
 [Lu's Design](https://github.com/lu-scot/lus-design) supplies the shared
 controls, icons, dialogs, menu, media tiles, grid, search and settings panels.
 Look up components in its [inventory](https://github.com/lu-scot/lus-design/blob/main/INVENTORY.md).

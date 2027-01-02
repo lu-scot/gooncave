@@ -29,6 +29,7 @@ pub fn initialize(env: &mut jni::Env, app: jni::objects::JObject) -> jni::errors
     DEVICE
         .set((vm, class))
         .expect("Android bridge registered twice");
+    gooncave_core::browser::register_android_login(|input| Box::pin(request(input.to_string())));
     native_share::register(Box::new(Android));
     gooncave_core::photos::register(Box::new(Android));
     gooncave_core::app_update::register_play(|| {
@@ -98,8 +99,27 @@ impl gooncave_core::photos::PhotoLibrary for Android {
         })
     }
 
-    fn delete(&self, _: Vec<String>) -> Pending<usize> {
-        Box::pin(async { Err("Android imports leave the original in place.".into()) })
+    fn can_delete(&self) -> bool {
+        match call(r#"{"action":"canDelete"}"#) {
+            Ok(reply) => reply["available"] == true,
+            Err(_) => {
+                eprintln!("[developer] Android media deletion capability unavailable");
+                false
+            }
+        }
+    }
+
+    fn delete(&self, ids: Vec<String>) -> Pending<(usize, usize)> {
+        Box::pin(async move {
+            let reply = request(json!({"action":"deletePicked","ids":ids}).to_string()).await?;
+            let count = |key: &str| {
+                reply[key]
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .ok_or_else(|| "Android did not confirm deletion.".to_string())
+            };
+            Ok((count("deleted")?, count("unavailable")?))
+        })
     }
 }
 impl ShareSheet for Android {
@@ -112,6 +132,39 @@ impl ShareSheet for Android {
             };
             Ok(request(payload.to_string()).await?["shared"] == true)
         })
+    }
+}
+
+pub async fn watch_favorites(db: gooncave_core::db::Database) {
+    use gooncave_core::background;
+    loop {
+        background::manual_sync_started(&db).await;
+        let Some(run) = background::manual_run(&db) else {
+            continue;
+        };
+        let mut start = true;
+        while let Some((done, _)) = background::favorites_progress(&db) {
+            if !background::manual_run(&db).is_some_and(|id| std::sync::Arc::ptr_eq(&run, &id)) {
+                break;
+            }
+            match call(&json!({"action":"favoritesProgress","start":start,"done":done}).to_string())
+            {
+                Ok(reply) if reply["stop"] == true => {
+                    background::stop_manual_run(&db, &run);
+                    break;
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    eprintln!("[developer] Cannot show favorites progress: {error}");
+                    break;
+                }
+            }
+            start = false;
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        }
+        if let Err(error) = call(r#"{"action":"favoritesProgress"}"#) {
+            eprintln!("[developer] Cannot clear favorites progress: {error}");
+        }
     }
 }
 
@@ -195,8 +248,17 @@ pub extern "system" fn Java_app_gooncave_android_SyncJob_refresh(
             }
             let done = runtime.block_on(async {
                 tokio::select! {
-                    _ = cancelled => false,
-                    _ = gooncave_core::background::refresh_android(&db) => true
+                    _ = cancelled => {
+                        gooncave_core::background::finish_replacement(&db).await;
+                        false
+                    },
+                    _ = gooncave_core::background::refresh_android(&db, || match call(r#"{"action":"charging"}"#) {
+                        Ok(state) => state["charging"] == true,
+                        Err(error) => {
+                            eprintln!("[developer] Cannot check charging state: {error}");
+                            false
+                        }
+                    }) => true
                 }
             });
             WAKE.lock()

@@ -183,3 +183,40 @@ it('keeps the originals and says why when iOS did not delete them', async () => 
   await act(async () => { await vi.waitFor(() => expect(imported).toHaveBeenCalled()); });
   expect(toast.error).toHaveBeenCalledWith('The originals were not deleted from Photos: The operation was cancelled');
 });
+
+it('reports verified Android duplicates without claiming a second import', async () => {
+  vi.stubGlobal('gooncaveAndroid', true);
+  const { container, imported } = mount('root', { uploaded: [], rejected: [], reused: 1, deleted: 0 });
+  act(() => container.querySelector('input')!.click());
+  await vi.waitFor(() => expect(toast.success).toHaveBeenCalledWith('Already in Library'));
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  expect(imported).not.toHaveBeenCalled();
+  expect(toast.error).not.toHaveBeenCalled();
+});
+
+it('reports only Android-confirmed deletions and still imports on cancellation', async () => {
+  vi.stubGlobal('gooncaveAndroid', true);
+  const result = { uploaded: [{ name: 'one.jpg', fileId: 'one' }], rejected: [], deleted: 0 };
+  const { container, imported } = mount('root', result);
+  const add = async (count: number) => {
+    act(() => container.querySelector('input')!.click());
+    await act(async () => { await vi.waitFor(() => expect(imported).toHaveBeenCalledTimes(count)); });
+  };
+  await add(1);
+  expect(toast.success).toHaveBeenCalledTimes(1);
+  result.deleted = 1;
+  await add(2);
+  expect(toast.success).toHaveBeenCalledWith('Approved deletion of one original');
+});
+
+it('explains why Android could not request deletion without treating the import as failed', async () => {
+  vi.stubGlobal('gooncaveAndroid', true);
+  const deleteError = 'This provider cannot request deletion.';
+  const { container, imported } = mount('root', {
+    uploaded: [{ name: 'one.jpg', fileId: 'one' }, { name: 'two.jpg', fileId: 'two' }], rejected: [], deleted: 1, deleteError
+  });
+  act(() => container.querySelector('input')!.click());
+  await act(async () => { await vi.waitFor(() => expect(imported).toHaveBeenCalled()); });
+  expect(toast.success).toHaveBeenCalledWith('Approved deletion of one original');
+  expect(toast.error).toHaveBeenCalledWith(deleteError);
+});

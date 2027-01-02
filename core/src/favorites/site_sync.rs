@@ -49,6 +49,7 @@ pub(super) async fn schedule(db: Database) {
 /// Sites read through the shared browser window are left to their own schedule, so a repair does
 /// not queue their pages ahead of the reader's own.
 pub(crate) async fn sync_now(db: &Database) -> Result<()> {
+    let _cycle = db.sync.running.lock().await;
     let sites = boorus::sites(db)
         .await?
         .into_iter()
@@ -65,6 +66,7 @@ pub(crate) async fn sync_now(db: &Database) -> Result<()> {
             Mode::Full {
                 delete_missing: false,
             },
+            false,
         )?;
     }
     Ok(())
@@ -75,13 +77,15 @@ pub(crate) fn synced_daily(site: &Site) -> bool {
 }
 /// Starts `mode` for the sites with automatic sync on; a sync already running makes it skip this turn.
 pub(crate) async fn sync_automatic(db: &Database, mode: Mode) -> Result<()> {
+    // A folder read can change which accounts are enabled before their records are applied.
+    let _cycle = db.sync.running.lock().await;
     let sites = boorus::sites(db)
         .await?
         .into_iter()
         .filter(|s| s.enabled && synced_daily(s))
         .collect::<Vec<_>>();
     if !sites.is_empty() {
-        begin(db, sites, mode)?;
+        begin(db, sites, mode, false)?;
     }
     Ok(())
 }

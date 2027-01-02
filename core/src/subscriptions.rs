@@ -61,8 +61,9 @@ async fn tags(State(db): State<Database>) -> Result<Json<Value>> {
     let (tags, artists, aliases) = db
         .call(|c| {
             let tags = store::searches(c)?;
-            let aliases = aliases(c, &tags)?;
-            Ok((tags, store::artists(c)?, aliases))
+            let artists = store::artists(c)?;
+            let aliases = aliases(c, tags.iter().chain(&artists))?;
+            Ok((tags, artists, aliases))
         })
         .await?;
     Ok(Json(
@@ -76,9 +77,9 @@ fn plain_tag(search: &str) -> bool {
 }
 /// The saved single-tag searches the tag vocabulary has renamed, with the tag they now go by: a
 /// site answers the old name with posts carrying only the new one.
-pub(crate) fn aliases(
+pub(crate) fn aliases<'a>(
     c: &rusqlite::Connection,
-    tags: &[String],
+    tags: impl IntoIterator<Item = &'a String>,
 ) -> Result<HashMap<String, String>> {
     let mut renamed = HashMap::new();
     for tag in tags {
@@ -244,13 +245,14 @@ async fn overview(db: &Database, sync: bool) -> Result<Json<Value>> {
     } else {
         vec![]
     };
-    let (tags, artists, hits, artist_searches) = db
+    let (tags, artists, hits, artist_searches, aliases) = db
         .call(move |c| {
             let (tags, artists) = (store::searches(c)?, store::artists(c)?);
             let entries: Vec<&String> = tags.iter().chain(&artists).collect();
             let hits = site_hits(c, &sites, &entries)?;
             let artist_searches = artist_searches(c, &tags)?;
-            Ok((tags, artists, hits, artist_searches))
+            let aliases = aliases(c, entries)?;
+            Ok((tags, artists, hits, artist_searches, aliases))
         })
         .await?;
     let targets: Vec<Value> = tags
@@ -263,7 +265,7 @@ async fn overview(db: &Database, sync: bool) -> Result<Json<Value>> {
         )
         .collect();
     Ok(Json(
-        json!({"tags":tags,"artists":artists,"artistSearches":artist_searches,"siteHits":hits,"artistErrors":errors,"targets":targets}),
+        json!({"tags":tags,"artists":artists,"aliases":aliases,"artistSearches":artist_searches,"siteHits":hits,"artistErrors":errors,"targets":targets}),
     ))
 }
 #[cfg(test)]

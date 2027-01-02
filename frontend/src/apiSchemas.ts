@@ -52,6 +52,7 @@ export const uploadResultSchema = z.object({
 
 export type UploadResult = z.infer<typeof uploadResultSchema>;
 export const photoAddResultSchema = uploadResultSchema.extend({
+  reused: z.number().int().nonnegative().optional(),
   deleted: z.number().int().nonnegative(),
   deleteError: z.string().optional()
 });
@@ -125,6 +126,7 @@ export const deviceProfileSchema = z.object({
     browserSignIn: z.boolean().optional(),
     openFolder: z.boolean().optional(),
     photoLibrary: z.boolean().optional(),
+    deletePicked: z.boolean().optional(),
     shareSheet: z.boolean().optional()
   })
 });
@@ -179,7 +181,7 @@ export type ExtraSettings = {
   /** Marks Explore posts read and offers "Unread only" there. */
   readTrackingEnabled: boolean;
   exploreStackDuplicates: boolean;
-  /** iPhone: delete the originals from Photos once they are in the library. */
+  /** Ask to delete originals from the device once they are in the library. */
   deleteAddedPhotos: boolean;
   /** What a double tap in fullscreen does: zoom in and back out, or leave fullscreen. */
   doubleTap: DoubleTapAction;
@@ -254,9 +256,7 @@ type ArtistSyncError = {
   error: string;
 };
 
-export type SubscriptionSettings = {
-  tags: string[];
-  artists: string[];
+export type SubscriptionSettings = SubscriptionTargets & {
   /** The searches that name one artist; still searches, not followed on FurAffinity. */
   artistSearches?: string[];
   /** For each search and artist, the ids of the enabled sites where it has results. */

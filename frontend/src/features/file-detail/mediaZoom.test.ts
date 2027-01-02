@@ -1,5 +1,3 @@
-import { describe, expect, it } from 'vitest';
-
 import {
   clampOffset,
   isMouseNotch,
@@ -11,7 +9,9 @@ import {
   pinchZoom,
   zoomAtPointer,
   zoomTransform
-} from './mediaZoom';
+} from 'lus-design/helpers/features/file-detail/mediaZoom';
+import { describe, expect, it } from 'vitest';
+
 
 const box = { width: 1000, height: 800 };
 

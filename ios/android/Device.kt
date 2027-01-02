@@ -26,8 +26,24 @@ object Device {
         val output = JSONObject()
         when (val action = input.getString("action")) {
             "seal", "open" -> output.put("value", Vault.credential(action, input.getString("value")))
+            "worker" -> android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DEFAULT)
             "away" -> output.put("away", if (awaySince == 0L) 0L else (SystemClock.elapsedRealtime() - awaySince) / 1000)
+            "insets" -> activity.get()?.let { host -> host.runOnUiThread { host.refreshInsets() } }
+            "charging" -> output.put("charging", context.getSystemService(android.os.BatteryManager::class.java).isCharging)
+            "favoritesProgress" -> output.put("stop", SyncJob.progress(context, input))
             "pick" -> Imports.pick(output)
+            "canDelete" -> output.put("available", android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
+            "deletePicked" -> Imports.deletePicked(input.getJSONArray("ids"), output)
+            "signIn" -> {
+                val host = requireNotNull(activity.get())
+                val login = Intent(host, SignInActivity::class.java).putExtra("site", request)
+                val response = host.launch { host.chooseAccount.launch(login) }
+                if (response.resultCode == android.app.Activity.RESULT_OK) {
+                    val session = JSONObject(requireNotNull(response.data?.getStringExtra("session")))
+                    output.put("cookies", session.getJSONObject("cookies"))
+                    output.put("username", session.optString("username"))
+                } else output.put("cancelled", true)
+            }
             "backup" -> {
                 val host = requireNotNull(activity.get())
                 val save = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
